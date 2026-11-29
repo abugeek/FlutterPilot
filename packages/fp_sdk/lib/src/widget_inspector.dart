@@ -1232,7 +1232,11 @@ class PilotWidgetInspector {
       // of them: listed, it came first with every loose text on the screen
       // as its label ("Tab 1 of 8 Tab 2 of 8 … TODAY'S REVENUE …").
       if (key == null && nested.isNotEmpty && _coversTheView(ro)) continue;
-      final isToggle = _isToggle(target.widget);
+      final isBuiltinToggle = _isToggle(target.widget);
+      final semanticToggle = isBuiltinToggle
+          ? null
+          : _wrapperSemanticsToggle(target);
+      final isToggle = isBuiltinToggle || semanticToggle != null;
       var text = _extractDescendantText(target, skip: nested);
       if (text.isEmpty) text = _wrapperSemanticsLabel(target) ?? '';
       if (text.isEmpty && isToggle) text = _nearbyLabel(target);
@@ -1247,11 +1251,18 @@ class PilotWidgetInspector {
       final pos = ro.localToGlobal(Offset.zero);
       final rect =
           '${pos.dx.round()},${pos.dy.round()},${ro.size.width.round()},${ro.size.height.round()}';
+      final reportedType =
+          semanticToggle != null && target.widget is GestureDetector
+          ? semanticToggle.kind
+          : typeNameOf(target.widget);
       final entry = <String, dynamic>{
-        'type': typeNameOf(target.widget),
+        'type': reportedType,
         'key': ?key,
         if (text.isNotEmpty) 'text': text,
-        if (isToggle) 'state': ?toggleState(target.widget),
+        if (isToggle)
+          'state': ?(isBuiltinToggle
+              ? toggleState(target.widget)
+              : semanticToggle?.state),
         // A field's validation error, when one is shown.
         'fieldError': ?FormInspector.of(target)?.shown,
         'source': ?_source(target),
@@ -1421,16 +1432,53 @@ class PilotWidgetInspector {
     String? label;
     var depth = 0;
     element.visitAncestorElements((a) {
-      if (++depth > 4) return false;
+      if (++depth > 12) return false;
+      final ro = a.renderObject;
+      if (ro is RenderBox && ro.hasSize && _coversTheView(ro)) return false;
       final w = a.widget;
       if (w is Semantics) {
         final l = w.properties.label?.trim();
-        if (l != null && l.isNotEmpty) label = l;
-        return false;
+        if (l != null && l.isNotEmpty) {
+          label = l;
+          return false;
+        }
       }
       return true;
     });
     return label;
+  }
+
+  /// Toggle kind and state from an ancestor `Semantics(toggled: ...)` or
+  /// `Semantics(checked: ...)` wrapper, for custom design-system toggles whose
+  /// tap target is an inner `GestureDetector` (e.g. `AppSwitch`).
+  static ({String kind, String state})? _wrapperSemanticsToggle(
+    Element element,
+  ) {
+    ({String kind, String state})? result;
+    var depth = 0;
+    element.visitAncestorElements((a) {
+      if (++depth > 14) return false;
+      final ro = a.renderObject;
+      if (ro is RenderBox && ro.hasSize && _coversTheView(ro)) return false;
+      final w = a.widget;
+      if (w is Semantics) {
+        final toggled = w.properties.toggled;
+        if (toggled != null) {
+          result = (kind: 'Switch', state: toggled ? 'on' : 'off');
+          return false;
+        }
+        final checked = w.properties.checked;
+        if (checked != null) {
+          final state = w.properties.mixed == true
+              ? 'mixed'
+              : (checked ? 'checked' : 'unchecked');
+          result = (kind: 'Checkbox', state: state);
+          return false;
+        }
+      }
+      return true;
+    });
+    return result;
   }
 
   /// The label a toggle sits next to: the text of its nearest ancestor that
@@ -1439,7 +1487,9 @@ class PilotWidgetInspector {
     var label = '';
     var depth = 0;
     toggle.visitAncestorElements((a) {
-      if (++depth > 8) return false;
+      if (++depth > 18) return false;
+      final ro = a.renderObject;
+      if (ro is RenderBox && ro.hasSize && _coversTheView(ro)) return false;
       final text = _extractDescendantText(a, skip: {toggle});
       if (text.isEmpty) return true;
       label = text.length > 60 ? '${text.substring(0, 60)}…' : text;

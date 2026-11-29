@@ -76,4 +76,61 @@ void main() {
     expect(list.single['text'], 'Pay');
     expect(list.single.containsKey('state'), isFalse);
   });
+
+  // Octana's AppSwitch: Semantics(toggled) -> FocusableActionDetector ->
+  // GestureDetector inside a settings row.
+  testWidgets(
+    'a custom switch with Semantics(toggled) is named, labeled, and carries state',
+    (tester) async {
+      final list = await elements(
+        tester,
+        Row(
+          children: [
+            const Expanded(child: Text('Keep screen on')),
+            Semantics(
+              toggled: false,
+              child: FocusableActionDetector(
+                child: Builder(
+                  builder: (_) => GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    child: const SizedBox(width: 52, height: 32),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      final toggle = list.singleWhere((e) => e['type'] == 'Switch');
+      expect(toggle['state'], 'off');
+      expect(toggle['text'], 'Keep screen on');
+      expect(list.any((e) => e['type'] == 'GestureDetector'), isFalse);
+    },
+  );
+
+  testWidgets(
+    'a busy button keeps its Semantics wrapper label across animation wrappers',
+    (tester) async {
+      final list = await elements(
+        tester,
+        Semantics(
+          label: 'Confirm sale',
+          button: true,
+          excludeSemantics: true,
+          child: Listener(
+            child: AnimatedScale(
+              scale: 1,
+              duration: const Duration(milliseconds: 100),
+              child: FilledButton(
+                onPressed: () {},
+                child: const SizedBox(width: 16, height: 16),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(list.single['text'], 'Confirm sale');
+    },
+  );
 }
