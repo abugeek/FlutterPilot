@@ -588,6 +588,9 @@ abstract class _FlutterPilotServerBase {
             ],
           );
         }
+        // After the tip, so it is part of the text a structured-only client
+        // shows; before the image scaling, which keeps the structured result.
+        if (!advertiseOutputSchemas) result = withTextInStructured(result);
         final images = result.content.whereType<ImageContent>();
         if (!images.any((i) => i.data.length > maxImageBase64Chars)) {
           return result;

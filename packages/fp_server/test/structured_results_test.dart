@@ -12,6 +12,64 @@ import 'package:test/test.dart';
 /// program reads instead of parsing prose. The text these sit next to is
 /// pinned by the tools' own tests and by the frozen snapshots below.
 void main() {
+  group('withTextInStructured', () {
+    // A client that shows structuredContent instead of the text (Claude Code)
+    // must still get the report: findings, tappable elements, logs.
+    test('the text rides along in the structured result', () {
+      final result = withTextInStructured(
+        CallToolResult(
+          content: [
+            TextContent(text: 'Low contrast text (1):'),
+            TextContent(text: '- Switch at lib/settings.dart:42'),
+          ],
+          structuredContent: {
+            'findings': {'lowContrast': 1},
+          },
+        ),
+      );
+      expect(result.structuredContent, {
+        'findings': {'lowContrast': 1},
+        'text': 'Low contrast text (1):\n- Switch at lib/settings.dart:42',
+      });
+      expect(result.content, hasLength(2));
+    });
+
+    test('keeps isError, so a failed verdict stays failed', () {
+      final result = withTextInStructured(
+        CallToolResult(
+          isError: true,
+          content: [TextContent(text: 'Expected "Pay" but found nothing.')],
+          structuredContent: {'passed': false},
+        ),
+      );
+      expect(result.isError, isTrue);
+      expect(result.structuredContent?['passed'], isFalse);
+      expect(
+        result.structuredContent?['text'],
+        'Expected "Pay" but found nothing.',
+      );
+    });
+
+    test('leaves a result without structured content or text alone', () {
+      final plain = CallToolResult(content: [TextContent(text: 'tapped')]);
+      expect(identical(withTextInStructured(plain), plain), isTrue);
+
+      final noText = CallToolResult(
+        content: const [],
+        structuredContent: {'passed': true},
+      );
+      expect(identical(withTextInStructured(noText), noText), isTrue);
+    });
+
+    test('never overwrites a structured text of its own', () {
+      final own = CallToolResult(
+        content: [TextContent(text: 'prose')],
+        structuredContent: {'text': 'the family\'s own field'},
+      );
+      expect(identical(withTextInStructured(own), own), isTrue);
+    });
+  });
+
   group('assert_widget', () {
     test('a text check that passed says what it saw', () {
       expect(

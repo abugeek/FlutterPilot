@@ -490,6 +490,32 @@ CallToolResult keepingStructured(
   structuredContentJson: result.structuredContentJson,
 );
 
+/// [result] with its text also inside the structured result, as `text`.
+///
+/// A client may show a result's `structuredContent` in place of its text
+/// content when both are present: Claude Code does, so the report a model
+/// needs (findings with their source lines, what is tappable, logs, the fix
+/// hints) never reached it — `audit_screen_health` arrived as counts alone,
+/// `get_app_summary` as six fields. Carrying the text in the structured result
+/// serves both readers: a program still reads the verdict fields. Not used when
+/// output schemas are advertised, which declare no such key. A result without
+/// text, or whose structured result already has a `text`, is left as it is.
+CallToolResult withTextInStructured(CallToolResult result) {
+  final structured = result.structuredContent;
+  if (structured == null || structured.containsKey('text')) return result;
+  final text = result.content
+      .whereType<TextContent>()
+      .map((c) => c.text)
+      .join('\n')
+      .trim();
+  if (text.isEmpty) return result;
+  return CallToolResult(
+    content: result.content,
+    isError: result.isError,
+    structuredContent: {...structured, 'text': text},
+  );
+}
+
 /// [result] with [structured] attached; the text is left as it is.
 ///
 /// An error result still carries its verdict (`assert_widget` failing is
