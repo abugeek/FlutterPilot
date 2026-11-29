@@ -81,6 +81,7 @@ export 'src/soft_keyboard.dart';
 export 'src/sql_snapshot.dart';
 export 'src/ui_health_auditor.dart';
 export 'src/widget_inspector.dart';
+import 'src/type_names.dart';
 
 part 'src/extensions/widget_extensions.dart';
 
@@ -350,7 +351,7 @@ class FlutterPilot {
         textValue = (element.state as EditableTextState).textEditingValue.text;
       }
       focusedInfo = {
-        'type': widget.runtimeType.toString(),
+        'type': typeNameOf(widget),
         'key': ?key,
         'text': ?textValue,
         'hasFocus': true,
@@ -531,7 +532,7 @@ class FlutterPilot {
     var found = false;
     void visit(Element e) {
       if (found) return;
-      final type = e.widget.runtimeType.toString();
+      final type = typeNameOf(e.widget);
       // A pull-to-refresh spinner has a value while it snaps into place,
       // before it starts spinning: it always means a refresh is under way.
       if (type == 'CupertinoActivityIndicator' ||
@@ -610,7 +611,7 @@ class FlutterPilot {
       }
       // An Overlay keeps the pages under an opaque one laid out but not
       // painted; only its onstage children are on screen.
-      if (o.runtimeType.toString().startsWith('_RenderThea')) {
+      if (typeNameOf(o).startsWith('_RenderThea')) {
         o.visitChildrenForSemantics(visit);
       } else {
         o.visitChildren(visit);
@@ -635,7 +636,7 @@ class FlutterPilot {
       if (!settled) return;
       // Every route builds a private _ModalScope whose public `route` field
       // is the ModalRoute; only route transitions matter, not app animations.
-      if (e.widget.runtimeType.toString().startsWith('_ModalScope<')) {
+      if (typeNameOf(e.widget).startsWith('_ModalScope<')) {
         final route = (e.widget as dynamic).route;
         if (route is ModalRoute &&
             (moving(route.animation) || moving(route.secondaryAnimation))) {
@@ -961,9 +962,9 @@ class FlutterPilot {
           w.toString().startsWith('TextField<') ||
           w.toString().startsWith('TextFormField<') ||
           w.toString().startsWith('EditableText<') ||
-          w.runtimeType.toString() == 'TextField' ||
-          w.runtimeType.toString() == 'TextFormField' ||
-          w.runtimeType.toString() == 'EditableText';
+          typeNameOf(w) == 'TextField' ||
+          typeNameOf(w) == 'TextFormField' ||
+          typeNameOf(w) == 'EditableText';
       if (isEditableKind || explicitEnabled != null || readOnly != null) {
         props['isEnabled'] = (explicitEnabled ?? true) && !(readOnly == true);
         if (readOnly == true) props['readOnly'] = true;

@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'source_locator.dart';
+import 'type_names.dart';
 
 /// "Why is this widget this size?" (ROADMAP §5.4): the constraints each
 /// render box got and the size it chose, from a widget up its ancestors,
@@ -100,9 +101,9 @@ class LayoutExplorer {
   /// `Text lib/ui/tile.dart:32 (RichText)`.
   static String _name(RenderObject box) {
     final creator = box.debugCreator;
-    if (creator is! DebugCreator) return box.runtimeType.toString();
+    if (creator is! DebugCreator) return typeNameOf(box);
     final element = creator.element;
-    final type = element.widget.runtimeType.toString();
+    final type = typeNameOf(element.widget);
     String? located(Element e) => debugIsWidgetLocalCreation(e.widget)
         ? SourceLocator.locationOf(e)
         : null;

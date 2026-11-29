@@ -87,7 +87,7 @@ extension _WidgetExtensions on FlutterPilot {
       return !widget.enabled;
     }
 
-    final type = widget.runtimeType.toString().split('<').first;
+    final type = baseTypeNameOf(widget);
     if (type.endsWith('Button')) {
       final dynamic dyn = widget;
       try {
@@ -1230,7 +1230,7 @@ extension _WidgetExtensions on FlutterPilot {
             'target': focused == null
                 ? 'no focused widget'
                 : (PilotWidgetInspector.extractCleanKey(focused!.key) ??
-                      focused.runtimeType.toString()),
+                      typeNameOf(focused!)),
             'field': ?field,
             ...after,
           }),
@@ -1785,7 +1785,7 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
       final props = <String, dynamic>{
-        'type': element.widget.runtimeType.toString(),
+        'type': typeNameOf(element.widget),
         'target': target,
       };
       FlutterPilot._extractWidgetProps(element, props);
@@ -2038,7 +2038,7 @@ extension _WidgetExtensions on FlutterPilot {
       }
       int actual = 0;
       void countWidgets(Element e) {
-        if (e.widget.runtimeType.toString() == type) actual++;
+        if (typeNameOf(e.widget) == type) actual++;
         e.debugVisitOnstageChildren(countWidgets);
       }
 

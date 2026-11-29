@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'navigation_tracker.dart';
 import 'source_locator.dart';
+import 'type_names.dart';
 
 /// Set-of-Mark (SoM) visual intelligence registry and canvas badge renderer.
 ///
@@ -49,21 +50,15 @@ class SetOfMark {
     final center = mark['center'] as Map<String, dynamic>;
     final type = mark['type']?.toString();
     final element = SourceLocator.elementAt(
-      Offset(
-        (center['x'] as num).toDouble(),
-        (center['y'] as num).toDouble(),
-      ),
+      Offset((center['x'] as num).toDouble(), (center['y'] as num).toDouble()),
     );
     var found = element?.widget.runtimeType.toString() == type;
     element?.visitAncestorElements((a) {
-      found = found || a.widget.runtimeType.toString() == type;
+      found = found || typeNameOf(a.widget) == type;
       return !found;
     });
     if (!found) {
-      return (
-        mark: null,
-        error: '$stale (no $type is at its spot any more).',
-      );
+      return (mark: null, error: '$stale (no $type is at its spot any more).');
     }
     return (mark: mark, error: null);
   }
@@ -142,8 +137,14 @@ class SetOfMark {
       final pillWidth = textPainter.width + padH * 2;
       final pillHeight = textPainter.height + padV * 2;
 
-      final badgeX = bx.clamp(2.0, (baseImage.width - pillWidth - 2).toDouble());
-      final badgeY = by.clamp(2.0, (baseImage.height - pillHeight - 2).toDouble());
+      final badgeX = bx.clamp(
+        2.0,
+        (baseImage.width - pillWidth - 2).toDouble(),
+      );
+      final badgeY = by.clamp(
+        2.0,
+        (baseImage.height - pillHeight - 2).toDouble(),
+      );
 
       final rrect = RRect.fromRectAndRadius(
         Rect.fromLTWH(badgeX, badgeY, pillWidth, pillHeight),

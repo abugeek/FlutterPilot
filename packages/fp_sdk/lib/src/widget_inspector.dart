@@ -4,6 +4,7 @@ import 'ai_overlay_manager.dart';
 import 'form_inspector.dart';
 import 'hit_test_utils.dart';
 import 'source_locator.dart';
+import 'type_names.dart';
 
 extension on Element {
   /// On-screen children, minus FlutterPilot's own overlay (the AI tap badge).
@@ -147,7 +148,7 @@ class PilotWidgetInspector {
     }
     if (!keep) return children;
 
-    final typeName = widget.runtimeType.toString();
+    final typeName = typeNameOf(widget);
     var text = '';
     if (widget is Text) {
       text = widget.data ?? widget.textSpan?.toPlainText() ?? '';
@@ -299,7 +300,7 @@ class PilotWidgetInspector {
       if (foundExact) return;
 
       final widget = element.widget;
-      final typeName = widget.runtimeType.toString();
+      final typeName = typeNameOf(widget);
       final widgetKey = widget.key?.toString();
 
       final cleanKey = _extractCleanKey(widget.key);
@@ -698,7 +699,7 @@ class PilotWidgetInspector {
       e.debugVisitOnstageChildren((child) {
         if (visit(child)) inner = true;
       });
-      final type = e.widget.runtimeType.toString().split('<').first;
+      final type = baseTypeNameOf(e.widget);
       final control = _isButtonOrClickable(type) || e.widget is EditableText;
       if (control && !inner) leaves++;
       return control || inner;
@@ -861,7 +862,7 @@ class PilotWidgetInspector {
   }
 
   static String? _computeSemanticSelector(Element element) {
-    final type = element.widget.runtimeType.toString();
+    final type = typeNameOf(element.widget);
     final text = _extractDescendantText(element);
 
     if (_isButtonOrClickable(type)) {
@@ -924,7 +925,7 @@ class PilotWidgetInspector {
     bool compact = true,
   }) {
     final widget = element.widget;
-    final typeName = widget.runtimeType.toString();
+    final typeName = typeNameOf(widget);
     final keyStr = widget.key?.toString();
 
     // Early Depth Exit: immediately short-circuit if maxDepth reached
@@ -1184,6 +1185,9 @@ class PilotWidgetInspector {
     // small control of its own: then under that control (DrawerButton) or
     // the handler itself, so the label isn't every text in the container.
     final targets = <Element>[];
+    // Membership checks go here, not to the list: findNested below asks once
+    // per element under every target, quadratic on a long list.
+    final targetSet = <Element>{};
     for (final h in hits) {
       final owner = h.owner;
       Element? target;
@@ -1201,7 +1205,7 @@ class PilotWidgetInspector {
         // Framework drag surfaces (drawer edge, scroll views) aren't targets.
         if (target == h.primitive && _isDragOnly(target.widget)) continue;
       }
-      if (!targets.contains(target)) targets.add(target);
+      if (targetSet.add(target)) targets.add(target);
     }
 
     final elements = <Map<String, dynamic>>[];
@@ -1214,7 +1218,7 @@ class PilotWidgetInspector {
       // around buttons) has none of its own.
       final nested = <Element>{};
       void findNested(Element e) {
-        if (targets.contains(e)) {
+        if (targetSet.contains(e)) {
           nested.add(e);
         } else {
           e.visitScreenChildren(findNested);
@@ -1241,7 +1245,7 @@ class PilotWidgetInspector {
       final rect =
           '${pos.dx.round()},${pos.dy.round()},${ro.size.width.round()},${ro.size.height.round()}';
       final entry = <String, dynamic>{
-        'type': target.widget.runtimeType.toString(),
+        'type': typeNameOf(target.widget),
         'key': ?key,
         if (text.isNotEmpty) 'text': text,
         // A field's validation error, when one is shown.
@@ -1325,7 +1329,7 @@ class PilotWidgetInspector {
     if (value != null &&
         value is! String &&
         value is! num &&
-        value.runtimeType.toString().startsWith('_')) {
+        typeNameOf(value).startsWith('_')) {
       return null;
     }
     return _extractCleanKey(key);
@@ -1356,7 +1360,7 @@ class PilotWidgetInspector {
   /// A public framework control a handler belongs to (DrawerButton,
   /// BackButton, IconButton, ListTile, Chip...).
   static bool _isNamedControl(Element e) {
-    final name = e.widget.runtimeType.toString().split('<').first;
+    final name = baseTypeNameOf(e.widget);
     return !name.startsWith('_') &&
         (name.endsWith('Button') ||
             name.endsWith('ListTile') ||
@@ -1366,8 +1370,7 @@ class PilotWidgetInspector {
   /// Whether [w] is the framework widget called [name]: Flutter's own or the
   /// one of the same name in the separate material_ui package, which is
   /// another class with the same fields that `is` does not match.
-  static bool isNamed(Widget w, String name) =>
-      w.runtimeType.toString().split('<').first == name;
+  static bool isNamed(Widget w, String name) => baseTypeNameOf(w) == name;
 
   /// A Tooltip's message (see [isNamed]), else null.
   static String? tooltipMessage(Widget w) {
@@ -1385,8 +1388,8 @@ class PilotWidgetInspector {
       w is InkResponse ||
       w is GestureDetector ||
       w is EditableText ||
-      w.runtimeType.toString() == 'Checkbox' ||
-      w.runtimeType.toString() == 'Switch' ||
-      w.runtimeType.toString() == 'Radio' ||
-      w.runtimeType.toString() == 'Slider';
+      typeNameOf(w) == 'Checkbox' ||
+      typeNameOf(w) == 'Switch' ||
+      typeNameOf(w) == 'Radio' ||
+      typeNameOf(w) == 'Slider';
 }

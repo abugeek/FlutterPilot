@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'type_names.dart';
 
 /// A [NavigatorObserver] that tracks the application's navigation stack.
 ///
@@ -101,7 +102,7 @@ class NavigationTracker extends NavigatorObserver {
       if (w is Offstage && w.offstage) return;
       // Every route builds a private _ModalScope whose `route` field is
       // the ModalRoute.
-      if (w.runtimeType.toString().startsWith('_ModalScope<')) {
+      if (typeNameOf(w).startsWith('_ModalScope<')) {
         final route = (w as dynamic).route;
         if (route is ModalRoute && route.isActive) routes.add(describe(route));
       }
@@ -118,7 +119,7 @@ class NavigationTracker extends NavigatorObserver {
   static String describe(Route<dynamic> route) {
     final name = route.settings.name;
     if (name != null) return name;
-    final type = route.runtimeType.toString();
+    final type = typeNameOf(route);
     if (route is PopupRoute) {
       if (type.contains('PopupMenu')) return '(menu)';
       if (type.contains('BottomSheet')) return '(bottom sheet)';
@@ -139,7 +140,7 @@ class NavigationTracker extends NavigatorObserver {
     void visit(Element e) {
       if (found != null || --budget < 0) return;
       if (debugIsWidgetLocalCreation(e.widget)) {
-        found = e.widget.runtimeType.toString();
+        found = typeNameOf(e.widget);
         return;
       }
       e.visitChildren(visit);

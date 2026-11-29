@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 import 'ai_overlay_manager.dart';
 import 'screen_capture.dart';
 import 'source_locator.dart';
+import 'type_names.dart';
 
 /// Accessibility checks beyond tap-target size (ROADMAP §5.7), from what a
 /// screen reader gets (the semantics tree) and what the user sees (pixels):
@@ -306,7 +307,7 @@ class AccessibilityAuditor {
   /// The marker every route puts around its page; `isCurrent` is false
   /// once another route (a dialog, a sheet, a pushed page) is on top.
   static bool _isRouteBelowTop(Widget widget) {
-    if (widget.runtimeType.toString() != '_ModalScopeStatus') return false;
+    if (typeNameOf(widget) != '_ModalScopeStatus') return false;
     try {
       return (widget as dynamic).isCurrent == false;
     } catch (_) {
@@ -321,7 +322,7 @@ class AccessibilityAuditor {
     if (widget is TextField) return widget.enabled == false;
     // The same controls from the separate material_ui package are other
     // classes: `is` does not match them, their fields are the same.
-    final type = widget.runtimeType.toString();
+    final type = typeNameOf(widget);
     try {
       final dynamic control = widget;
       if (type.endsWith('Button')) {
