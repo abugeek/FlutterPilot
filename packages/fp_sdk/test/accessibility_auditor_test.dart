@@ -111,6 +111,58 @@ void main() {
     expect(low.single, contains('needs 4.5:1 for body text'));
   });
 
+  // Field test (Octana): a "LOCAL" environment ribbon over the bottom
+  // navigation made the "Today" tab read 1.18:1 on every screen.
+  testWidgets('text under a Banner ribbon is skipped, and counted', (
+    tester,
+  ) async {
+    const faint = TextStyle(color: Color(0xFFBBBBBB));
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => Banner(
+          message: 'LOCAL',
+          location: BannerLocation.bottomStart,
+          child: child!,
+        ),
+        home: const Scaffold(
+          backgroundColor: Colors.white,
+          body: Stack(
+            children: [
+              Positioned(
+                left: 4,
+                bottom: 4,
+                child: Text('Corner', style: faint),
+              ),
+              Positioned(
+                left: 300,
+                top: 100,
+                child: Text('Middle', style: faint),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final handle = tester.ensureSemantics();
+    await tester.pump();
+    final result = (await tester.runAsync(AccessibilityAuditor.audit))!;
+    AccessibilityAuditor.debugReleaseSemantics();
+    handle.dispose();
+
+    final low = (result['lowContrast'] as List).cast<String>();
+    expect(low, hasLength(1));
+    expect(low.single, startsWith('"Middle"'));
+    expect(result['contrastSkippedUnderBanner'], 1);
+  });
+
+  testWidgets('without a Banner nothing is skipped', (tester) async {
+    final result = await audit(
+      tester,
+      const Text('Plain', style: TextStyle(color: Color(0xFF222222))),
+    );
+    expect(result.containsKey('contrastSkippedUnderBanner'), isFalse);
+  });
+
   // Field test: a disabled "Next" button was reported at 3.18:1.
   testWidgets('a disabled control is exempt from contrast', (tester) async {
     const faint = TextStyle(color: Color(0xFFBBBBBB));

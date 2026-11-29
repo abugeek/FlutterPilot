@@ -37,9 +37,12 @@ class AccessibilityAuditor {
   static Future<Map<String, dynamic>> audit() async {
     final root = await _semanticsRoot();
     final nodes = root == null ? const <_Node>[] : _inTraversalOrder(root);
+    final contrast = await _lowContrast();
     return {
       'unlabeled': _unlabeled(nodes),
-      'lowContrast': await _lowContrast(),
+      'lowContrast': contrast.issues,
+      if (contrast.underBanner > 0)
+        'contrastSkippedUnderBanner': contrast.underBanner,
       'readingOrder': [
         for (final n in nodes.where((n) => n.actionable))
           '${n.name} (${n.rect.left.round()}, ${n.rect.top.round()})',
@@ -232,9 +235,16 @@ class AccessibilityAuditor {
   /// rendered pixels: the most common color in its box is the background,
   /// the one contrasting most with it the text (antialiased edges contrast
   /// less than the glyph core). Handles opacity, images and themes alike.
-  static Future<List<String>> _lowContrast() async {
+  ///
+  /// Text under a `Banner` ribbon ("DEBUG", an environment tag such as
+  /// "LOCAL") is not checked: the ribbon is painted over it on purpose, and
+  /// measured against the ribbon a navigation label read as 1.18:1. Those
+  /// texts are counted in `underBanner` so the skip is visible.
+  static Future<({List<String> issues, int underBanner})> _lowContrast() async {
     final shot = await _screenPixels();
-    if (shot == null) return const [];
+    if (shot == null) return (issues: const <String>[], underBanner: 0);
+    final ribbons = bannerCorners();
+    var underBanner = 0;
     // One line per code and colors: a list repeats the same Text per row.
     final issues = <String, (String, int)>{};
     var checked = 0;
@@ -253,9 +263,11 @@ class AccessibilityAuditor {
           ro.hasSize &&
           checked < 200) {
         final text = ro.text.toPlainText().trim();
-        if (text.isNotEmpty) {
+        final rect = ro.localToGlobal(Offset.zero) & ro.size;
+        if (text.isNotEmpty && ribbons.any(rect.overlaps)) {
+          underBanner++;
+        } else if (text.isNotEmpty) {
           checked++;
-          final rect = ro.localToGlobal(Offset.zero) & ro.size;
           final color = ro.text.style?.color;
           final pair = dominantPair(
             shot,
@@ -296,12 +308,59 @@ class AccessibilityAuditor {
     }
 
     WidgetsBinding.instance.rootElement?.debugVisitOnstageChildren(visit);
-    return [
-      for (final MapEntry(key: problem, value: (text, count)) in issues.entries)
-        '$text${count > 1 ? ' and ${count - 1} more like it' : ''} '
-                '$problem'
-            .trim(),
-    ];
+    return (
+      issues: [
+        for (final MapEntry(key: problem, value: (text, count))
+            in issues.entries)
+          '$text${count > 1 ? ' and ${count - 1} more like it' : ''} '
+                  '$problem'
+              .trim(),
+      ],
+      underBanner: underBanner,
+    );
+  }
+
+  /// How far a `Banner` ribbon reaches from its corner along each edge, in
+  /// logical pixels. The framework paints a 12 px band 40 px out along the
+  /// diagonal; 64 px covers it with a little margin.
+  static const double bannerReach = 64;
+
+  /// The corner square each on-screen `Banner` paints its ribbon over, in
+  /// global logical pixels.
+  static List<Rect> bannerCorners() {
+    final corners = <Rect>[];
+    void visit(Element element) {
+      final widget = element.widget;
+      if (widget is Banner) {
+        final ro = element.renderObject;
+        if (ro is RenderBox && ro.attached && ro.hasSize) {
+          final box = ro.localToGlobal(Offset.zero) & ro.size;
+          final rtl =
+              (widget.textDirection ?? Directionality.maybeOf(element)) ==
+              TextDirection.rtl;
+          final location = widget.location;
+          final start =
+              location == BannerLocation.topStart ||
+              location == BannerLocation.bottomStart;
+          final left = start != rtl;
+          final top =
+              location == BannerLocation.topStart ||
+              location == BannerLocation.topEnd;
+          corners.add(
+            Rect.fromLTWH(
+              left ? box.left : box.right - bannerReach,
+              top ? box.top : box.bottom - bannerReach,
+              bannerReach,
+              bannerReach,
+            ),
+          );
+        }
+      }
+      element.debugVisitOnstageChildren(visit);
+    }
+
+    WidgetsBinding.instance.rootElement?.debugVisitOnstageChildren(visit);
+    return corners;
   }
 
   /// The marker every route puts around its page; `isCurrent` is false

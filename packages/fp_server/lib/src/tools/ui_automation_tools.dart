@@ -1486,6 +1486,17 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   : 'No $category findings on screen.',
             );
           }
+          // After the "No ..." line: a sweep counts a screen clean when its
+          // report starts with it, and a skipped corner is not a finding.
+          final underBanner =
+              (data['contrastSkippedUnderBanner'] as num?)?.toInt() ?? 0;
+          if (underBanner > 0 &&
+              (category == 'all' || category == 'contrast')) {
+            buffer.writeln(
+              '$underBanner text${underBanner == 1 ? '' : 's'} under a Banner '
+              'ribbon (DEBUG, an environment tag) not checked for contrast.',
+            );
+          }
           if (order.isNotEmpty && !sweep) {
             final shown = order.take(15).join(' → ');
             buffer.writeln(
@@ -1832,8 +1843,20 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final totals = <String, int>{};
           var audited = 0;
           var failed = 0;
+          var visited = 0;
           var usedOsResize = false;
           var usedInAppResize = false;
+          // With routes, every route is audited at every viewport. They used to
+          // be dropped without a word: the matrix audited only the current
+          // screen and reported requested: 0.
+          final matrixRoutes = routes.take(40).toList();
+          final routeStart = matrixRoutes.isEmpty
+              ? null
+              : ((await _callExtensionRaw(
+                      'ext.flutterpilot.screenNow',
+                      {},
+                    )).data?['postActionState']
+                    as Map?)?['route'];
 
           try {
             for (final vp in viewports) {
@@ -1863,36 +1886,57 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 await Future<void>.delayed(const Duration(milliseconds: 100));
               }
 
-              final res = await _callExtensionRaw(
-                'ext.flutterpilot.auditScreenHealth',
-                auditParams,
-              );
-              if (res.isError) {
-                matrixBuffer.writeln('• $vp ($dim): Audit failed');
-                failed++;
-                continue;
-              }
-              audited++;
-              final data = res.data ?? const <String, dynamic>{};
-              addFindings(totals, screenFindings(data));
-              final ov = (data['overflows'] as List?) ?? const [];
-              final cramped = (data['crampedScrollables'] as List?) ?? const [];
-
-              if (ov.isEmpty && cramped.isEmpty) {
-                matrixBuffer.writeln('• $vp ($dim): PASS (0 overflows)');
-              } else {
-                matrixBuffer.writeln(
-                  '• $vp ($dim): FAIL (${ov.length} overflow${ov.length == 1 ? '' : 's'}, ${cramped.length} cramped)',
-                );
-                for (final o in ov) {
-                  final src = o['source'] != null ? ' at ${o['source']}' : '';
-                  matrixBuffer.writeln(
-                    '    - ${o['type']}$src: ${o['details']}',
+              for (final route
+                  in matrixRoutes.isEmpty
+                      ? const <String?>[null]
+                      : matrixRoutes) {
+                final label = route == null
+                    ? '$vp ($dim)'
+                    : '$vp ($dim) $route';
+                if (route != null) {
+                  final went = await _callExtensionRaw(
+                    'ext.flutterpilot.navigateTo',
+                    {'route': route},
                   );
-                  if (o['source'] != null) {
+                  if (went.isError) {
                     matrixBuffer.writeln(
-                      '      → Fix: apply_patch_and_verify(target: "${o['source']}", wrapWith: "Expanded")',
+                      '• $label: Could not go there: ${went.errorMessage}',
                     );
+                    failed++;
+                    continue;
+                  }
+                  visited++;
+                  await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
+                    'timeoutMs': '1500',
+                  });
+                }
+                final res = await _callExtensionRaw(
+                  'ext.flutterpilot.auditScreenHealth',
+                  auditParams,
+                );
+                if (res.isError) {
+                  matrixBuffer.writeln('• $label: Audit failed');
+                  failed++;
+                  continue;
+                }
+                audited++;
+                final data = res.data ?? const <String, dynamic>{};
+                addFindings(totals, screenFindings(data));
+                final ov = (data['overflows'] as List?) ?? const [];
+                final cramped =
+                    (data['crampedScrollables'] as List?) ?? const [];
+                // Every finding, not just overflows: the matrix used to count
+                // low contrast or small targets and still print "PASS".
+                final findings = report(data, sweep: true);
+                final clean = findings.startsWith('No ') && cramped.isEmpty;
+                matrixBuffer.writeln(
+                  clean
+                      ? '• $label: PASS'
+                      : '• $label: ${ov.isEmpty ? 'findings' : 'FAIL (${ov.length} overflow${ov.length == 1 ? '' : 's'})'}',
+                );
+                if (!findings.startsWith('No ')) {
+                  for (final line in findings.split('\n')) {
+                    matrixBuffer.writeln('    $line');
                   }
                 }
                 for (final c in cramped) {
@@ -1921,19 +1965,34 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               }
               matrixBuffer.writeln('✓ Restored initial viewport.');
             }
+            if (routeStart is String &&
+                routeStart != 'Unknown' &&
+                matrixRoutes.isNotEmpty) {
+              final back = await _callExtensionRaw(
+                'ext.flutterpilot.navigateTo',
+                {'route': routeStart},
+              );
+              if (!back.isError) matrixBuffer.writeln('Back on $routeStart.');
+            }
           }
 
           return CallToolResult(
-            content: [TextContent(text: matrixBuffer.toString().trim())],
+            content: [
+              TextContent(
+                text: FlutterPilotServer._boundToolText(
+                  matrixBuffer.toString().trim(),
+                ),
+              ),
+            ],
             structuredContent: auditVerdict(
-              requested: 0,
-              visited: 0,
+              requested: routes.length,
+              visited: visited,
               audited: audited,
               failed: failed,
-              skipped: 0,
+              skipped: routes.length - matrixRoutes.length,
               findings: totals,
               restored: restore,
-              incomplete: failed > 0,
+              incomplete: failed > 0 || routes.length > matrixRoutes.length,
               loading: false,
               status: failed > 0
                   ? (audited == 0 ? 'unavailable' : 'partial')
