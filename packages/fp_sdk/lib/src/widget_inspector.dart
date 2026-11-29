@@ -1234,6 +1234,7 @@ class PilotWidgetInspector {
       if (key == null && nested.isNotEmpty && _coversTheView(ro)) continue;
       final isToggle = _isToggle(target.widget);
       var text = _extractDescendantText(target, skip: nested);
+      if (text.isEmpty) text = _wrapperSemanticsLabel(target) ?? '';
       if (text.isEmpty && isToggle) text = _nearbyLabel(target);
       if (key == null && text.isEmpty && nested.isNotEmpty) continue;
       // A framework handler with no key or text can't be addressed anyway.
@@ -1408,6 +1409,28 @@ class PilotWidgetInspector {
       // Another widget library's control without these fields.
     }
     return null;
+  }
+
+  /// The label a `Semantics` wrapper just above [element] gives it, or null.
+  ///
+  /// A design-system button labels itself that way (`Semantics(label: ...,
+  /// excludeSemantics: true)` around the real button). While it shows a
+  /// spinner it has no text below it, and was listed as "FilledButton" though
+  /// a screen reader still said "Confirm sale".
+  static String? _wrapperSemanticsLabel(Element element) {
+    String? label;
+    var depth = 0;
+    element.visitAncestorElements((a) {
+      if (++depth > 4) return false;
+      final w = a.widget;
+      if (w is Semantics) {
+        final l = w.properties.label?.trim();
+        if (l != null && l.isNotEmpty) label = l;
+        return false;
+      }
+      return true;
+    });
+    return label;
   }
 
   /// The label a toggle sits next to: the text of its nearest ancestor that

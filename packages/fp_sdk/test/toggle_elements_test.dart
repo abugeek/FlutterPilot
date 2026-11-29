@@ -48,6 +48,26 @@ void main() {
     expect(states, ['checked', 'mixed']);
   });
 
+  // Octana's AppButton: Semantics(label, excludeSemantics) around the real
+  // button, showing a spinner instead of its text while busy.
+  testWidgets('a busy button keeps the label of its Semantics wrapper', (
+    tester,
+  ) async {
+    final list = await elements(
+      tester,
+      Semantics(
+        label: 'Confirm sale',
+        button: true,
+        excludeSemantics: true,
+        child: FilledButton(
+          onPressed: () {},
+          child: const SizedBox(width: 16, height: 16),
+        ),
+      ),
+    );
+    expect(list.single['text'], 'Confirm sale');
+  });
+
   testWidgets('a labeled button carries no state', (tester) async {
     final list = await elements(
       tester,
