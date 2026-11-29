@@ -1,0 +1,59 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fp_sdk/fp_sdk.dart';
+
+/// Field test (Octana settings): a Switch inside a settings row was listed as
+/// a bare "GestureDetector" with no label or value.
+void main() {
+  Future<List<Map<String, dynamic>>> elements(
+    WidgetTester tester,
+    Widget body,
+  ) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: body)));
+    return PilotWidgetInspector.getInteractiveElements();
+  }
+
+  testWidgets('a switch in a row is named, labeled and has its state', (
+    tester,
+  ) async {
+    final list = await elements(
+      tester,
+      Row(
+        children: [
+          const Expanded(child: Text('Keep screen on')),
+          Switch(value: false, onChanged: (_) {}),
+        ],
+      ),
+    );
+    final toggle = list.singleWhere((e) => e['type'] == 'Switch');
+    expect(toggle['state'], 'off');
+    expect(toggle['text'], 'Keep screen on');
+    expect(list.any((e) => e['type'] == 'GestureDetector'), isFalse);
+  });
+
+  testWidgets('checkbox values read as people say them', (tester) async {
+    final list = await elements(
+      tester,
+      Column(
+        children: [
+          Checkbox(value: true, onChanged: (_) {}),
+          Checkbox(value: null, tristate: true, onChanged: (_) {}),
+        ],
+      ),
+    );
+    final states = [
+      for (final e in list)
+        if (e['type'] == 'Checkbox') e['state'],
+    ];
+    expect(states, ['checked', 'mixed']);
+  });
+
+  testWidgets('a labeled button carries no state', (tester) async {
+    final list = await elements(
+      tester,
+      ElevatedButton(onPressed: () {}, child: const Text('Pay')),
+    );
+    expect(list.single['text'], 'Pay');
+    expect(list.single.containsKey('state'), isFalse);
+  });
+}

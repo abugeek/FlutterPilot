@@ -1232,7 +1232,9 @@ class PilotWidgetInspector {
       // of them: listed, it came first with every loose text on the screen
       // as its label ("Tab 1 of 8 Tab 2 of 8 … TODAY'S REVENUE …").
       if (key == null && nested.isNotEmpty && _coversTheView(ro)) continue;
-      final text = _extractDescendantText(target, skip: nested);
+      final isToggle = _isToggle(target.widget);
+      var text = _extractDescendantText(target, skip: nested);
+      if (text.isEmpty && isToggle) text = _nearbyLabel(target);
       if (key == null && text.isEmpty && nested.isNotEmpty) continue;
       // A framework handler with no key or text can't be addressed anyway.
       if (key == null &&
@@ -1248,6 +1250,7 @@ class PilotWidgetInspector {
         'type': typeNameOf(target.widget),
         'key': ?key,
         if (text.isNotEmpty) 'text': text,
+        if (isToggle) 'state': ?toggleState(target.widget),
         // A field's validation error, when one is shown.
         'fieldError': ?FormInspector.of(target)?.shown,
         'source': ?_source(target),
@@ -1364,7 +1367,62 @@ class PilotWidgetInspector {
     return !name.startsWith('_') &&
         (name.endsWith('Button') ||
             name.endsWith('ListTile') ||
-            name.endsWith('Chip'));
+            name.endsWith('Chip') ||
+            _toggleNames.contains(name));
+  }
+
+  /// Controls that hold a value instead of a label. They used to be listed by
+  /// their inner GestureDetector, with no text or state: "GestureDetector" next
+  /// to a "Keep screen on" row said nothing about the switch it was.
+  static const _toggleNames = {
+    'Switch',
+    'Checkbox',
+    'Radio',
+    'Slider',
+    'RangeSlider',
+    'CupertinoSwitch',
+    'CupertinoCheckbox',
+    'CupertinoRadio',
+    'CupertinoSlider',
+  };
+
+  static bool _isToggle(Widget w) => _toggleNames.contains(baseTypeNameOf(w));
+
+  /// A toggle's value as a person would say it, or null when it can't be read.
+  static String? toggleState(Widget w) {
+    final name = baseTypeNameOf(w);
+    try {
+      final dynamic c = w;
+      if (name.endsWith('Switch')) return c.value == true ? 'on' : 'off';
+      if (name.endsWith('Checkbox')) {
+        final Object? v = c.value;
+        return v == null ? 'mixed' : (v == true ? 'checked' : 'unchecked');
+      }
+      if (name.endsWith('Radio')) {
+        return c.groupValue == c.value ? 'selected' : 'not selected';
+      }
+      if (name.endsWith('Slider') && name != 'RangeSlider') {
+        return '${c.value}';
+      }
+    } catch (_) {
+      // Another widget library's control without these fields.
+    }
+    return null;
+  }
+
+  /// The label a toggle sits next to: the text of its nearest ancestor that
+  /// has some (a settings row), leaving the toggle itself out.
+  static String _nearbyLabel(Element toggle) {
+    var label = '';
+    var depth = 0;
+    toggle.visitAncestorElements((a) {
+      if (++depth > 8) return false;
+      final text = _extractDescendantText(a, skip: {toggle});
+      if (text.isEmpty) return true;
+      label = text.length > 60 ? '${text.substring(0, 60)}…' : text;
+      return false;
+    });
+    return label;
   }
 
   /// Whether [w] is the framework widget called [name]: Flutter's own or the

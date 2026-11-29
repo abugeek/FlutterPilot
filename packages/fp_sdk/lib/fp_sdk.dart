@@ -496,9 +496,10 @@ class FlutterPilot {
       // server sends a repeat as a difference, so the cost stays low.
       'visibleInteractiveElements': [
         for (final e in interactive.take(25))
-          e['key'] != null && e['text'] != null
-              ? '${e['text']} [${e['key']}]'
-              : (e['text'] ?? e['key'] ?? e['type']),
+          // A toggle says what it is and its value: "Switch (off): Keep
+          // screen on", not a bare "GestureDetector".
+          '${e['state'] != null ? '${e['type']} (${e['state']}): ' : ''}'
+              '${e['key'] != null && e['text'] != null ? '${e['text']} [${e['key']}]' : (e['text'] ?? e['key'] ?? e['type'])}',
       ],
       'newErrorCount': newErrors,
       if (newErrors > 0)
