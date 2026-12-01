@@ -141,13 +141,17 @@ class MigrateCommand extends Command<void> {
 
     stdout.writeln('\n========================================');
     if (filesModified == 0) {
-      stdout.writeln('✨ Project is already fully migrated to fp_*! No changes needed.');
+      stdout.writeln(
+        '✨ Project is already fully migrated to fp_*! No changes needed.',
+      );
     } else {
       stdout.writeln(
         '🎉 ${dryRun ? 'Planned' : 'Completed'} migration across $filesModified file(s) with $totalReplacements replacement(s).',
       );
       if (!dryRun) {
-        stdout.writeln('\nNext step: run `flutter pub get` to update dependencies.');
+        stdout.writeln(
+          '\nNext step: run `flutter pub get` to update dependencies.',
+        );
       }
     }
   }

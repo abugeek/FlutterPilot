@@ -47,7 +47,9 @@ ConstructorSpan? constructorSpanAt(String source, int line, int column) {
 
   // If offset is preceded by a dot (e.g. named constructor or library prefix),
   // rewind across the dot and the preceding identifier / type arguments.
-  while (offset > lineStart && (source[offset - 1] == '.' || (offset >= lineStart + 1 && source[offset] == '.'))) {
+  while (offset > lineStart &&
+      (source[offset - 1] == '.' ||
+          (offset >= lineStart + 1 && source[offset] == '.'))) {
     if (source[offset] == '.') {
       offset--;
     }
@@ -285,7 +287,8 @@ AstMatchResult? findWidgetConstructorInSource(
     hintLine: matchLine,
   );
 
-  final span = enclosing ??
+  final span =
+      enclosing ??
       (source.substring(targetOffset).startsWith('Text')
           ? constructorSpanAt(
               source,

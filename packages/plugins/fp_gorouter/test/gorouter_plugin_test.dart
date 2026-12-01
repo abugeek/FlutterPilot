@@ -100,10 +100,14 @@ void main() {
           builder: (_, _, shell) => shell,
           branches: [
             StatefulShellBranch(
-              routes: [GoRoute(path: '/feed', builder: (_, _) => const SizedBox())],
+              routes: [
+                GoRoute(path: '/feed', builder: (_, _) => const SizedBox()),
+              ],
             ),
             StatefulShellBranch(
-              routes: [GoRoute(path: '/saved', builder: (_, _) => const SizedBox())],
+              routes: [
+                GoRoute(path: '/saved', builder: (_, _) => const SizedBox()),
+              ],
             ),
           ],
         ),

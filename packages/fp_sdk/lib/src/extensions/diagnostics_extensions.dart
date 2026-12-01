@@ -75,7 +75,8 @@ extension _DiagnosticsExtensions on FlutterPilot {
       method,
       parameters,
     ) async {
-      if (parameters['restore'] == 'true' || parameters['condition'] == 'normal') {
+      if (parameters['restore'] == 'true' ||
+          parameters['condition'] == 'normal') {
         NetworkSimulation.reset();
         return ServiceExtensionResponse.result(
           json.encode({
@@ -89,9 +90,13 @@ extension _DiagnosticsExtensions on FlutterPilot {
       final errorRate = double.tryParse(parameters['errorRate'] ?? '') ?? 0.0;
       final statusCode = int.tryParse(parameters['statusCode'] ?? '');
       final condition =
-          parameters['condition'] ?? (delayMs == null && errorRate == 0.0 ? null : 'normal');
+          parameters['condition'] ??
+          (delayMs == null && errorRate == 0.0 ? null : 'normal');
       final preset = NetworkSimulation.presets[condition];
-      if (condition != null && condition != 'normal' && condition != 'offline' && preset == null) {
+      if (condition != null &&
+          condition != 'normal' &&
+          condition != 'offline' &&
+          preset == null) {
         return ServiceExtensionResponse.error(
           ServiceExtensionResponse.invalidParams,
           'condition must be: normal | slow_3g | fast_4g | offline',
@@ -349,7 +354,10 @@ extension _DiagnosticsExtensions on FlutterPilot {
       }
       final filter = parameters['filter'];
       final minCount = int.tryParse(parameters['minCount'] ?? '') ?? 1;
-      final stats = RebuildProfiler.getStats(filter: filter, minCount: minCount);
+      final stats = RebuildProfiler.getStats(
+        filter: filter,
+        minCount: minCount,
+      );
       return ServiceExtensionResponse.result(json.encode(stats));
     });
   }

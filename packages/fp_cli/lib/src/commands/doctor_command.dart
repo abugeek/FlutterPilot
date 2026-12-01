@@ -551,8 +551,8 @@ class DoctorCommand extends Command<void> {
             return DoctorCheck.fail(
               'macOS: blocked from writing to app container ($bundleId): $e',
               'Grant terminal App Management permission under System Settings > '
-              'Privacy & Security > App Management, or set '
-              '<key>com.apple.security.app-sandbox</key><false/> in macos/Runner/DebugProfile.entitlements',
+                  'Privacy & Security > App Management, or set '
+                  '<key>com.apple.security.app-sandbox</key><false/> in macos/Runner/DebugProfile.entitlements',
             );
           }
         }

@@ -101,7 +101,7 @@ void main() {
     write(
       'macos/Runner/DebugProfile.entitlements',
       '<key>com.apple.security.network.client</key>\n<true/>\n'
-      '<key>com.apple.security.app-sandbox</key>\n<false/>',
+          '<key>com.apple.security.app-sandbox</key>\n<false/>',
     );
     write(
       'macos/Runner/Release.entitlements',

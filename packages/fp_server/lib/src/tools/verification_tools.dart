@@ -105,11 +105,7 @@ mixin _VerificationToolsMixin
                   .map((c) => c.text)
                   .join('\n');
               return CallToolResult(
-                content: [
-                  TextContent(
-                    text: '$selText\nAssert: $text',
-                  ),
-                ],
+                content: [TextContent(text: '$selText\nAssert: $text')],
               );
             }
           }

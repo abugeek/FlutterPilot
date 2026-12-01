@@ -116,32 +116,31 @@ void main() {
     expect(res.errorDetail, contains('is disabled and cannot be tapped'));
   });
 
-  testWidgets(
-    'tapping a disabled CustomAppButton returns an error',
-    (tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: CustomAppButton(
-              key: Key('next_btn'),
-              label: 'Next',
-              onPressed: null,
-            ),
+  testWidgets('tapping a disabled CustomAppButton returns an error', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: CustomAppButton(
+            key: Key('next_btn'),
+            label: 'Next',
+            onPressed: null,
           ),
         ),
-      );
+      ),
+    );
 
-      // Tapping by text
-      final textRes = await callTap(tester, target: 'Next');
-      expect(textRes.isError(), isTrue);
-      expect(textRes.errorDetail, contains('is disabled and cannot be tapped'));
+    // Tapping by text
+    final textRes = await callTap(tester, target: 'Next');
+    expect(textRes.isError(), isTrue);
+    expect(textRes.errorDetail, contains('is disabled and cannot be tapped'));
 
-      // Tapping by key
-      final keyRes = await callTap(tester, target: 'next_btn');
-      expect(keyRes.isError(), isTrue);
-      expect(keyRes.errorDetail, contains('is disabled and cannot be tapped'));
-    },
-  );
+    // Tapping by key
+    final keyRes = await callTap(tester, target: 'next_btn');
+    expect(keyRes.isError(), isTrue);
+    expect(keyRes.errorDetail, contains('is disabled and cannot be tapped'));
+  });
 
   testWidgets('tapping an enabled button succeeds', (tester) async {
     var pressed = false;

@@ -194,9 +194,7 @@ class HivePilotInspector {
             },
         };
       }
-      return ServiceExtensionResponse.result(
-        json.encode({'contents': c}),
-      );
+      return ServiceExtensionResponse.result(json.encode({'contents': c}));
     });
 
     // -- ext.flutterpilot.dumpHive ----------------------------------------

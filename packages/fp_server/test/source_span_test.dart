@@ -30,7 +30,8 @@ Widget build() {
   });
 
   test('triple-quoted and raw strings, named constructors, generics', () {
-    const src = "final w = ListView.builder(a: '''x ) y''', b: r'\\)', c: f<int>(1));";
+    const src =
+        "final w = ListView.builder(a: '''x ) y''', b: r'\\)', c: f<int>(1));";
     final span = constructorSpanAt(src, 1, 11)!;
     expect(src.substring(span.offset, span.end), endsWith("f<int>(1))"));
     expect(span.namedArgs, ['a', 'b', 'c']);
@@ -42,31 +43,47 @@ Widget build() {
     expect(constructorSpanAt('Foo()', 9, 1), isNull);
   });
 
-  test('rewinds when column is inside identifier or line starts with spaces', () {
-    const src = '  runApp(const MyApp());';
-    // Column 5 is 'n' in runApp: rewinds to start of runApp
-    final spanMid = constructorSpanAt(src, 1, 5)!;
-    expect(src.substring(spanMid.offset, spanMid.end), 'runApp(const MyApp())');
+  test(
+    'rewinds when column is inside identifier or line starts with spaces',
+    () {
+      const src = '  runApp(const MyApp());';
+      // Column 5 is 'n' in runApp: rewinds to start of runApp
+      final spanMid = constructorSpanAt(src, 1, 5)!;
+      expect(
+        src.substring(spanMid.offset, spanMid.end),
+        'runApp(const MyApp())',
+      );
 
-    // Column 1 is leading space: advances to runApp
-    final spanLead = constructorSpanAt(src, 1, 1)!;
-    expect(src.substring(spanLead.offset, spanLead.end), 'runApp(const MyApp())');
-  });
+      // Column 1 is leading space: advances to runApp
+      final spanLead = constructorSpanAt(src, 1, 1)!;
+      expect(
+        src.substring(spanLead.offset, spanLead.end),
+        'runApp(const MyApp())',
+      );
+    },
+  );
 
   test('named constructor when column points to constructor name', () {
-    const src = '  floatingActionButton: FloatingActionButton.extended(\n'
+    const src =
+        '  floatingActionButton: FloatingActionButton.extended(\n'
         '    key: const Key("add_todo"),\n'
         '    label: const Text("Add"),\n'
         '  );';
     // Column 46 is 'e' of extended
     final spanNamed = constructorSpanAt(src, 1, 46);
     expect(spanNamed, isNotNull);
-    expect(src.substring(spanNamed!.offset, spanNamed.end), startsWith('FloatingActionButton.extended('));
+    expect(
+      src.substring(spanNamed!.offset, spanNamed.end),
+      startsWith('FloatingActionButton.extended('),
+    );
 
     // Column 1 advances past 'floatingActionButton: '
     final spanCol1 = constructorSpanAt(src, 1, 1);
     expect(spanCol1, isNotNull);
-    expect(src.substring(spanCol1!.offset, spanCol1.end), startsWith('FloatingActionButton.extended('));
+    expect(
+      src.substring(spanCol1!.offset, spanCol1.end),
+      startsWith('FloatingActionButton.extended('),
+    );
   });
 
   test('type arguments and library prefixes with named constructors', () {
@@ -74,7 +91,10 @@ Widget build() {
     // Inside filled
     final spanFilled = constructorSpanAt(src, 1, 37);
     expect(spanFilled, isNotNull);
-    expect(src.substring(spanFilled!.offset, spanFilled.end), 'material.List<String>.filled(5, "a")');
+    expect(
+      src.substring(spanFilled!.offset, spanFilled.end),
+      'material.List<String>.filled(5, "a")',
+    );
   });
 
   test('locating parent span enclosing a child widget', () {
@@ -89,14 +109,25 @@ Widget build() {
 }
 ''';
     final childSpan = constructorSpanAt(src, 3, 12)!;
-    expect(src.substring(childSpan.offset, childSpan.end), startsWith('FloatingActionButton.extended('));
+    expect(
+      src.substring(childSpan.offset, childSpan.end),
+      startsWith('FloatingActionButton.extended('),
+    );
 
     final parentSpan = constructorSpanAt(src, 2, 10)!;
-    expect(src.substring(parentSpan.offset, parentSpan.end), startsWith('Center('));
+    expect(
+      src.substring(parentSpan.offset, parentSpan.end),
+      startsWith('Center('),
+    );
     expect(parentSpan.offset < childSpan.offset, isTrue);
     expect(parentSpan.end > childSpan.end, isTrue);
 
-    final foundParent = enclosingConstructorSpan(src, childSpan.offset, childSpan.end, hintLine: 3);
+    final foundParent = enclosingConstructorSpan(
+      src,
+      childSpan.offset,
+      childSpan.end,
+      hintLine: 3,
+    );
     expect(foundParent, isNotNull);
     expect(foundParent!.offset, parentSpan.offset);
     expect(foundParent.end, parentSpan.end);
@@ -113,15 +144,28 @@ Widget build() {
 }
 ''';
     final textSpan = constructorSpanAt(src, 4, 14)!;
-    expect(src.substring(textSpan.offset, textSpan.end), "const Text('Hacker News')");
+    expect(
+      src.substring(textSpan.offset, textSpan.end),
+      "const Text('Hacker News')",
+    );
 
-    final innermost = enclosingConstructorSpan(src, textSpan.offset, textSpan.end, hintLine: 4);
+    final innermost = enclosingConstructorSpan(
+      src,
+      textSpan.offset,
+      textSpan.end,
+      hintLine: 4,
+    );
     expect(innermost, isNotNull);
-    expect(src.substring(innermost!.offset, innermost.end), startsWith('Center('));
+    expect(
+      src.substring(innermost!.offset, innermost.end),
+      startsWith('Center('),
+    );
   });
 
-  test('findWidgetConstructorInSource locates widget by key in single and multi-line calls', () {
-    const src = '''
+  test(
+    'findWidgetConstructorInSource locates widget by key in single and multi-line calls',
+    () {
+      const src = '''
 Widget build() {
   return Column(
     children: [
@@ -134,16 +178,17 @@ Widget build() {
   );
 }
 ''';
-    final divMatch = findWidgetConstructorInSource(src, 'divider');
-    expect(divMatch, isNotNull);
-    expect(divMatch!.type, 'Divider');
-    expect(divMatch.line, 4);
-    expect(divMatch.snippet, "Divider(key: Key('divider'))");
+      final divMatch = findWidgetConstructorInSource(src, 'divider');
+      expect(divMatch, isNotNull);
+      expect(divMatch!.type, 'Divider');
+      expect(divMatch.line, 4);
+      expect(divMatch.snippet, "Divider(key: Key('divider'))");
 
-    final fabMatch = findWidgetConstructorInSource(src, 'add_todo');
-    expect(fabMatch, isNotNull);
-    expect(fabMatch!.type, 'FloatingActionButton');
-    expect(fabMatch.line, 5);
-    expect(fabMatch.snippet, startsWith('FloatingActionButton.extended('));
-  });
+      final fabMatch = findWidgetConstructorInSource(src, 'add_todo');
+      expect(fabMatch, isNotNull);
+      expect(fabMatch!.type, 'FloatingActionButton');
+      expect(fabMatch.line, 5);
+      expect(fabMatch.snippet, startsWith('FloatingActionButton.extended('));
+    },
+  );
 }

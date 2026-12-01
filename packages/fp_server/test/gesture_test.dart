@@ -18,7 +18,10 @@ void main() {
         contains('toKey'),
       );
       expect(gestureRequestError({'gesture': 'pinch'}), contains('scale'));
-      expect(gestureRequestError({'gesture': 'slide', 'key': 's'}), contains('value'));
+      expect(
+        gestureRequestError({'gesture': 'slide', 'key': 's'}),
+        contains('value'),
+      );
       // focus works on the focused field, or unfocuses everything.
       expect(gestureRequestError({'gesture': 'focus'}), isNull);
     });
@@ -37,8 +40,10 @@ void main() {
         isNull,
       );
       expect(gestureRequestError({'gesture': 'pinch', 'scale': 2.0}), isNull);
-      expect(gestureRequestError({'gesture': 'slide', 'key': 's', 'value': 5}),
-        isNull);
+      expect(
+        gestureRequestError({'gesture': 'slide', 'key': 's', 'value': 5}),
+        isNull,
+      );
       expect(gestureRequestError({'gesture': 'focus', 'key': 'field'}), isNull);
     });
 

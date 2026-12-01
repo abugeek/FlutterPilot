@@ -29,7 +29,8 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
     CallToolResult fail(String text) =>
         CallToolResult(isError: true, content: [TextContent(text: text)]);
     final route = params['route'] as String?;
-    final cycleArg = params['cycle'] ??
+    final cycleArg =
+        params['cycle'] ??
         (route != null
             ? [
                 {
@@ -498,13 +499,15 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
             );
           }
           final growths =
-              <({
-                String name,
-                int deltaBytes,
-                int deltaInstances,
-                int currentBytes,
-                int currentInstances,
-              })>[];
+              <
+                ({
+                  String name,
+                  int deltaBytes,
+                  int deltaInstances,
+                  int currentBytes,
+                  int currentInstances,
+                })
+              >[];
           for (final c in members) {
             final name = c.classRef?.name ?? '?';
             final base = _heapBaseline![name];

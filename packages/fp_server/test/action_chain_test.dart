@@ -127,7 +127,11 @@ void main() {
       expect(
         inAppChainAction((
           tool: 'gesture_widget',
-          arguments: {'key': 'Card', 'gesture': 'long_press', 'durationMs': 800},
+          arguments: {
+            'key': 'Card',
+            'gesture': 'long_press',
+            'durationMs': 800,
+          },
         )),
         {'action': 'long_press', 'target': 'Card', 'durationMs': '800'},
       );

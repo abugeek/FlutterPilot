@@ -148,8 +148,9 @@ class AppSettingsOverride with WidgetsBindingObserver {
     double? width,
     double? height,
   ) async {
-    _windowSize =
-        (width != null && height != null) ? Size(width, height) : null;
+    _windowSize = (width != null && height != null)
+        ? Size(width, height)
+        : null;
     _hook();
     _applyMediaOverrides(changed: true);
     await _nextFrame();
