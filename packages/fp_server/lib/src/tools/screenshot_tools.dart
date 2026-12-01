@@ -5,6 +5,12 @@ part of '../../fp_server.dart';
 mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
   static Uint8List? _lastScreenshotBytes;
 
+  /// The scale a baseline and the frame compared against it are captured at
+  /// when the call names none. Saving at full resolution and then comparing
+  /// against a downscaled frame resamples the baseline and reports a few
+  /// percent of false difference on every comparison, so the two must agree.
+  static const double _defaultScreenshotScale = 0.5;
+
   static List<dynamic> _collapseRepeatedElements(
     List elements, {
     int threshold = 4,
@@ -166,10 +172,11 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         isError: true,
       );
     }
-    final res = await _callExtensionRaw(
-      'ext.flutterpilot.captureScreenshot',
-      {},
-    );
+    final scale = ((p['scale'] as num?)?.toDouble() ?? _defaultScreenshotScale)
+        .clamp(0.2, 1.0);
+    final res = await _callExtensionRaw('ext.flutterpilot.captureScreenshot', {
+      if (scale < 1.0) 'scale': scale.toString(),
+    });
     if (res.isError) return res.toCallToolResult();
     final base64Str = res.data?['data'] as String?;
     if (base64Str == null) {
@@ -190,19 +197,19 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         if (b != null) {
           final decodedImg = img.decodeImage(decoded);
           if (decodedImg != null) {
-            final x = ((b['x'] as num).toDouble()).round().clamp(
+            final x = (((b['x'] as num).toDouble()) * scale).round().clamp(
               0,
               decodedImg.width,
             );
-            final y = ((b['y'] as num).toDouble()).round().clamp(
+            final y = (((b['y'] as num).toDouble()) * scale).round().clamp(
               0,
               decodedImg.height,
             );
-            final w = ((b['w'] as num).toDouble()).round().clamp(
+            final w = (((b['w'] as num).toDouble()) * scale).round().clamp(
               1,
               decodedImg.width - x,
             );
-            final h = ((b['h'] as num).toDouble()).round().clamp(
+            final h = (((b['h'] as num).toDouble()) * scale).round().clamp(
               1,
               decodedImg.height - y,
             );
@@ -571,7 +578,11 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         },
       ),
       callback: (p, e) async {
-        final scale = (p['scale'] as num?)?.toDouble().clamp(0.2, 1.0) ?? 0.5;
+        final scale =
+            ((p['scale'] as num?)?.toDouble() ?? _defaultScreenshotScale).clamp(
+              0.2,
+              1.0,
+            );
         final format = p['format']?.toString().toLowerCase() ?? 'png';
         final quality = (p['quality'] as num?)?.toInt().clamp(10, 100) ?? 80;
         final labeled = p['labeled'] == true;
@@ -753,7 +764,11 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           }
         }
 
-        final scale = (p['scale'] as num?)?.toDouble().clamp(0.2, 1.0) ?? 0.5;
+        final scale =
+            ((p['scale'] as num?)?.toDouble() ?? _defaultScreenshotScale).clamp(
+              0.2,
+              1.0,
+            );
         final res = await _callExtensionRaw(
           'ext.flutterpilot.captureScreenshot',
           {if (scale < 1.0) 'scale': scale.toString()},
