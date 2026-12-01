@@ -55,9 +55,10 @@ class ScrollSimulator {
     return element != null && HitTestUtils.isElementHittable(element);
   }
 
-  /// Pages through [list] forward, then backward from where it started.
-  /// With [searched] (the inner lists already searched), also through the
-  /// lists across its axis on each page.
+  /// Looks for [target] from both ends of [list] inward, so an item near
+  /// either end is found in a jump or two and one in the middle costs at
+  /// most one sweep. With [searched] (the inner lists already searched),
+  /// also through the lists across its axis on each page.
   static Future<bool> _search(
     ScrollableState list,
     String target,
@@ -68,30 +69,48 @@ class ScrollSimulator {
     final position = list.position;
     final start = position.pixels;
     final step = _pageOf(list);
-    for (final direction in const [1, -1]) {
-      if (direction == -1) await _jump(list, start);
-      while (true) {
-        if (await _reveal(target)) return true;
-        if (searched != null && list.mounted) {
-          for (final inner in _lists(list.context as Element)) {
-            if (inner.position.axis == position.axis || !searched.add(inner)) {
-              continue;
-            }
-            if (await _search(inner, target, deadline, null)) return true;
-          }
+    final top = position.minScrollExtent;
+    final bottom = position.maxScrollExtent;
+    // Nothing to page through (a list with no laid-out viewport yet).
+    if (step < 1) return _reveal(target);
+
+    /// Jumps to [offset] and checks the page there, and the lists across
+    /// its axis (each once).
+    Future<bool> at(double offset) async {
+      await _jump(list, offset);
+      if (await _reveal(target)) return true;
+      if (searched == null || !list.mounted) return false;
+      for (final inner in _lists(list.context as Element)) {
+        if (inner.position.axis == position.axis || !searched.add(inner)) {
+          continue;
         }
-        if (!list.mounted) return false;
-        if (DateTime.now().isAfter(deadline)) {
-          await _jump(list, start);
-          return false;
-        }
-        final next = (position.pixels + step * direction).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
-        if ((next - position.pixels).abs() < 1) break;
-        await _jump(list, next);
+        if (await _search(inner, target, deadline, null)) return true;
       }
+      return false;
+    }
+
+    // The ends first: a row above a list opened near its end, or below one
+    // left at the top, is found without paging through the rows between —
+    // on a slow platform that is the difference between a blink and the
+    // whole budget.
+    for (final end in [top, bottom]) {
+      if (await at(end)) return true;
+      if (DateTime.now().isAfter(deadline)) {
+        await _jump(list, start);
+        return false;
+      }
+    }
+
+    // Then both ends inward at once: whatever the target's place, at most
+    // one sweep is walked, and half of it for anything nearer an end.
+    var up = top + step;
+    var down = bottom - step;
+    while (up <= down && DateTime.now().isBefore(deadline)) {
+      if (await at(up)) return true;
+      if (await at(down)) return true;
+      if (!list.mounted) return false;
+      up += step;
+      down -= step;
     }
     await _jump(list, start);
     return false;
