@@ -549,18 +549,20 @@ Future<void> main(List<String> args) async {
         copy.kill();
       }
 
-      // Platform-specific tools are listed only where they can work.
+      // Platform-specific tools are listed only where they can work: a phone
+      // (iOS via idb/simctl, Android via adb), never a desktop or web app.
       final listed =
           ((await mcp.request('tools/list', {}))['result']['tools'] as List)
               .map((t) => t['name'] as String)
               .toSet();
-      final nativeOk = isIos
+      final nativeOk = isMobile
           ? listed.contains('native_screenshot')
           : !listed.any((n) => n.startsWith('native_'));
       if (!nativeOk) failed++;
       print(
         '${nativeOk ? '✅' : '❌'} native tools '
-        '${isIos ? 'listed on iOS' : 'hidden off iOS'} (${listed.length} tools)',
+        '${isMobile ? 'listed on ${isIos ? 'iOS' : 'Android'}' : 'hidden off a phone'} '
+        '(${listed.length} tools)',
       );
       // Plugin tools only for plugins the app registered (the fixture: Dio).
       final pluginsOk =
@@ -572,8 +574,11 @@ Future<void> main(List<String> args) async {
         '${pluginsOk ? '✅' : '❌'} plugin tools only for registered plugins',
       );
       // Simulator with idb (not on CI runners): native screen, backgrounding
-      // and bringing the app back.
-      if (listed.contains('native_open_app') &&
+      // and bringing the app back. Android lists these tools too (over adb),
+      // but reports pixels rather than points and backgrounds differently, so
+      // this block stays iOS-only.
+      if (isIos &&
+          listed.contains('native_open_app') &&
           listed.contains('native_describe_screen')) {
         await check('native_describe_screen', 'native_describe_screen', {}, [
           'Send',

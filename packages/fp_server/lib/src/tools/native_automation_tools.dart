@@ -8,19 +8,20 @@ part of '../../fp_server.dart';
 /// simulated through the Flutter gesture binding never reaches these,
 /// because they are not part of the Flutter widget tree at all.
 ///
-/// macOS + iOS Simulator only, best-effort. Every tool here degrades to a
-/// clear error (not a crash) when `idb`/`simctl` are missing or no
-/// simulator is booted — this is a narrow escape hatch alongside the
-/// existing VM-service tools, not a replacement for them. Prefer
-/// `tap_widget`/`enter_text` for anything inside the Flutter app itself;
-/// reach for these only when a native dialog or the system keyboard is
-/// blocking the screen.
+/// macOS + iOS Simulator (via `idb`/`simctl`) and Android (via `adb`),
+/// best-effort. Every tool here degrades to a clear error (not a crash) when
+/// `idb`/`simctl`/`adb` are missing or nothing is connected — this is a
+/// narrow escape hatch alongside the existing VM-service tools, not a
+/// replacement for them. Prefer `tap_widget`/`enter_text` for anything
+/// inside the Flutter app itself; reach for these only when a native dialog
+/// or the system keyboard is blocking the screen.
 mixin _NativeAutomationToolsMixin on _FlutterPilotServerBase {
   final Map<String, RegisteredTool> _nativeTools = {};
 
-  /// Shows the native tools only where they can work: an iOS app, with
-  /// `xcrun` (screenshot) and `idb` (everything else) on this machine.
-  /// Called after every VM connection; hidden until then.
+  /// Shows the native tools only where they can work: a phone app — an iOS
+  /// Simulator (with `xcrun` for screenshots and `idb` for the rest) or
+  /// Android (with `adb`). Called after every VM connection; hidden until
+  /// then.
   Future<void> _updateNativeToolVisibility(
     String? operatingSystem, {
     int? pid,
