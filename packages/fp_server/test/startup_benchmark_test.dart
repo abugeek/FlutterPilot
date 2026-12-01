@@ -281,7 +281,13 @@ void main() {
         expect(result.ok, isTrue);
         final recorded =
             jsonDecode(record.readAsStringSync()) as Map<String, dynamic>;
-        expect(recorded['cwd'], dir.resolveSymbolicLinksSync());
+        // A child reports the working directory exactly as it was given, and
+        // the GitHub Windows runner hands out its temp dir in the 8.3 short
+        // form (`RUNNER~1`). Compare the canonical paths, not the strings.
+        final recordedCwd = Directory(
+          recorded['cwd'] as String,
+        ).resolveSymbolicLinksSync();
+        expect(recordedCwd, dir.resolveSymbolicLinksSync());
         expect(recorded['args'], contains(root));
       },
     );
