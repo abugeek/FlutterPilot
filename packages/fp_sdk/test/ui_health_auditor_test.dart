@@ -261,5 +261,86 @@ void main() {
       final report = UiHealthAuditor.audit();
       expect(report['clippedElementCount'], 1);
     });
+
+    testWidgets(
+      'does not flag an element whose edge lands exactly on the viewport',
+      (tester) async {
+        // Matches the bottom navigation bar that reproduced this in the field:
+        // y 640 + height 68 on a 708dp screen. That bar is fully on screen, but a
+        // strict `y + h > height` comparison reported it as cut off by 0px.
+        tester.view.physicalSize = const Size(320, 708);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    top: 640,
+                    left: 0,
+                    child: ElevatedButton(
+                      key: const Key('nav_tab'),
+                      onPressed: () {},
+                      child: const SizedBox(
+                        width: 64,
+                        height: 68,
+                        child: Text('Today'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final report = UiHealthAuditor.audit();
+        expect(report['clippedElementCount'], 0);
+        expect(report['isHealthy'], isTrue);
+      },
+    );
+
+    testWidgets(
+      'reports the real amount when an element is clipped horizontally',
+      (tester) async {
+        // Reaches the left-edge branch: an element pushed off the left reports
+        // its overshoot rather than a hardcoded 0px. The top branch is checked
+        // before the left one, so only x is out of range here.
+        tester.view.physicalSize = const Size(400, 600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() => tester.view.resetPhysicalSize());
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    top: 20,
+                    left: -12,
+                    child: ElevatedButton(
+                      key: const Key('offscreen_btn'),
+                      onPressed: () {},
+                      child: const SizedBox(
+                        width: 100,
+                        height: 50,
+                        child: Text('Submit'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final report = UiHealthAuditor.audit();
+        final clipped = (report['clippedElements'] as List).single as Map;
+        expect(clipped['issue'], contains('clipped by viewport left edge'));
+        expect(clipped['issue'], contains('cut off by 12px'));
+      },
+    );
   });
 }

@@ -246,31 +246,47 @@ class UiHealthAuditor {
       // scrolling brings it into view.
       if (e['scrollClipped'] == true) continue;
 
-      // Detect partially cut-off interactive controls on screen edges
-      final cutBottom = (y + h > logicalHeight) && (y < logicalHeight);
-      final cutRight = (x + w > logicalWidth) && (x < logicalWidth);
-      final cutTop = (y < 0) && (y + h > 0);
-      final cutLeft = (x < 0) && (x + w > 0);
+      // Detect partially cut-off interactive controls on screen edges.
+      //
+      // Report only an overshoot that reaches a whole pixel. A widget whose edge
+      // lands exactly on the viewport reports bounds equal to it to within
+      // layout rounding — e.g. a bottom navigation bar at y 640 + h 68 on a
+      // 708dp screen — and comparing with a strict `>` flagged that as
+      // "cut off by 0px", which buried real findings in noise on every route
+      // audited. `round()` gives the same guard for free: an overshoot below
+      // 0.5px rounds to 0 and is not reported.
+      final verticalOverlap = y < logicalHeight && y + h > 0;
+      final horizontalOverlap = x < logicalWidth && x + w > 0;
+      final bottomPx = (y + h - logicalHeight).round();
+      final rightPx = (x + w - logicalWidth).round();
+      final topPx = (-y).round();
+      final leftPx = (-x).round();
 
-      if (cutBottom || cutRight || cutTop || cutLeft) {
-        final cutPx = cutBottom
-            ? (y + h - logicalHeight).round()
-            : (cutRight ? (x + w - logicalWidth).round() : 0);
-        final side = cutBottom
-            ? 'bottom'
-            : (cutRight ? 'right' : (cutTop ? 'top' : 'left'));
-        clipped.add({
-          'target': e['key'] ?? e['text'] ?? e['type'],
-          'type': e['type'],
-          'issue':
-              'partially clipped by viewport $side edge (cut off by ${cutPx}px)',
-          'bounds': bounds,
-          if (e['source'] != null) 'source': e['source'],
-        });
+      if (verticalOverlap && bottomPx > 0) {
+        clipped.add(_clippedReport(e, bounds, 'bottom', bottomPx));
+      } else if (horizontalOverlap && rightPx > 0) {
+        clipped.add(_clippedReport(e, bounds, 'right', rightPx));
+      } else if (verticalOverlap && topPx > 0) {
+        clipped.add(_clippedReport(e, bounds, 'top', topPx));
+      } else if (horizontalOverlap && leftPx > 0) {
+        clipped.add(_clippedReport(e, bounds, 'left', leftPx));
       }
     }
     return clipped;
   }
+
+  static Map<String, dynamic> _clippedReport(
+    Map<String, dynamic> e,
+    Map<String, dynamic> bounds,
+    String side,
+    int cutPx,
+  ) => {
+    'target': e['key'] ?? e['text'] ?? e['type'],
+    'type': e['type'],
+    'issue': 'partially clipped by viewport $side edge (cut off by ${cutPx}px)',
+    'bounds': bounds,
+    if (e['source'] != null) 'source': e['source'],
+  };
 
   /// Calculates the overflow amount and overflowing edge of a [RenderFlex].
   static Map<String, dynamic> _computeFlexOverflow(RenderFlex ro) {
