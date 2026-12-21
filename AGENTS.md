@@ -98,3 +98,22 @@ When interacting with a Flutter app using FlutterPilot:
    If the app died in native code (an Objective-C/Swift/Kotlin exception or a signal; macOS, iOS simulator, Android), any tool's "not running" error says so, with the exception message, then (the OS writes the report ~20 s later) the frames where it was thrown and the report path.
 2. Fix the Dart source, then `hot_reload` (`restart: true` for main()/static initializer/provider-definition changes).
 3. Reproduce the triggering steps and verify with `get_errors` and `assert_widget` (§3).
+
+## Symbol lookups
+
+Read known files directly. For unfamiliar symbols, start from the project
+root with one batch, e.g. `./scripts/codegraph gather launchFileFor`.
+Pass up to five related names, quoted strings or `path:10-30` ranges.
+It samples live implementations, uses and tests. The CLI works without MCP.
+
+- Use `path:line:column` (1-based) to resolve one reference. Language
+  servers are automatic when needed. Use `--no-lsp` for speed or `--lsp`
+  to request semantic lookup.
+- Batch missing context in one follow-up. If results are incomplete or
+  unavailable, use scoped `rg`. Verify all references for renames or removal.
+- Run `./scripts/codegraph sync` after source edits outside MCP. Only a
+  new checkout needs `./scripts/codegraph init` (Node, npm, sh). Gather
+  needs Python 3.10+ and rg. Keep `focus` for brief caller lists and
+  `codegraph_explore` for broader questions.
+
+Verify registered tool names and extension strings in source.

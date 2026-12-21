@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart' show InputDecorator;
 import 'package:flutter/widgets.dart';
 

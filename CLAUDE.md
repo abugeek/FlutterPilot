@@ -98,3 +98,5 @@ When interacting with a Flutter app using FlutterPilot:
    If the app died in native code (an Objective-C/Swift/Kotlin exception or a signal; macOS, iOS simulator, Android), any tool's "not running" error says so, with the exception message, then (the OS writes the report ~20 s later) the frames where it was thrown and the report path.
 2. Fix the Dart source, then `hot_reload` (`restart: true` for main()/static initializer/provider-definition changes).
 3. Reproduce the triggering steps and verify with `get_errors` and `assert_widget` (§3).
+
+Read known files directly. For unfamiliar symbols, batch up to five names in one `./scripts/codegraph gather launchFileFor` call from the project root. See [Symbol lookups](AGENTS.md#symbol-lookups) for options and fallback.

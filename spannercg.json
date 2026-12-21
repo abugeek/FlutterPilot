@@ -1,0 +1,18 @@
+{
+  "repoId": "abugeek/FlutterPilot",
+  "exclude": [
+    ".agents/",
+    ".claude/",
+    ".goose/",
+    ".hermes/",
+    "graphify-out/",
+    "**/.build/",
+    "**/build/",
+    "**/DerivedData/",
+    "*.g.dart",
+    "*.mocks.dart",
+    "*.freezed.dart",
+    "**/app_localizations*.dart",
+    "examples/flutter_pilot_example/ios/Runner/Runner-Bridging-Header.h"
+  ]
+}

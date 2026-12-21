@@ -1,5 +1,5 @@
-import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart'; // ignore: deprecated_member_use
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'ai_overlay_manager.dart';
 import 'form_inspector.dart';
 import 'hit_test_utils.dart';

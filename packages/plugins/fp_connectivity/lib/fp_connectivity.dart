@@ -1,3 +1,6 @@
+/// FlutterPilot integration for inspecting connectivity in a running app.
+library fp_connectivity;
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
