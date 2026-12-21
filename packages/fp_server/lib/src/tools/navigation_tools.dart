@@ -716,6 +716,11 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
     }
 
     final before = await viewport();
+    if (before == '${size.width}x${size.height}' &&
+        context?.operatingSystem == 'windows' &&
+        context?.isWeb == false) {
+      return (line: '✓ $label (already at $before)', failed: false);
+    }
     final problem = await resizeAppWindow(
       // A web app's VM reports the host's OS; the browser owns its window.
       operatingSystem: context?.isWeb ?? false

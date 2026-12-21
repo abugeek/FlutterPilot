@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42078 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 42398 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -246,32 +246,35 @@ _Read-only._
 
 ## `audit_screen_health`
 
-Audits layout overflows, tap targets, contrast, labels, tokens, keyboard, or viewports.
+Audit layout, accessibility and design across screens.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `routes` | array | no | Routes to sweep. |
 | `category` | string: all \| overflow \| a11y \| contrast \| tokens | no | Category filter (default all). |
 | `query` | string | no | Filter by widget, key, file, or text. |
-| `designQuality` | boolean | no | Audit 4/8dp spacing, typography, and tokens. |
+| `designQuality` | boolean | no | Spacing, type, palette, radii and frames. |
+| `designSpec` | object | no | Allowed values (#RRGGBB or #AARRGGBB). |
+| `preview` | boolean | no | Screenshot here or at up to 4 sizes. |
 | `viewports` | array | no | Viewports (phone, tablet, desktop, WxH). |
 | `keyboardInset` | number | no | Keyboard height in dp to test and restore. |
-| `restore` | boolean | no | Restore initial state afterwards (default true). |
+| `restore` | boolean | no | Restore state (default true). |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{requested: int, visited: int, audited: int, failed: int, skipped: int, findings: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int}, restored: bool, incomplete: bool, loading: bool, status?: "ok"|"partial"|"unavailable", reason?: string}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{requested: int, visited: int, audited: int, failed: int, skipped: int, findings: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int}, restored: bool, incomplete: bool, loading: bool, status?: "ok"|"partial"|"unavailable", reason?: string}`
 
 ## `execute_action_chain`
 
-Runs steps in order, stopping on failure; returns step outcomes and final screen state.
+Run steps until failure. Return outcomes and final screen state.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `steps` | array | yes | Ordered list of {tool, arguments} steps. |
+| `review` | boolean | no | Screenshot and design audit. |
 | `exportAsTest` | boolean | no | Write executed flow as an integration test. |
 | `testName` | string | no | Generated test name. |
 | `testFilePath` | string | no | Output test file path. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{passed: bool, completedSteps: int, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{passed: bool, completedSteps: int, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
 
 ## `native_screenshot`
 
@@ -510,13 +513,14 @@ _Read-only._
 
 ## `hot_reload`
 
-Hot reloads edited .dart files into running app (keeping state). restart:true resets state; waitForSettled checks settle/errors; waitFor awaits widget.
+Reload Dart edits, preserving state. Check settlement and errors.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `restart` | boolean | no | Hot restart instead of hot reload. |
-| `waitForSettled` | boolean | no | Wait for frame settlement and verify 0 new errors (default true). |
-| `waitFor` | string | no | Optional widget key/text to wait for after reload. |
+| `review` | boolean | no | Screenshot and design audit. |
+| `restart` | boolean | no | Restart and reset state. |
+| `waitForSettled` | boolean | no | Verify settlement and errors (default true). |
+| `waitFor` | string | no | Wait for widget key/text. |
 | `settleTimeoutMs` | integer | no | Screen settle timeout in ms (default 2000). |
 
 ## `launch_app`

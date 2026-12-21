@@ -50,12 +50,9 @@ Every action reports whether the route changed, a widget-tree diff and what is t
 - `profile_action(tool, arguments)` — CPU profile of one action: the app functions it ran (self/total ms, file:line), and for janky frames build/layout/paint/raster and the app widgets that rebuilt
 - `get_memory_details` (classes:true: top classes by heap) — compare before/after a screen for leaks
 
-## Fixing
-1. `get_errors` → your source frame (file:line)
-2. edit the Dart source → `hot_reload` (restart:true for main()/static initializers/provider definitions)
-3. repeat the steps; `assert_widget` / `get_errors` to confirm
+<!-- include: feature-review -->
 
-## Keep the app running
-- Building the app again takes minutes; `hot_reload` under a second.
-- `hot_reload(restart: true)` recompiles every changed Dart file and runs main() again: use it after a git checkout/merge too, and to get out of a stuck screen or a bad app state.
-- Run the app again only for pubspec.yaml (dependencies, assets), native code, --dart-define values, another device or build mode, or a dead process. Don't kill it when a task is done.
+## After editing
+
+Check `get_errors`. Use `hot_reload(restart: true)` for main() or static changes.
+Keep the app running. Relaunch for pubspec.yaml, native changes, assets or build mode.

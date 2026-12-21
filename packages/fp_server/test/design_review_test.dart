@@ -1,0 +1,181 @@
+import 'package:fp_server/fp_server.dart';
+import 'package:fp_server/src/design_review.dart';
+import 'package:fp_server/src/structured_results.dart';
+import 'package:mcp_dart/mcp_dart.dart' show TextContent;
+import 'package:test/test.dart';
+
+void main() {
+  test('normalizes RGB, ARGB, fractional sizes and duplicate tokens', () {
+    expect(
+      parseDesignSpec({
+        'spacing': [0, 6, 6.0, 12],
+        'colors': ['#abcdef', '#FFABCDEF', '#902825ad'],
+        'fontSizes': [14, 15.5],
+        'radii': [7],
+      }),
+      {
+        'spacing': [0, 6, 12],
+        'colors': ['#FFABCDEF', '#902825AD'],
+        'fontSizes': [14, 15.5],
+        'radii': [7],
+      },
+    );
+  });
+
+  test('invalid designSpec never means no violations', () {
+    for (final spec in [
+      {},
+      {
+        'fontSize': [14],
+      },
+      {
+        'colors': ['purple'],
+      },
+      {
+        'colors': ['#abxdef'],
+      },
+      {
+        'spacing': [-1],
+      },
+      {
+        'spacing': [double.nan],
+      },
+      {'radii': []},
+      {'radii': 'all'},
+      {'spacing': List.filled(129, 1)},
+    ]) {
+      expect(() => parseDesignSpec(spec), throwsFormatException);
+    }
+  });
+
+  test('checks for absent measurements and older SDKs', () {
+    const spec = {
+      'colors': ['#FF123456'],
+    };
+    expect(designCoverageIssue({}, spec), contains('Update fp_sdk'));
+    expect(
+      designCoverageIssue({'unavailable': 'no tracking'}, spec),
+      'no tracking',
+    );
+    final design = <String, dynamic>{
+      'widgets': 2,
+      'specChecked': ['colors'],
+      'values': {},
+    };
+    expect(designCoverageIssue({'design': design}, spec), contains('colors'));
+    design['values'] = {
+      'colors': {'#FF123456': 1},
+    };
+    expect(designCoverageIssue({'design': design}, spec), isNull);
+  });
+
+  test('inventory distinguishes debug samples, no samples and hidden apps', () {
+    final data = <String, dynamic>{
+      'design': {
+        'values': {
+          'spacing': {'6': 4, '8': 1},
+        },
+        'distinct': {'spacing': 3},
+      },
+      'frames': {'sampleCount': 0},
+    };
+    expect(designInventory(data), contains('6×4, 8 (+1 more)'));
+    expect(designInventory(data), contains('No samples'));
+    data['frames'] = {'sampleCount': 20, 'note': 'hidden'};
+    expect(designInventory(data), contains('Frames unavailable. hidden'));
+    data['frames'] = {
+      'sampleCount': 20,
+      'frameBudgetMs': 8.33,
+      'jankCount': 2,
+      'p90FrameMs': 9,
+      'avgBuildDurationMs': 3,
+      'avgRasterDurationMs': 2,
+    };
+    expect(designInventory(data), contains('debug estimate, rolling'));
+    data['build'] = 'profile';
+    expect(
+      designInventory(data),
+      contains('profile, rolling)  2/20 over 8.33ms'),
+    );
+  });
+
+  test('structured verdict preserves design and layout counts', () {
+    const counts = {
+      'offGridSpacing': 1,
+      'offGridRadii': 2,
+      'outsideScheme': 3,
+      'clippedElements': 4,
+      'clippedText': 5,
+      'crampedScrollables': 6,
+      'coveredText': 7,
+      'designMismatches': 8,
+    };
+    final result = auditVerdict(
+      requested: 0,
+      visited: 0,
+      audited: 1,
+      failed: 0,
+      skipped: 0,
+      findings: counts,
+      restored: true,
+      incomplete: false,
+      loading: false,
+    );
+    expect(structuredProblems('audit_screen_health', result), isEmpty);
+    expect(
+      structuredProblems('execute_action_chain', {
+        'passed': true,
+        'completedSteps': 1,
+        'totalSteps': 1,
+        'review': {'incomplete': false, 'findings': result['findings']},
+      }),
+      isEmpty,
+    );
+    for (final entry in counts.entries) {
+      expect(result['findings'][entry.key], entry.value);
+    }
+  });
+
+  final server = FlutterPilotServer(vmServiceUri: 'ws://localhost:8888');
+  test('rejects unreviewable combinations before changing the app', () async {
+    for (final args in <Map<String, dynamic>>[
+      {'preview': true, 'viewports': List.filled(5, 'tablet')},
+      {
+        'preview': true,
+        'routes': ['/'],
+      },
+      {'designQuality': true, 'keyboardInset': 280},
+      {
+        'designSpec': {
+          'spacing': [-1],
+        },
+        'routes': ['/'],
+      },
+      {
+        'category': 'tokens',
+        'viewports': ['phone'],
+      },
+    ]) {
+      final result = await server.callToolForTest('audit_screen_health', args);
+      expect(result.isError, isTrue);
+      expect(result.structuredContent?['audited'], 0);
+      expect(result.structuredContent?['incomplete'], isTrue);
+      expect(
+        (result.content.first as TextContent).text,
+        isNot(contains('Not connected')),
+      );
+    }
+  });
+
+  test('review does not attempt a screenshot on invalid actions', () async {
+    final result = await server.callToolForTest('execute_action_chain', {
+      'steps': [
+        {'tool': 'does_not_exist'},
+      ],
+      'review': true,
+    });
+    expect(result.isError, isTrue);
+    expect(result.structuredContent?['completedSteps'], 0);
+    expect(result.content, hasLength(1));
+  });
+}

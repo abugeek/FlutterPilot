@@ -23,6 +23,7 @@ import 'src/call_log.dart';
 import 'src/code_freshness.dart';
 import 'src/cpu_profile.dart';
 import 'src/debug_log_merge.dart';
+import 'src/design_review.dart';
 import 'src/effect_policy.dart';
 import 'src/fleet_compare.dart';
 import 'src/fleet_manager.dart';
@@ -345,6 +346,45 @@ abstract class _FlutterPilotServerBase {
       route: current == null || current == 'Unknown' ? null : current,
     );
   }
+
+  /// A review observes the completed action. It must never replay it or turn
+  /// a failed screenshot into a failed tap (and a potentially unsafe retry).
+  ToolFunction _withReview(ToolFunction run) => (args, extra) async {
+    final result = await run(args, extra);
+    if (args['review'] != true || result.isError == true) return result;
+    final content = [...result.content];
+    Map<String, dynamic>? audit;
+    try {
+      if (_activeContext?.hasSdk == false) {
+        content.add(
+          TextContent(
+            text: 'Design checks need fp_sdk. Showing the screen only.',
+          ),
+        );
+        final shot = await _toolCallbacks['capture_screenshot']!({}, extra);
+        content.addAll(shot.content);
+      } else {
+        final review = await _toolCallbacks['audit_screen_health']!({
+          'designQuality': true,
+          'preview': true,
+        }, extra);
+        audit = review.structuredContent;
+        if (review.isError == true || audit?['incomplete'] != false) {
+          content.add(TextContent(text: 'Screen review incomplete.'));
+        }
+        content.addAll(review.content);
+      }
+    } catch (error) {
+      content.add(TextContent(text: 'Screen review unavailable. $error'));
+    }
+    return withVerdict(keepingStructured(result, content: content), {
+      ...?result.structuredContent,
+      'review': {
+        'incomplete': audit?['incomplete'] != false,
+        'findings': ?audit?['findings'],
+      },
+    });
+  };
 
   /// Registers a tool. An unexpected exception becomes an error that names
   /// the tool and the cause — mcp_dart would replace it with a bare

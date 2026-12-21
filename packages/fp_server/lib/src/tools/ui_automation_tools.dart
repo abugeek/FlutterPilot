@@ -1310,9 +1310,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'audit_screen_health',
-      description:
-          'Audits layout overflows, tap targets, contrast, labels, tokens, '
-          'keyboard, or viewports.',
+      description: 'Audit layout, accessibility and design across screens.',
       inputSchema: ToolInputSchema(
         properties: {
           'routes': JsonSchema.array(
@@ -1327,7 +1325,18 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'Filter by widget, key, file, or text.',
           ),
           'designQuality': JsonSchema.boolean(
-            description: 'Audit 4/8dp spacing, typography, and tokens.',
+            description: 'Spacing, type, palette, radii and frames.',
+          ),
+          'designSpec': JsonSchema.object(
+            description: 'Allowed values (#RRGGBB or #AARRGGBB).',
+            properties: {
+              for (final name in ['spacing', 'fontSizes', 'radii'])
+                name: JsonSchema.array(items: JsonSchema.number()),
+              'colors': JsonSchema.array(items: JsonSchema.string()),
+            },
+          ),
+          'preview': JsonSchema.boolean(
+            description: 'Screenshot here or at up to 4 sizes.',
           ),
           'viewports': JsonSchema.array(
             items: JsonSchema.string(),
@@ -1337,11 +1346,91 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'Keyboard height in dp to test and restore.',
           ),
           'restore': JsonSchema.boolean(
-            description: 'Restore initial state afterwards (default true).',
+            description: 'Restore state (default true).',
           ),
         },
       ),
       callback: (p, e) async {
+        final routes = [
+          for (final r in (p['routes'] as List?) ?? const []) '$r',
+        ];
+        final viewports = [
+          for (final v in (p['viewports'] as List?) ?? const []) '$v',
+        ];
+        final requestedCategory = p['category']?.toString() ?? 'all';
+        final keyboard = p['keyboardInset'] != null || p['height'] != null;
+        final preview = p['preview'] == true;
+        final designQuality =
+            p['designQuality'] == true || p['designSpec'] != null;
+        CallToolResult invalid(String message) => CallToolResult(
+          isError: true,
+          content: [TextContent(text: message)],
+          structuredContent: auditVerdict(
+            requested: routes.length,
+            visited: 0,
+            audited: 0,
+            failed: 0,
+            skipped: routes.length,
+            findings: const {},
+            restored: true,
+            incomplete: true,
+            loading: false,
+            status: 'unavailable',
+            reason: message,
+          ),
+        );
+        if (preview &&
+            (routes.isNotEmpty ||
+                keyboard ||
+                viewports.length > 4 ||
+                requestedCategory == 'tokens')) {
+          return invalid(
+            'Use preview on the current screen or up to 4 viewports, without routes, keyboardInset or category tokens.',
+          );
+        }
+        if (designQuality && (keyboard || requestedCategory != 'all')) {
+          return invalid(
+            'Run design checks with category all and without keyboardInset.',
+          );
+        }
+        if ((keyboard && (routes.isNotEmpty || viewports.isNotEmpty)) ||
+            (requestedCategory == 'tokens' &&
+                (routes.isNotEmpty || viewports.isNotEmpty || keyboard))) {
+          return invalid(
+            'Run keyboardInset or category tokens separately on the current screen.',
+          );
+        }
+        Map<String, List<Object>>? spec;
+        try {
+          if (p['designSpec'] is Map) {
+            spec = parseDesignSpec(p['designSpec'] as Map);
+          }
+        } on FormatException catch (err) {
+          return invalid(err.message);
+        }
+        final auditParams = {
+          if (designQuality) 'designQuality': 'true',
+          if (spec != null) 'designSpec': jsonEncode(spec),
+        };
+        final previewContent = <Content>[];
+        final gaps = <String>{};
+        Future<void> addPreview(String label) async {
+          if (!preview) return;
+          final shot = await _callExtensionRaw(
+            'ext.flutterpilot.captureScreenshot',
+            {'scale': '0.5'},
+          );
+          final bytes = shot.data?['data'];
+          if (shot.isError || bytes is! String || bytes.isEmpty) {
+            gaps.add('$label preview unavailable. ${shot.errorMessage ?? ''}');
+          } else {
+            previewContent.add(TextContent(text: '$label preview (0.5×)'));
+            previewContent.add(
+              ImageContent(data: bytes, mimeType: 'image/png'),
+            );
+          }
+        }
+
         final queryStr = p['query']?.toString().toLowerCase();
         bool matchesQuery(dynamic item) {
           if (queryStr == null || queryStr.isEmpty) return true;
@@ -1349,6 +1438,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             for (final key in const [
               'source',
               'target',
+              'text',
               'details',
               'issue',
               'type',
@@ -1368,6 +1458,58 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             return false;
           }
           return item.toString().toLowerCase().contains(queryStr);
+        }
+
+        String formatTokenAudit(
+          Map<String, dynamic> data, {
+          String filterType = 'all',
+        }) {
+          final colors = ((data['unthemedColors'] as List?) ?? const [])
+              .where(matchesQuery)
+              .toList();
+          final radii = ((data['offGridRadii'] as List?) ?? const [])
+              .where(matchesQuery)
+              .toList();
+          final colorCount = data['unthemedColorCount'] ?? colors.length;
+          final radiusCount = data['offGridRadiusCount'] ?? radii.length;
+          final buf = StringBuffer(
+            'Checked ${data['checked'] ?? 0} colors and radii set in the '
+            'app\'s code on this screen.',
+          );
+          if (colors.isEmpty && radii.isEmpty) {
+            buf.write(' No matching color or radius suggestions.');
+          }
+          String at(Map m) =>
+              m['location'] != null ? ' at ${m['location']}' : '';
+          if (colors.isNotEmpty &&
+              (filterType == 'all' || filterType == 'colors')) {
+            buf.write('\nOutside the ColorScheme (review) ($colorCount):');
+            for (final c in colors.cast<Map>()) {
+              buf.write(
+                '\n  ${c['color']} in ${c['widget']}${at(c)} '
+                '(closest: ${c['closestToken']})',
+              );
+            }
+            if (colorCount is int && colorCount > colors.length) {
+              buf.write('\n  … ${colorCount - colors.length} more');
+            }
+          }
+          if (radii.isNotEmpty &&
+              (filterType == 'all' || filterType == 'radii')) {
+            buf.write('\nCorner radii off the 4dp grid ($radiusCount):');
+            for (final r in radii.cast<Map>()) {
+              buf.write(
+                '\n  ${r['radius']} in ${r['widget']}${at(r)} '
+                '(nearest: ${r['nearest']})',
+              );
+            }
+          }
+          if (radiusCount is int &&
+              radiusCount > radii.length &&
+              radii.isNotEmpty) {
+            buf.write('\n  … ${radiusCount - radii.length} more');
+          }
+          return buf.toString();
         }
 
         // One screen's findings; a sweep shows fewer per kind and leaves
@@ -1413,6 +1555,11 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   : '';
               return '${o['type']}$src: overflowed$px$side${o['details'] != null && !o['details'].toString().contains('overflowed') ? ' (${o['details']})' : ''}$fix';
             });
+            section(
+              'Cramped scrollables',
+              list('crampedScrollables'),
+              (c) => "${c['type']} ${c['source'] ?? ''} ${c['details']}",
+            );
             final clippedList = list('clippedElements');
             section('Clipped interactive elements', clippedList, (c) {
               final target = c['target'] ?? c['type'] ?? 'Element';
@@ -1425,7 +1572,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             section('Small tap targets', targets, (a) {
               final src = a['source'] != null ? ' at ${a['source']}' : '';
               final fix = a['source'] != null
-                  ? '\n  → Fix: apply_patch_and_verify(target: "${a['source']}", wrapWith: "SizedBox(width: 48, height: 48)") or add padding'
+                  ? '\n  → Enlarge the hit area with padding inside the control.'
                   : '';
               return '`${a['target']}` (${a['type']})$src: ${a['issue']}$fix';
             });
@@ -1465,18 +1612,58 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           if (category == 'all') {
             section('Reading order jumps', jumps, (j) => '$j');
-            final gridIssues = list('spacingGridIssues');
-            section(
-              'Padding off the 4dp grid, set in the app\'s code',
-              gridIssues,
-              (g) =>
-                  '${g['widget']} ${g['source']}: ${g['details']}'
-                  '${(g['count'] ?? 1) > 1 ? ' (×${g['count']})' : ''}',
-            );
-            final typography = list('typographyHierarchy');
-            if (typography.isNotEmpty && !sweep) {
-              buffer.writeln('Typography hierarchy: ${typography.join(", ")}');
+            if (designQuality) {
+              section(
+                'Text behind a floating button (review scroll clearance)',
+                list('coveredText'),
+                (c) =>
+                    "Text ${c['source'] ?? ''} intersects FloatingActionButton ${c['target'] ?? ''} by ${c['details']}",
+              );
+              final issue = designCoverageIssue(data, spec);
+              if (issue != null) {
+                gaps.add(issue);
+                buffer.writeln('Design review incomplete. $issue');
+              }
+              void designRows(String title, List rows, int total) {
+                final matching = rows.where(matchesQuery).toList();
+                section(
+                  title,
+                  matching,
+                  (g) =>
+                      '${g['widget']} ${g['source'] ?? ''} ${g['details']}'
+                      '${(g['count'] ?? 1) > 1 ? ' (×${g['count']})' : ''}',
+                );
+                if (total > rows.length) {
+                  buffer.writeln(
+                    '$title has ${total - rows.length} more beyond the SDK sample.',
+                  );
+                }
+              }
+
+              final design = data['design'] as Map?;
+              designRows(
+                'Outside designSpec',
+                design?['mismatches'] as List? ?? const [],
+                design?['mismatchCount'] as int? ?? 0,
+              );
+              designRows(
+                'Spacing off the 4dp grid (review)',
+                data['spacingGridIssues'] as List? ?? const [],
+                data['spacingGridIssueCount'] as int? ?? 0,
+              );
+              if ((data['unthemedColorCount'] ?? 0) > 0 ||
+                  (data['offGridRadiusCount'] ?? 0) > 0) {
+                buffer.writeln(formatTokenAudit(data));
+              }
             }
+          }
+          final clips = list('clippedText');
+          if (designQuality || category == 'overflow') {
+            section(
+              'Truncated text (review intent)',
+              clips,
+              (c) => '"${c['text']}" ${c['source'] ?? ''} ${c['details']}',
+            );
           }
           if (buffer.isEmpty) {
             buffer.writeln(
@@ -1484,6 +1671,22 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   ? 'No layout overflows, small tap targets, unlabeled controls, '
                         'low-contrast text or reading order jumps.'
                   : 'No $category findings on screen.',
+            );
+          }
+          if (!sweep && designQuality) {
+            if (spec != null) {
+              buffer.writeln(
+                'Design spec  ${data['design']?['mismatchCount'] ?? 'unknown'} deviations in measured values.',
+              );
+            }
+            buffer.writeln(designInventory(data));
+          }
+          // Ellipses can be intentional. Keep them advisory for smoke runs.
+          if (!designQuality && category == 'all' && !sweep) {
+            section(
+              'Truncated text (review intent)',
+              clips,
+              (c) => '"${c['text']}" ${c['source'] ?? ''} ${c['details']}',
             );
           }
           // After the "No ..." line: a sweep counts a screen clean when its
@@ -1497,7 +1700,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'ribbon (DEBUG, an environment tag) not checked for contrast.',
             );
           }
-          if (order.isNotEmpty && !sweep) {
+          if (order.isNotEmpty && !sweep && !preview) {
             final shown = order.take(15).join(' → ');
             buffer.writeln(
               'Screen reader order (${order.length} controls): $shown'
@@ -1520,8 +1723,22 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             'unlabeled': n('unlabeled'),
             'lowContrast': n('lowContrast'),
             'readingOrderJumps': n('readingOrderJumps'),
+            for (final key in [
+              'crampedScrollables',
+              'clippedElements',
+              'clippedText',
+              'coveredText',
+            ])
+              if (data.containsKey(key)) key: n(key),
             if (data.containsKey('spacingGridIssues'))
-              'offGridSpacing': n('spacingGridIssues'),
+              'offGridSpacing':
+                  data['spacingGridIssueCount'] ?? n('spacingGridIssues'),
+            if (data.containsKey('offGridRadiusCount'))
+              'offGridRadii': data['offGridRadiusCount'],
+            if (data.containsKey('unthemedColorCount'))
+              'outsideScheme': data['unthemedColorCount'],
+            if (data['design'] != null)
+              'designMismatches': data['design']['mismatchCount'] ?? 0,
           };
         }
 
@@ -1531,65 +1748,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
         }
 
-        final routes = [
-          for (final r in (p['routes'] as List?) ?? const []) '$r',
-        ];
-        final auditParams = {
-          if (p['designQuality'] == true) 'designQuality': 'true',
-        };
-        final viewports = [
-          for (final v in (p['viewports'] as List?) ?? const []) '$v',
-        ];
         final restore = p['restore'] != false;
 
-        String formatTokenAudit(
-          Map<String, dynamic> data, {
-          String filterType = 'all',
-        }) {
-          final colors = ((data['unthemedColors'] as List?) ?? const [])
-              .where(matchesQuery)
-              .toList();
-          final radii = ((data['offGridRadii'] as List?) ?? const [])
-              .where(matchesQuery)
-              .toList();
-          final colorCount = data['unthemedColorCount'] ?? colors.length;
-          final radiusCount = data['offGridRadiusCount'] ?? radii.length;
-          final buf = StringBuffer(
-            'Checked ${data['checked'] ?? 0} colors and radii set in the '
-            'app\'s code on this screen.',
-          );
-          if (colors.isEmpty && radii.isEmpty) {
-            buf.write(' All come from the theme.');
-          }
-          String at(Map m) =>
-              m['location'] != null ? ' at ${m['location']}' : '';
-          if (colors.isNotEmpty &&
-              (filterType == 'all' || filterType == 'colors')) {
-            buf.write('\nNot from the ColorScheme ($colorCount):');
-            for (final c in colors.cast<Map>()) {
-              buf.write(
-                '\n  ${c['color']} in ${c['widget']}${at(c)} '
-                '(closest: ${c['closestToken']})',
-              );
-            }
-            if (colorCount is int && colorCount > colors.length) {
-              buf.write('\n  … ${colorCount - colors.length} more');
-            }
-          }
-          if (radii.isNotEmpty &&
-              (filterType == 'all' || filterType == 'radii')) {
-            buf.write('\nCorner radii off the 4dp grid ($radiusCount):');
-            for (final r in radii.cast<Map>()) {
-              buf.write(
-                '\n  ${r['radius']} in ${r['widget']}${at(r)} '
-                '(nearest: ${r['nearest']})',
-              );
-            }
-          }
-          return buf.toString();
-        }
-
-        final requestedCategory = p['category']?.toString() ?? 'all';
         if (requestedCategory == 'tokens') {
           final res = await _callExtensionRaw(
             'ext.flutterpilot.auditDesignTokens',
@@ -1642,7 +1802,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               audited: 1,
               failed: 0,
               skipped: 0,
-              findings: const {},
+              findings: screenFindings(data),
               restored: true,
               incomplete: false,
               loading: false,
@@ -1748,7 +1908,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   buf.write('\n    - ${o['details'] ?? o['type']}$src');
                   if (o['source'] != null) {
                     buf.write(
-                      '\n      → Fix: apply_patch_and_verify(target: "${o['source']}", wrapWith: "SingleChildScrollView")',
+                      '\n      → Inspect the constraints at ${o['source']} with the keyboard open.',
                     );
                   }
                 }
@@ -1828,6 +1988,28 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             );
           }
           final initialViewport = snapshot.data?['viewport'];
+          final initialOverride = snapshot.data?['viewportOverride'];
+          final initialSize = initialViewport is Map
+              ? '${initialViewport['width']}x${initialViewport['height']}'
+              : null;
+          // Windows resizes the client area directly. macOS resizes the
+          // outer window, so restoring its client area would lose the title bar.
+          final restoreSize = context?.operatingSystem == 'windows'
+              ? initialSize
+              : initialOs;
+          if (restore &&
+              (initialSize == null ||
+                  (context?.isWeb != true &&
+                      const {
+                        'macos',
+                        'windows',
+                      }.contains(context?.operatingSystem) &&
+                      restoreSize == null))) {
+            return invalid(
+              'Cannot read the initial window size for restoration. No resize attempted.',
+            );
+          }
+          var restored = restore;
 
           const presets = <String, ({int width, int height})>{
             'phone': (width: 390, height: 844),
@@ -1867,23 +2049,43 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 continue;
               }
               final dim = '${sz.width}x${sz.height}';
-              final osResized = await _setWindowSize(p, dim);
-              if (!osResized.failed) {
+              // A MediaQuery size override alone never proves that a Row
+              // received the requested constraints. Label simulations as such.
+              if (context?.isWeb != true &&
+                  const {
+                    'macos',
+                    'windows',
+                  }.contains(context?.operatingSystem)) {
                 usedOsResize = true;
-              } else {
+              }
+              final osResized = await _setWindowSize(p, dim);
+              if (osResized.failed) {
+                if (context?.isWeb != true &&
+                    const {
+                      'macos',
+                      'windows',
+                    }.contains(context?.operatingSystem)) {
+                  matrixBuffer.writeln(
+                    '• $vp ($dim) resize failed. ${osResized.line}',
+                  );
+                  failed++;
+                  continue;
+                }
+                usedInAppResize = true;
                 final appResized = await _callExtensionRaw(
                   'ext.flutterpilot.setWindowSize',
                   {'width': '${sz.width}', 'height': '${sz.height}'},
                 );
                 if (appResized.isError) {
                   matrixBuffer.writeln(
-                    '• $vp ($dim): Failed (${osResized.line})',
+                    '• $vp ($dim) resize failed. ${osResized.line}',
                   );
                   failed++;
                   continue;
                 }
-                usedInAppResize = true;
-                await Future<void>.delayed(const Duration(milliseconds: 100));
+                gaps.add(
+                  'MediaQuery simulation only. Layout constraints remain at $initialSize.',
+                );
               }
 
               for (final route
@@ -1923,15 +2125,25 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 final data = res.data ?? const <String, dynamic>{};
                 addFindings(totals, screenFindings(data));
                 final ov = (data['overflows'] as List?) ?? const [];
-                final cramped =
-                    (data['crampedScrollables'] as List?) ?? const [];
+                final actual = data['window']?.toString().split(' ').first;
+                final exact = actual == dim && !osResized.failed;
+                if (!exact) {
+                  gaps.add(
+                    '$label requested, actual layout ${actual ?? 'unknown'}.',
+                  );
+                }
+                await addPreview(
+                  exact ? label : '$label (actual ${actual ?? 'unknown'})',
+                );
                 // Every finding, not just overflows: the matrix used to count
                 // low contrast or small targets and still print "PASS".
                 final findings = report(data, sweep: true);
-                final clean = findings.startsWith('No ') && cramped.isEmpty;
+                final clean = findings.startsWith('No ') && exact;
                 matrixBuffer.writeln(
                   clean
                       ? '• $label: PASS'
+                      : !exact && ov.isEmpty
+                      ? '• $label: partial (actual $actual)'
                       : '• $label: ${ov.isEmpty ? 'findings' : 'FAIL (${ov.length} overflow${ov.length == 1 ? '' : 's'})'}',
                 );
                 if (!findings.startsWith('No ')) {
@@ -1939,43 +2151,66 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                     matrixBuffer.writeln('    $line');
                   }
                 }
-                for (final c in cramped) {
-                  matrixBuffer.writeln(
-                    '    - Cramped: ${c['details'] ?? c['type']}',
-                  );
-                }
               }
             }
           } finally {
             if (restore) {
-              if (usedOsResize && initialOs != null) {
-                await _setWindowSize(p, initialOs);
+              if (usedOsResize && restoreSize != null) {
+                final back = await _setWindowSize(p, restoreSize);
+                restored = !back.failed;
               }
               if (usedInAppResize) {
-                if (initialViewport is Map &&
-                    initialViewport['width'] != null &&
-                    initialViewport['height'] != null) {
-                  await _callExtensionRaw('ext.flutterpilot.setWindowSize', {
-                    'width': '${initialViewport['width']}',
-                    'height': '${initialViewport['height']}',
-                  });
+                final back = await _callExtensionRaw(
+                  'ext.flutterpilot.setWindowSize',
+                  {
+                    if (initialOverride is Map) ...{
+                      'width': '${initialOverride['width']}',
+                      'height': '${initialOverride['height']}',
+                    },
+                  },
+                );
+                restored = restored && !back.isError;
+              }
+              final now = await _callExtensionRaw(
+                'ext.flutterpilot.getAppSnapshot',
+                {},
+              );
+              final viewport = now.data?['viewport'];
+              restored =
+                  restored &&
+                  viewport is Map &&
+                  '${viewport['width']}x${viewport['height']}' == initialSize;
+              if (restored) {
+                matrixBuffer.writeln('✓ Restored initial viewport.');
+              } else {
+                gaps.add('Could not verify restoration of $initialSize.');
+              }
+              if (visited > 0) {
+                if (routeStart is String && routeStart != 'Unknown') {
+                  final back = await _callExtensionRaw(
+                    'ext.flutterpilot.navigateTo',
+                    {'route': routeStart},
+                  );
+                  if (!back.isError) {
+                    matrixBuffer.writeln('Back on $routeStart.');
+                  } else {
+                    restored = false;
+                    gaps.add('Could not return to $routeStart.');
+                  }
                 } else {
-                  await _callExtensionRaw('ext.flutterpilot.setWindowSize', {});
+                  restored = false;
+                  gaps.add('Initial route unknown.');
                 }
               }
-              matrixBuffer.writeln('✓ Restored initial viewport.');
-            }
-            if (routeStart is String &&
-                routeStart != 'Unknown' &&
-                matrixRoutes.isNotEmpty) {
-              final back = await _callExtensionRaw(
-                'ext.flutterpilot.navigateTo',
-                {'route': routeStart},
-              );
-              if (!back.isError) matrixBuffer.writeln('Back on $routeStart.');
             }
           }
-
+          for (final gap in gaps) {
+            matrixBuffer.writeln(gap);
+          }
+          final incomplete =
+              failed > 0 ||
+              routes.length > matrixRoutes.length ||
+              gaps.isNotEmpty;
           return CallToolResult(
             content: [
               TextContent(
@@ -1983,6 +2218,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   matrixBuffer.toString().trim(),
                 ),
               ),
+              ...previewContent,
             ],
             structuredContent: auditVerdict(
               requested: routes.length,
@@ -1991,10 +2227,11 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               failed: failed,
               skipped: routes.length - matrixRoutes.length,
               findings: totals,
-              restored: restore,
-              incomplete: failed > 0 || routes.length > matrixRoutes.length,
+              restored: restored,
+              incomplete: incomplete,
               loading: false,
-              status: failed > 0
+              reason: gaps.isEmpty ? null : gaps.join(' '),
+              status: incomplete
                   ? (audited == 0 ? 'unavailable' : 'partial')
                   : 'ok',
             ),
@@ -2002,15 +2239,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         }
 
         if (routes.isEmpty) {
-          final includeDesignQuality = p['designQuality'] == true;
-          final auditFuture = _callExtensionRaw(
+          final res = await _callExtensionRaw(
             'ext.flutterpilot.auditScreenHealth',
             auditParams,
           );
-          final tokensFuture = includeDesignQuality
-              ? _callExtensionRaw('ext.flutterpilot.auditDesignTokens', {})
-              : null;
-          final res = await auditFuture;
           if (res.isError) {
             // The current screen could not be read: one audit failed, nothing
             // visited, so the caller does not read an empty findings map as a
@@ -2033,16 +2265,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             );
           }
           final data = res.data ?? const <String, dynamic>{};
-          var body = report(data, sweep: false);
-          if (tokensFuture != null) {
-            final tokens = await tokensFuture;
-            final tData = tokens.data ?? const <String, dynamic>{};
-            if (!tokens.isError && tData['unavailable'] == null) {
-              body = '$body\n\n${formatTokenAudit(tData)}';
-            }
-          }
+          final body = report(data, sweep: false);
+          await addPreview('Screen');
           return CallToolResult(
-            content: [TextContent(text: body)],
+            content: [
+              TextContent(text: body),
+              ...previewContent,
+              if (preview && previewContent.isEmpty)
+                TextContent(text: gaps.join('\n')),
+            ],
             structuredContent: auditVerdict(
               requested: 0,
               visited: 0,
@@ -2051,8 +2282,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               skipped: 0,
               findings: screenFindings(data),
               restored: true,
-              incomplete: false,
+              incomplete: gaps.isNotEmpty,
               loading: false,
+              status: gaps.isNotEmpty ? 'partial' : 'ok',
+              reason: gaps.isEmpty ? null : gaps.join(' '),
             ),
           );
         }
@@ -2124,7 +2357,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           if (errors > 0) arrivalErrors += errors;
           if (post?['loading'] == true) loading = true;
           final text = report(res.data ?? const {}, sweep: true);
-          final fine = text.startsWith('No layout overflows') && errors == 0;
+          final fine =
+              text.startsWith('No ') && errors == 0 && post?['loading'] != true;
           if (fine) clean++;
           if (errors > 0) {
             out.writeln('$errors new error(s) on arriving: get_errors.');
@@ -2161,7 +2395,11 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         // A failed route is not clean, and neither is a screen still loading:
         // the sweep is incomplete even when every audit it reached was fine.
         final incomplete =
-            totalSkipped > 0 || failed > 0 || arrivalErrors > 0 || loading;
+            totalSkipped > 0 ||
+            failed > 0 ||
+            arrivalErrors > 0 ||
+            loading ||
+            gaps.isNotEmpty;
         return CallToolResult(
           content: [
             TextContent(
@@ -2190,13 +2428,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     _tool(
       'execute_action_chain',
       description:
-          'Runs steps in order, stopping on failure; returns step outcomes '
-          'and final screen state.',
+          'Run steps until failure. Return outcomes and final screen state.',
       inputSchema: ToolInputSchema(
         properties: {
           'steps': JsonSchema.array(
             items: compositeStepSchema(),
             description: 'Ordered list of {tool, arguments} steps.',
+          ),
+          'review': JsonSchema.boolean(
+            description: 'Screenshot and design audit.',
           ),
           'exportAsTest': JsonSchema.boolean(
             description: 'Write executed flow as an integration test.',
@@ -2208,7 +2448,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         },
         required: ['steps'],
       ),
-      callback: (p, e) async {
+      callback: _withReview((p, e) async {
         final requested = (p['steps'] as List?)?.length ?? 0;
         CallToolResult error(String text, {int? failedStep}) => withVerdict(
           CallToolResult(isError: true, content: [TextContent(text: text)]),
@@ -2537,7 +2777,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             failureReason: failed ? outcomes.last : null,
           ),
         );
-      },
+      }),
     );
   }
 }

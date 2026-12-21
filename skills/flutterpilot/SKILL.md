@@ -7,7 +7,7 @@ description: Inspect, drive and debug a running Flutter app through FlutterPilot
 
 # FlutterPilot Agent Skill
 
-This skill guides AI coding agents (Antigravity, Claude, Cursor, Copilot, Cline, Windsurf, Devin) on orchestrating FlutterPilot MCP tools to inspect, test, debug, and develop Flutter applications autonomously with zero friction and minimal token overhead.
+Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
 - **Autonomous UI Driving**: Filling forms, tapping buttons, and navigating complex user journeys without requiring manual `ValueKey`s.
@@ -21,23 +21,16 @@ This skill guides AI coding agents (Antigravity, Claude, Cursor, Copilot, Cline,
 
 ---
 
-## Step-by-Step Autonomous Workflow
+## Building a feature
 
-```mermaid
-flowchart TD
-    A[Connect Session] --> B[get_app_summary]
-    B --> C[get_widget_tree / Scoped Tree]
-    C --> D{Perform Action}
-    D -->|Single Action| E[tap_widget / enter_text]
-    D -->|Tap then wait / form| F[tap_widget waitFor / fill_form]
-    D -->|Batch Sequence| G[execute_action_chain]
-    E & F & G --> I[Verify UI / State / Diff]
-    I --> J{Error or Crash?}
-    J -- Yes --> K[get_errors -> Fix Code -> hot_reload -> assert_widget]
-    J -- No --> L[Complete Task]
-```
-
----
+Start with the user task and an observable outcome. Inspect a related screen with
+`audit_screen_health(designQuality: true, preview: true)`. Reuse the app's theme
+and components. Plan spacing, hierarchy, color and the primary action.
+Check approved scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+Use `hot_reload(review: true)` after edits or add `review: true` to
+`execute_action_chain` for a screenshot and audit. Inspect narrow widths,
+large text and failure states. Assert the outcome, fix and repeat. Use
+`profile_action` in profile mode to verify timing.
 
 ## Tool Cheat Sheet for AI Agents
 

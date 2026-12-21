@@ -61,6 +61,24 @@ describes reliable workflows for using them.
 
 Current tool inventory: 67 tools; each app receives only the tools it supports.
 
+### Build and review a feature
+
+Request the `build_feature` MCP prompt with your feature and acceptance criteria.
+Clients without prompt support can follow the [same workflow](docs/feature-review.md).
+Use a matching server and debug SDK from this checkout for design checks.
+
+1. Inspect a reference screen with
+   `audit_screen_health(designQuality: true, preview: true)` before editing.
+2. Call `hot_reload(review: true)` after edits. Add `review: true` to
+   `execute_action_chain` to see the final screen, findings and frame timings
+   alongside the step results.
+3. Check approved project values with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+   On desktop, pass `viewports: ["320x640","phone","tablet","desktop"]`
+   and `preview: true` to see four layouts in one response.
+
+Review screenshots contain visible app data. Use safe test accounts. A passed
+action and a complete review have separate verdicts. Read the findings too.
+
 ### Keep inspection responses short
 
 Use `assert_widget` to check a known target. To discover controls, try

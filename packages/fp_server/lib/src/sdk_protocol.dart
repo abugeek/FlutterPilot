@@ -9,13 +9,14 @@
 library;
 
 /// What this server was built for.
-const sdkProtocol = 2;
+const sdkProtocol = 3;
 
 /// What each protocol added, for an app whose SDK is older.
 const protocolAdds = {
   2:
       'the screen after wait_for and navigate_to, and "still starting" '
       'in the summary and screenshot error',
+  3: 'design inventory, project scale checks and floating button overlaps',
 };
 
 /// One line when the app's SDK ([app]) and this server differ, else null.

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'design_token_auditor.dart';
 import 'error_inspector.dart';
 import 'navigation_tracker.dart';
 import 'source_locator.dart';
@@ -36,14 +37,14 @@ class UiHealthAuditor {
   /// The list must come from this frame, before yielding to the event loop.
   static Map<String, dynamic> audit({
     bool designQuality = false,
+    Map<String, dynamic> designSpec = const {},
     List<Map<String, dynamic>>? interactiveElements,
   }) {
     final root = WidgetsBinding.instance.rootElement;
     final overflows = <Map<String, dynamic>>[];
     final cramped = <Map<String, dynamic>>[];
     final clipped = <Map<String, dynamic>>[];
-    final spacingGridIssues = <Map<String, dynamic>>[];
-    final seenFontSizes = <double>{};
+    final design = designQuality ? DesignTokenAuditor(spec: designSpec) : null;
     final seenFlexes = <RenderFlex>{};
     final seenViewports = <RenderViewportBase>{};
     final seenParagraphs = <RenderParagraph>{};
@@ -117,60 +118,7 @@ class UiHealthAuditor {
           });
         }
       }
-      // Design Quality: 4/8dp spacing grid adherence & typography audit
-      if (designQuality) {
-        // Only padding the app's code sets (a Padding, or a Container's
-        // padding/margin): the framework's own (a chip's 1dp) can't be
-        // changed by the app.
-        Element? owner;
-        if (ro is RenderPadding && ro.attached) {
-          if (debugIsWidgetLocalCreation(element.widget)) {
-            owner = element;
-          } else {
-            element.visitAncestorElements((a) {
-              if (a.widget is Container &&
-                  debugIsWidgetLocalCreation(a.widget)) {
-                owner = a;
-              }
-              return false;
-            });
-          }
-        }
-        if (owner != null && SourceLocator.available) {
-          final insets = (ro as RenderPadding).padding.resolve(
-            TextDirection.ltr,
-          );
-          final off = [
-            insets.left,
-            insets.top,
-            insets.right,
-            insets.bottom,
-          ].where((v) => v > 0 && v % 4 != 0).toList();
-          final at = SourceLocator.locationOf(owner!);
-          if (off.isNotEmpty && at != null) {
-            final seen = spacingGridIssues.where((g) => g['source'] == at);
-            if (seen.isNotEmpty) {
-              seen.first['count'] = (seen.first['count'] as int) + 1;
-            } else if (spacingGridIssues.length < 15) {
-              final bad = off.first;
-              spacingGridIssues.add({
-                'widget': owner!.widget.runtimeType.toString(),
-                'details':
-                    'padding ${bad.round() == bad ? bad.round() : bad} is off '
-                    'the 4dp grid (nearest ${(bad / 4).round() * 4})',
-                'source': at,
-                'count': 1,
-              });
-            }
-          }
-        }
-        if (ro is RenderParagraph && ro.attached) {
-          final style = ro.text.style;
-          if (style?.fontSize != null) {
-            seenFontSizes.add(style!.fontSize!);
-          }
-        }
-      }
+      design?.observe(element);
       element.debugVisitOnstageChildren(visit);
     }
 
@@ -220,14 +168,7 @@ class UiHealthAuditor {
       'clippedText': clipped,
       'clippedElements': clippedElements,
     };
-    if (designQuality) {
-      final sortedSizes = seenFontSizes.toList()..sort();
-      result['spacingGridIssues'] = spacingGridIssues;
-      result['spacingGridIssueCount'] = spacingGridIssues.length;
-      result['typographyHierarchy'] = [
-        for (final s in sortedSizes) '${s.round()}sp',
-      ];
-    }
+    if (design != null) result.addAll(design.result());
     return result;
   }
 

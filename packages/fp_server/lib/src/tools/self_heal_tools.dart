@@ -6,52 +6,54 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
     _tool(
       'hot_reload',
       description:
-          'Hot reloads edited .dart files into running app (keeping state). '
-          'restart:true resets state; waitForSettled checks settle/errors; '
-          'waitFor awaits widget.',
+          'Reload Dart edits, preserving state. Check settlement and errors.',
       inputSchema: ToolInputSchema(
         properties: {
+          'review': JsonSchema.boolean(
+            description: 'Screenshot and design audit.',
+          ),
           'restart': JsonSchema.boolean(
-            description: 'Hot restart instead of hot reload.',
+            description: 'Restart and reset state.',
           ),
           'waitForSettled': JsonSchema.boolean(
-            description:
-                'Wait for frame settlement and verify 0 new errors (default true).',
+            description: 'Verify settlement and errors (default true).',
           ),
           'waitFor': JsonSchema.string(
-            description: 'Optional widget key/text to wait for after reload.',
+            description: 'Wait for widget key/text.',
           ),
           'settleTimeoutMs': JsonSchema.integer(
             description: 'Screen settle timeout in ms (default 2000).',
           ),
         },
       ),
-      callback: (p, e) => _activeContext?.buildMode == BuildMode.profile
-          ? Future.value(
-              CallToolResult(
-                isError: true,
-                content: [
-                  TextContent(
-                    text:
-                        'This is a profile build: compiled ahead of time, so '
-                        'no hot reload or restart. Rebuild with "flutter run '
-                        '--profile" after editing, or use a debug build '
-                        '("flutter run") to iterate.',
-                  ),
-                ],
+      callback: _withReview(
+        (p, e) => _activeContext?.buildMode == BuildMode.profile
+            ? Future.value(
+                CallToolResult(
+                  isError: true,
+                  content: [
+                    TextContent(
+                      text:
+                          'This is a profile build: compiled ahead of time, so '
+                          'no hot reload or restart. Rebuild with "flutter run '
+                          '--profile" after editing, or use a debug build '
+                          '("flutter run") to iterate.',
+                    ),
+                  ],
+                ),
+              )
+            : p['restart'] == true
+            ? _callFlutterToolsService(
+                p,
+                'hotRestart',
+                'Hot restart complete. App state is reset; use get_app_summary to re-orient.',
+              )
+            : _callFlutterToolsService(
+                p,
+                'reloadSources',
+                'Hot reload applied. HINT: call get_errors to confirm the error is gone.',
               ),
-            )
-          : p['restart'] == true
-          ? _callFlutterToolsService(
-              p,
-              'hotRestart',
-              'Hot restart complete. App state is reset; use get_app_summary to re-orient.',
-            )
-          : _callFlutterToolsService(
-              p,
-              'reloadSources',
-              'Hot reload applied. HINT: call get_errors to confirm the error is gone.',
-            ),
+      ),
     );
   }
 
@@ -98,9 +100,9 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       // These reads do not depend on each other: started together, and the
       // ping below decides whether the others matter.
       final beforeFuture = _beforeReload(vmService, context);
-      final sdkFuture = service == 'hotRestart'
+      final sdkFuture = context.hasSdk == null || service == 'hotRestart'
           ? _hasSdkExtensions(vmService).catchError((_) => false)
-          : Future.value(false);
+          : Future.value(context.hasSdk!);
       final isolateId = (await vmService.getVM()).isolates?.firstOrNull?.id;
       // A hot restart of an app stuck in a loop made flutter_tools wait its
       // full two minutes, then blamed a compile error. Ask the UI isolate
@@ -120,11 +122,13 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       }
       before = await beforeFuture;
       final hadSdk = await sdkFuture;
+      // The first bad frame can arrive before flutter_tools returns.
+      final reloadStarted = DateTime.now();
       await vmService
           .callMethod(method, isolateId: isolateId)
           .timeout(const Duration(minutes: 2));
       _selfHealManager.reset();
-      context.lastReload = DateTime.now();
+      context.lastReload = reloadStarted;
       final waitFor = p['waitFor']?.toString();
       final verifySettled =
           hadSdk &&
@@ -155,11 +159,20 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       }
       if (verifySettled) {
         final timeoutMs = (p['settleTimeoutMs'] as num?)?.toInt() ?? 2000;
-        await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
-          'timeoutMs':
-              (p['quickSettle'] == true && timeoutMs > 400 ? 400 : timeoutMs)
-                  .toString(),
-        });
+        final settle = await _callExtensionRaw(
+          'ext.flutterpilot.waitForAnimation',
+          {
+            'timeoutMs':
+                (p['quickSettle'] == true && timeoutMs > 400 ? 400 : timeoutMs)
+                    .toString(),
+          },
+        );
+        final waited = waitFor != null && waitFor.isNotEmpty
+            ? await _callExtensionRaw('ext.flutterpilot.waitForWidget', {
+                'key': waitFor,
+                'timeoutMs': timeoutMs.toString(),
+              })
+            : null;
         final errorRes = await _callExtensionRaw(
           'ext.flutterpilot.getErrors',
           {},
@@ -211,36 +224,45 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
             },
           );
         }
-        if (waitFor != null && waitFor.isNotEmpty) {
-          final waitRes = await _callExtensionRaw(
-            'ext.flutterpilot.waitForWidget',
-            {'key': waitFor, 'timeoutMs': timeoutMs.toString()},
+        if (waited != null &&
+            (waited.isError || waited.data?['status'] != 'found')) {
+          return CallToolResult(
+            isError: true,
+            content: [
+              TextContent(
+                text:
+                    'Applied $modeLabel on "$route". Expected widget "$waitFor" was not confirmed. ${waited.errorMessage ?? ''}',
+              ),
+            ],
           );
-          if (waitRes.isError) {
-            return CallToolResult(
-              isError: true,
-              content: [
-                TextContent(
-                  text:
-                      'Reload succeeded cleanly on route "$route", but expected '
-                      'widget "$waitFor" was not found: ${waitRes.errorMessage}',
-                ),
-              ],
-            );
-          }
         }
+        final settled = !settle.isError && settle.data?['status'] == 'settled';
+        final errorsRead = !errorRes.isError && errData['errors'] is List;
+        final verified = settled && errorsRead;
         return CallToolResult(
           content: [
             TextContent(
               text:
-                  'Applied $modeLabel cleanly on route "$route" — 0 errors, UI settled.',
+                  'Applied $modeLabel on route "$route". '
+                  '${errorsRead ? '0 new errors' : 'Error check unavailable'}. '
+                  '${settled ? 'UI settled.' : 'UI settlement unconfirmed. Check wait_for or a specific widget.'}',
             ),
           ],
           structuredContent: {
-            'status': 'clean',
+            'status': verified ? 'clean' : 'unverified',
             'route': route,
-            'errorCount': 0,
+            if (errorsRead) 'errorCount': 0,
           },
+        );
+      }
+      if (!hadSdk && waitFor != null && waitFor.isNotEmpty) {
+        return CallToolResult(
+          isError: true,
+          content: [
+            TextContent(
+              text: '$successText Cannot verify "$waitFor" without fp_sdk.',
+            ),
+          ],
         );
       }
       return CallToolResult(content: [TextContent(text: successText)]);

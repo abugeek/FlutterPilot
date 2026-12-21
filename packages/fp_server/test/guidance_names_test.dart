@@ -22,6 +22,7 @@ void main() {
 
   final server = FlutterPilotServer(vmServiceUri: 'ws://localhost:8888');
   final tools = server.registeredToolNames.toSet();
+  final prompts = server.promptListJson().map((p) => p['name']).toSet();
 
   /// Tool name -> the arguments its schema accepts.
   final schema = <String, Set<String>>{
@@ -37,6 +38,7 @@ void main() {
   /// the server have no tool named after them).
   String? notATool(String name, String at) {
     if (tools.contains(name) ||
+        prompts.contains(name) ||
         _notTools.contains(name) ||
         name.startsWith('flutterpilot_')) {
       return null;
@@ -198,11 +200,6 @@ const _notTools = {
   'dev_dependencies', // pubspec.yaml section.
   'context_servers', // Zed's key for MCP servers.
   'call_tool', // How a skill example calls a tool; not a tool itself.
-  // Curated MCP prompt names (task 17): fetched with `prompts/get`.
-  'debug_layout_overflow',
-  'diagnose_exception',
-  'create_integration_test',
-  'audit_screen_health',
   // The packages around the server (task 31 renamed them to fp_*): a pubspec
   // name in the docs, not a tool. Update this list when a package is added,
   // renamed or removed.

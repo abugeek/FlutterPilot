@@ -2348,7 +2348,16 @@ extension _WidgetExtensions on FlutterPilot {
       parameters,
     ) async {
       final designQuality = parameters['designQuality'] == 'true';
-      final auditReport = UiHealthAuditor.audit(designQuality: designQuality);
+      final auditReport = UiHealthAuditor.audit(
+        designQuality: designQuality,
+        designSpec: parameters['designSpec'] == null
+            ? const {}
+            : jsonDecode(parameters['designSpec']!) as Map<String, dynamic>,
+      );
+      if (designQuality) {
+        auditReport['frames'] = FrameBudgetProfiler.getProfile();
+        auditReport['build'] = kProfileMode ? 'profile' : 'debug';
+      }
       final a11y = await AccessibilityAuditor.audit();
       auditReport.addAll(a11y);
       auditReport['isHealthy'] =

@@ -6,13 +6,13 @@ library;
 /// demand keep this in context instead): how to start and what not to
 /// repeat. What a single tool does belongs in its description.
 const serverInstructions = '''
-FlutterPilot inspects and drives a running Flutter app (flutter run, debug or profile build).
-- No app running: launch_app. Start with get_app_summary: route, what can be tapped (labels and keys), errors, logs. Only tools that work for the connected app are listed; without fp_sdk in the app it can be inspected but not driven, and the summary says so.
+FlutterPilot drives a running Flutter app in debug or profile mode.
+- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed. Without fp_sdk, inspection only.
 - Find a widget by its key, a selector ("ElevatedButton['Log in']") or its visible text.
-- Actions (tap_widget, enter_text, press_key, fill_form, ...) report what they changed: route, widget diff, what is tappable now, new errors. Read that before taking a screenshot or reading the tree again.
 - When the steps are known, send them in one call: fill_form, execute_action_chain, tap_widget(waitFor: ...).
-- Check an outcome with assert_widget or wait_for (milliseconds, no sleeping) and layout with audit_screen_health.
-- After editing Dart code: hot_reload, then get_errors. hot_reload(restart: true) loads every changed Dart file and runs main() again: use it after a git checkout or for a stuck app. Keep the app running; launch_app(relaunch: true) rebuilds it (minutes): only for pubspec.yaml, assets or native code changes.''';
+- Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.
+- For UI work, match the brief and app theme. Inspect a related screen with audit_screen_health(designQuality: true, preview: true). Use hot_reload(review: true) or execute_action_chain(steps: [...], review: true) for visual feedback. Check hierarchy, spacing and usability at narrow widths and large type. Fix and retest before handoff.
+- Keep the app running. After Dart edits use hot_reload, then check errors. hot_reload(restart: true) resets state and reruns main(). Use launch_app(relaunch: true) for pubspec.yaml, assets or native changes.''';
 
 /// The body of the `flutterpilot_guide` prompt, from guidance/guide.md.
 const guidePrompt = '''
@@ -68,12 +68,18 @@ Every action reports whether the route changed, a widget-tree diff and what is t
 - `profile_action(tool, arguments)` — CPU profile of one action: the app functions it ran (self/total ms, file:line), and for janky frames build/layout/paint/raster and the app widgets that rebuilt
 - `get_memory_details` (classes:true: top classes by heap) — compare before/after a screen for leaks
 
-## Fixing
-1. `get_errors` → your source frame (file:line)
-2. edit the Dart source → `hot_reload` (restart:true for main()/static initializers/provider definitions)
-3. repeat the steps; `assert_widget` / `get_errors` to confirm
+## Building a feature
 
-## Keep the app running
-- Building the app again takes minutes; `hot_reload` under a second.
-- `hot_reload(restart: true)` recompiles every changed Dart file and runs main() again: use it after a git checkout/merge too, and to get out of a stuck screen or a bad app state.
-- Run the app again only for pubspec.yaml (dependencies, assets), native code, --dart-define values, another device or build mode, or a dead process. Don't kill it when a task is done.''';
+Start with the user task and an observable outcome. Inspect a related screen with
+`audit_screen_health(designQuality: true, preview: true)`. Reuse the app's theme
+and components. Plan spacing, hierarchy, color and the primary action.
+Check approved scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+Use `hot_reload(review: true)` after edits or add `review: true` to
+`execute_action_chain` for a screenshot and audit. Inspect narrow widths,
+large text and failure states. Assert the outcome, fix and repeat. Use
+`profile_action` in profile mode to verify timing.
+
+## After editing
+
+Check `get_errors`. Use `hot_reload(restart: true)` for main() or static changes.
+Keep the app running. Relaunch for pubspec.yaml, native changes, assets or build mode.''';

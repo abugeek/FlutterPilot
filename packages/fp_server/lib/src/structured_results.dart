@@ -232,6 +232,15 @@ final StructuredSpec _errorSpec = StructuredSpec.object({
   'beforeReload': _req(StructuredSpec.boolean()),
 });
 
+final _auditCounts = StructuredSpec.object({
+  'overflows': _req(StructuredSpec.integer()),
+  'tapTargets': _req(StructuredSpec.integer()),
+  'unlabeled': _req(StructuredSpec.integer()),
+  'lowContrast': _req(StructuredSpec.integer()),
+  'readingOrderJumps': _req(StructuredSpec.integer()),
+  for (final key in _extraAuditCounts) key: _opt(StructuredSpec.integer()),
+});
+
 /// The executable contract for every structured family, keyed by tool name.
 /// `structuredShapes` and the tests both read this, so a builder and its
 /// documented shape cannot drift apart.
@@ -318,6 +327,12 @@ final structuredContracts = <String, StructuredSpec>{
   'execute_action_chain': StructuredSpec.object({
     'passed': _req(StructuredSpec.boolean()),
     'completedSteps': _req(StructuredSpec.integer()),
+    'review': _opt(
+      StructuredSpec.object({
+        'incomplete': _req(StructuredSpec.boolean()),
+        'findings': _opt(_auditCounts),
+      }),
+    ),
     'totalSteps': _req(StructuredSpec.integer()),
     'failedStep': _opt(StructuredSpec.integer()),
     'failureReason': _opt(StructuredSpec.string()),
@@ -339,15 +354,7 @@ final structuredContracts = <String, StructuredSpec>{
     'audited': _req(StructuredSpec.integer()),
     'failed': _req(StructuredSpec.integer()),
     'skipped': _req(StructuredSpec.integer()),
-    'findings': _req(
-      StructuredSpec.object({
-        'overflows': _req(StructuredSpec.integer()),
-        'tapTargets': _req(StructuredSpec.integer()),
-        'unlabeled': _req(StructuredSpec.integer()),
-        'lowContrast': _req(StructuredSpec.integer()),
-        'readingOrderJumps': _req(StructuredSpec.integer()),
-      }),
-    ),
+    'findings': _req(_auditCounts),
     'restored': _req(StructuredSpec.boolean()),
     'incomplete': _req(StructuredSpec.boolean()),
     'loading': _req(StructuredSpec.boolean()),
@@ -836,6 +843,17 @@ Map<String, dynamic> fillFormVerdict({
   'status': ?status,
 };
 
+const _extraAuditCounts = [
+  'crampedScrollables',
+  'clippedElements',
+  'clippedText',
+  'coveredText',
+  'offGridSpacing',
+  'offGridRadii',
+  'outsideScheme',
+  'designMismatches',
+];
+
 /// `audit_screen_health`'s structured result: how much of the requested sweep
 /// actually ran and what it found, per category.
 ///
@@ -871,6 +889,8 @@ Map<String, dynamic> auditVerdict({
     'unlabeled': findings['unlabeled'] ?? 0,
     'lowContrast': findings['lowContrast'] ?? 0,
     'readingOrderJumps': findings['readingOrderJumps'] ?? 0,
+    for (final key in _extraAuditCounts)
+      if (findings.containsKey(key)) key: findings[key]!,
   },
   'restored': restored,
   'incomplete': incomplete,

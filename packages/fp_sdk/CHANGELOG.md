@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Protocol 3 collects app-defined spacing, typography, colors, radii and
+  project-specific deviations during layout audits. Check text obscured by
+  floating action buttons using laid-out text runs and hit testing.
 - App summaries and health audits reuse the current frame's control list
   for both clipping and tap target checks.
 

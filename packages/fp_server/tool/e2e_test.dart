@@ -235,6 +235,7 @@ Future<void> main(List<String> args) async {
       bool expectError = false,
       Duration within = Duration.zero,
       int? maxBytes,
+      bool expectPng = false,
     ]) async {
       final from = mark();
       final deadline = DateTime.now().add(within);
@@ -255,6 +256,16 @@ Future<void> main(List<String> args) async {
         final withinBudget = maxBytes == null || text.length <= maxBytes;
         ok =
             isError == expectError &&
+            (a['review'] != true ||
+                result?['structuredContent']?['review']?['incomplete'] ==
+                    zeroCode) &&
+            (!expectPng ||
+                ((result?['content'] as List?) ?? []).any(
+                  (c) =>
+                      c['type'] == 'image' &&
+                      c['mimeType'] == 'image/png' &&
+                      (c['data'] as String).startsWith('iVBOR'),
+                )) &&
             contains.every(text.contains) &&
             withinBudget;
         if (!ok && DateTime.now().isBefore(deadline)) {
@@ -404,7 +415,16 @@ Future<void> main(List<String> args) async {
         [],
         true,
       );
-      await check('hot_reload', 'hot_reload');
+      await check(
+        'zero-code reload with visual review',
+        'hot_reload',
+        {'review': true},
+        ['Design checks need fp_sdk'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
       await checkAbsent(
         'hot reload clears the exception flag',
         'get_errors',
@@ -681,6 +701,41 @@ Future<void> main(List<String> args) async {
         {'category': 'tokens'},
         ["set in the app's code"],
       );
+      await check(
+        'designSpec checks app spacing and shows source',
+        'audit_screen_health',
+        {
+          'designSpec': {
+            'spacing': [6, 18],
+          },
+          'preview': true,
+        },
+        [
+          'Outside designSpec',
+          'padding 12',
+          'lib/main.dart:',
+          'Type sp/weight',
+        ],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
+      if (device == 'windows') {
+        await check(
+          'viewport review returns the actual size and restores it',
+          'audit_screen_health',
+          {
+            'viewports': ['640x800'],
+            'preview': true,
+          },
+          ['640x800', 'Restored initial viewport'],
+          false,
+          Duration.zero,
+          null,
+          true,
+        );
+      }
       await check(
         'audit_screen_health(keyboardInset) checks layout under keyboard',
         'audit_screen_health',
@@ -1010,9 +1065,10 @@ Future<void> main(List<String> args) async {
         true,
       );
       await check(
-        'action chain accepts enter_text',
+        'action chain accepts enter_text and returns design review',
         'execute_action_chain',
         {
+          'review': true,
           'steps': [
             {
               'tool': 'enter_text',
@@ -1020,7 +1076,11 @@ Future<void> main(List<String> args) async {
             },
           ],
         },
-        ['1/1 steps done'],
+        ['1/1 steps done', 'Type sp/weight', 'Screen preview'],
+        false,
+        Duration.zero,
+        null,
+        true,
       );
       // A check between the steps: the chain runs the tools one by one.
       await check(
@@ -1458,7 +1518,23 @@ Future<void> main(List<String> args) async {
       main.writeAsStringSync(
         main.readAsStringSync().replaceFirst('Version A', 'Version B'),
       );
-      await check('hot_reload', 'hot_reload');
+      await check(
+        'reload waits for edited widget and includes a visual review',
+        'hot_reload',
+        {'review': true, 'waitFor': 'Version B'},
+        ['0 new errors', 'Type sp/weight', 'Screen preview'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
+      await check(
+        'reload refuses missing widget',
+        'hot_reload',
+        {'waitFor': 'Missing widget after reload', 'settleTimeoutMs': 150},
+        ['was not confirmed'],
+        true,
+      );
       await checkAbsent(
         'hot reload clears the exception flag',
         'get_errors',
@@ -1477,6 +1553,34 @@ Future<void> main(List<String> args) async {
         'text': 'Hello, Pilot (200)',
       });
 
+      // A new overflow often reaches the SDK before reloadSources returns.
+      // It belongs to this edit even if the next frame is already clean.
+      if (!isWeb) {
+        final working = main.readAsStringSync();
+        try {
+          main.writeAsStringSync(
+            working.replaceFirst(
+              "const Text('Version B')",
+              'const SizedBox(height: 100000)',
+            ),
+          );
+          await check(
+            'reload catches a first-frame overflow',
+            'hot_reload',
+            {},
+            ['LAYOUT OVERFLOW DETECTED'],
+            true,
+          );
+        } finally {
+          main.writeAsStringSync(working);
+        }
+        await check(
+          'fix clears the new overflow',
+          'hot_reload',
+          {'waitFor': 'Version B'},
+          ['0 new errors'],
+        );
+      }
       await check('hot restart', 'hot_reload', {'restart': true});
       await check(
         'app back after restart',
