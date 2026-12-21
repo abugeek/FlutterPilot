@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 /// Manages temporary visual ripples and action badges on screen when AI interacts.
 class AiOverlayManager {

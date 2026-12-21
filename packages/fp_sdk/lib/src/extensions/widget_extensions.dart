@@ -340,7 +340,7 @@ extension _WidgetExtensions on FlutterPilot {
         : null;
     final atTop = Scrollable.maybeOf(element)?.position.extentBefore == 0;
     final pullToRefresh = indicator != null && atTop;
-    if (pullToRefresh) {
+    if (pullToRefresh && indicator.mounted) {
       final box = indicator.context.findRenderObject() as RenderBox?;
       if (box != null && box.hasSize) {
         start = Offset(start.dx, box.localToGlobal(Offset.zero).dy + 8);

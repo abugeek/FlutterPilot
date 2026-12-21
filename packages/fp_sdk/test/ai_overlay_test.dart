@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fp_sdk/src/ai_overlay_manager.dart';
 import 'package:fp_sdk/src/widget_inspector.dart';
