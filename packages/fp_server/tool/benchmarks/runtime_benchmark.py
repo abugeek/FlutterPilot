@@ -37,13 +37,26 @@ def measure(values):
     }
 
 
-def prepare(port, key):
+def prepare(port, key, field_text=None):
     call(port, "get_app_summary")
     tools = json.loads(call(port, "__list")[1])["tools"]
     projection = [
         {k: t[k] for k in ("name", "description", "inputSchema")} for t in tools
     ]
     catalog = json.dumps(projection, ensure_ascii=False, separators=(",", ":"))
+    if field_text is not None:
+        # Real editors have blinking cursors and some apps have live clocks.
+        # Check the outcome and an unchanged control list, without goldens.
+        repeat = {"compact": True, "diff": True}
+        return catalog, len(tools), [
+            ("summary", "get_app_summary", {}),
+            ("assert", "assert_widget", {"text": field_text, "exact": True}),
+            ("elements", "get_interactive_elements", {}),
+            ("elementsCompact", "get_interactive_elements", {"compact": True}),
+            ("seedDiff", "get_interactive_elements", repeat),
+            ("elementsDiff", "get_interactive_elements", repeat),
+            ("design", "audit_screen_health", {"designQuality": True}),
+        ]
     props = next(t for t in tools if t["name"] == "get_interactive_elements")[
         "inputSchema"
     ]["properties"]
@@ -84,14 +97,14 @@ def run_round(port, cases):
         yield label, ms, text
 
 
-def benchmark(ports, trials, key, tokenizer):
+def benchmark(ports, trials, key, tokenizer, field_text=None):
     def size(text):
         result = {"utf8Bytes": len(text.encode())}
         if tokenizer:
             result["tokens"] = len(tokenizer.encode_ordinary(text))
         return result
 
-    sessions = {name: prepare(port, key) for name, port in ports.items()}
+    sessions = {name: prepare(port, key, field_text) for name, port in ports.items()}
     rows = {
         name: {case[0]: [] for case in cases}
         for name, (_, _, cases) in sessions.items()
@@ -131,7 +144,12 @@ if __name__ == "__main__":
         help="Alternate rounds with a second bridge and app",
     )
     parser.add_argument("--trials", type=int, default=30)
-    parser.add_argument("--key", help="An on-screen key for assert_widget")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--key", help="An on-screen key for assert_widget")
+    mode.add_argument(
+        "--field-text",
+        help="Run the live app cases using this exact visible text instead of goldens",
+    )
     parser.add_argument(
         "--tokens", action="store_true", help="Use optional tiktoken o200k_base"
     )
@@ -148,4 +166,5 @@ if __name__ == "__main__":
         if args.baseline_port == args.port:
             parser.error("The two bridge ports must differ")
         targets["baseline"] = args.baseline_port
-    print(json.dumps(benchmark(targets, args.trials, args.key, encoding), indent=2))
+    results = benchmark(targets, args.trials, args.key, encoding, args.field_text)
+    print(json.dumps(results, indent=2))

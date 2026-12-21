@@ -44,6 +44,20 @@ bridge's integer millisecond measurement around its MCP request. A tool
 error or unexpected screen change stops the run. Only metrics are printed.
 See [results and limits](../../../../docs/performance.md).
 
+## Public app screens
+
+For an editor, countdown or live clock, run the [field trials](../../../../docs/public-app-trials.md)
+on a populated screen. Pass an exact visible result, for example
+
+```sh
+python tool/benchmarks/runtime_benchmark.py --field-text "1.5" --tokens --trials 30
+```
+
+This mode measures the summary, exact text assertion, controls, compact controls,
+two successive compact diff reads and a design audit. It skips the screenshot
+and tree comparisons. It fails on tool errors or a changed second diff. The
+screen can still have design findings. Use synthetic test values in arguments.
+
 ## Startup and analysis
 
 Two additional measurement tools live here:

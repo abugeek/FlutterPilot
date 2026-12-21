@@ -61,6 +61,18 @@ void main() {
       );
       expect(
         inAppChainAction((
+          tool: 'assert_widget',
+          arguments: {'text': '1.5', 'exact': true},
+        )),
+        {
+          'action': 'assert_widget',
+          'target': '1.5',
+          'matchText': 'true',
+          'exact': 'true',
+        },
+      );
+      expect(
+        inAppChainAction((
           tool: 'wait_for',
           arguments: {'key': 'Dialog', 'timeoutMs': 1000},
         )),

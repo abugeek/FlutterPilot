@@ -664,12 +664,19 @@ Future<void> main(List<String> args) async {
         Duration.zero,
         16384,
       );
-      // ROADMAP §5.1: the Send button is created on line 90 of the fixture.
+      // Check the location against the file the app actually built, including
+      // any lines added by init or new controls in this fixture.
+      final sendLine =
+          File('$app/lib/main.dart').readAsLinesSync().indexWhere(
+            (line) => line.contains('ElevatedButton(onPressed: _send,'),
+          ) +
+          1;
+      if (sendLine == 0) throw StateError('Send button missing from fixture');
       await check(
         'inspect_widget names the source line',
         'inspect_widget',
         {'key': 'Send'},
-        ['lib/main.dart:90:', 'Home lib/main.dart:'],
+        ['lib/main.dart:$sendLine:', 'Home lib/main.dart:'],
         false,
         Duration.zero,
         2048,
@@ -678,7 +685,7 @@ Future<void> main(List<String> args) async {
         'inspect_widget(ast: true) returns the Send call',
         'inspect_widget',
         {'key': 'Send', 'ast': true},
-        ['at lib/main.dart:90', '```dart'],
+        ['at lib/main.dart:$sendLine-', '```dart'],
         false,
         Duration.zero,
         4096,
@@ -776,6 +783,28 @@ Future<void> main(List<String> args) async {
       await check('enter text by field label', 'enter_text', {
         'target': 'Name',
         'text': 'Pilot',
+      });
+      await check(
+        'custom checkbox already clear',
+        'toggle_checkbox',
+        {'key': 'Complete task', 'value': false},
+        ['already false'],
+      );
+      await check('custom checkbox inside a tappable row', 'toggle_checkbox', {
+        'key': 'Complete task',
+        'value': true,
+      });
+      await check('the checkbox received the tap', 'assert_widget', {
+        'text': 'Task complete',
+        'exact': true,
+      });
+      await check('clear checkbox by row key', 'toggle_checkbox', {
+        'key': 'taskRow',
+        'value': false,
+      });
+      await check('cleared the task', 'assert_widget', {
+        'text': 'Task pending',
+        'exact': true,
       });
       // ROADMAP §5.2: the tap runs inside a CPU profile and still happens
       // (the next check sees its result on screen).
@@ -1082,7 +1111,10 @@ Future<void> main(List<String> args) async {
         null,
         true,
       );
-      // A check between the steps: the chain runs the tools one by one.
+      await check('assert the text in an editable field', 'assert_widget', {
+        'text': 'Pilot',
+        'exact': true,
+      });
       await check(
         'action chain runs checks between steps',
         'execute_action_chain',
@@ -1093,12 +1125,21 @@ Future<void> main(List<String> args) async {
               'arguments': {'key': 'Name', 'text': 'Pilot'},
             },
             {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+            {
               'tool': 'wait_for',
               'arguments': {'key': 'Name'},
             },
           ],
         },
-        ['2/2 steps done', 'Step 1 enter_text', 'Step 2 wait_for'],
+        [
+          '3/3 steps done',
+          'Step 1 enter_text',
+          'Step 2 assert_widget',
+          'Step 3 wait_for',
+        ],
       );
       await check(
         'action chain stops at a failed check',
@@ -2294,6 +2335,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   final _name = TextEditingController();
+  bool _done = false;
   final _zoom = TransformationController();
   String _greeting = '';
   String _submitted = '';
@@ -2347,6 +2389,23 @@ class _HomeState extends State<Home> {
     ),
     body: Column(children: [
       const Text('Version A'),
+      GestureDetector(
+        key: const ValueKey('taskRow'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _menu = 'Opened row'),
+        child: Row(children: [
+          Text(_done ? 'Task complete' : 'Task pending'),
+          Semantics(
+            label: 'Complete task',
+            checked: _done,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _done = !_done),
+              child: const SizedBox.square(dimension: 32),
+            ),
+          ),
+        ]),
+      ),
       // What set_app_settings(textScale/locale) reached, with no wiring above.
       // toStringAsFixed: on web 1.0.toString() is "1".
       Text('Scale ${(MediaQuery.textScalerOf(context).scale(10) / 10).toStringAsFixed(1)}'),

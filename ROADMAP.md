@@ -29,7 +29,8 @@ tools that always work beat many tools that sometimes work.
   context menu, Enter-to-search. Launch it with
   `flutter run -d macos --vmservice-out-file=.dart_tool/flutterpilot_vm_uri`.
 - e2e passes on macOS, iOS simulator, Android emulator and web (Chrome);
-  all four run in CI. Field tests (real apps) so far on macOS only.
+  all four run in CI. See the [Windows public app trials](docs/public-app-trials.md)
+  for four additional apps, their setup requirements and measurements.
 - Plugins field-tested: riverpod, go_router, dio, sqflite, shared_preferences,
   connectivity (read-only) in `../hn_reader`; bloc, drift, hive_ce,
   secure_storage, supabase in `../notes_app`; firebase (Auth + Firestore,

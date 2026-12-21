@@ -147,7 +147,8 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       }
       return {
         'action': 'assert_widget',
-        'target': target,
+        'target': arguments['text']?.toString() ?? target,
+        if (arguments['text'] != null) 'matchText': 'true',
         if (exact) 'exact': 'true',
       };
     case 'wait_for':

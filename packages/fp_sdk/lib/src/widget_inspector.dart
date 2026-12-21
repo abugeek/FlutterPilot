@@ -185,10 +185,46 @@ class PilotWidgetInspector {
     ];
   }
 
+  static bool _semanticToggle(Widget widget) =>
+      widget is Semantics &&
+      (widget.properties.checked != null || widget.properties.toggled != null);
+
+  /// Resolve a row to its actual control, including custom painted toggles.
+  /// Prefer the inner control to its own Semantics wrapper. A row with two
+  /// separate toggles needs a more specific selector.
+  static Element? toggleUnder(Element element) {
+    Element? found;
+    var ambiguous = false;
+    void visit(Element e) {
+      if (ambiguous) return;
+      final widget = e.widget;
+      final type = baseTypeNameOf(widget);
+      if (!_toggleNames.contains(type) || type.endsWith('Slider')) {
+        final previous = found;
+        e.visitScreenChildren(visit);
+        if (found != previous || !_semanticToggle(widget)) return;
+      }
+      if (found != null) ambiguous = true;
+      found = e;
+    }
+
+    visit(element);
+    return ambiguous ? null : found;
+  }
+
   /// The state of a switch, checkbox or slider at [element] or, for an app
   /// widget wrapping one (a SwitchListTile), the first one inside it: a
   /// toggle changes nothing else a diff could see.
-  static Object? controlValue(Element element) => _controlValue(element);
+  static Object? controlValue(Element element) {
+    // Read a custom control's state at the control itself. Propagating
+    // Semantics into _controlValue also marks every nearby wrapper changed.
+    final widget = element.widget;
+    if (widget is Semantics && _semanticToggle(widget)) {
+      final props = widget.properties;
+      return props.mixed == true ? null : props.checked ?? props.toggled;
+    }
+    return _controlValue(element);
+  }
 
   static Object? _controlValue(Element element) {
     Object? valueOf(Widget w) => switch (w) {
@@ -478,12 +514,14 @@ class PilotWidgetInspector {
 
       // Its screen reader label: Checkbox(semanticLabel:) builds one, as
       // do Image and Semantics(label:) around a custom control.
-      if ((targetIndex != null || bestPriority < 57 + 5) &&
-          widget is Semantics) {
+      // An exact checkbox label beats a tappable enclosing card, whose
+      // descendant text also contains the checkbox label.
+      if (widget is Semantics &&
+          (targetIndex != null || bestPriority < 86 + 5)) {
         final label = widget.properties.label?.toLowerCase();
         final q = queryToSearch.toLowerCase();
         if (label == q) {
-          consider(57);
+          consider(_semanticToggle(widget) ? 86 : 57);
         } else if (partial &&
             (targetIndex != null || bestPriority < 50 + 5) &&
             (label?.contains(q) ?? false)) {
@@ -625,6 +663,31 @@ class PilotWidgetInspector {
     } catch (_) {
       return const [];
     }
+  }
+
+  /// Text assertions include field values (also used by SelectableText).
+  /// Keep them separate from action selectors and never match a secret.
+  static bool hasVisibleText(String expected, {required bool exact}) {
+    var found = false;
+    void visit(Element element) {
+      if (found) return;
+      final text = switch (element.widget) {
+        Text(:final data) => data,
+        RichText(:final text) => text.toPlainText(),
+        EditableText(:final controller, obscureText: false) => controller.text,
+        _ => null,
+      };
+      if (text != null &&
+          (exact ? text == expected : text.contains(expected))) {
+        found = true;
+        return;
+      }
+      element.visitScreenChildren(visit);
+    }
+
+    final root = WidgetsBinding.instance.rootElement;
+    if (root != null) visit(root);
+    return found;
   }
 
   /// The on-stage text inputs at or under [element]. One means [element]

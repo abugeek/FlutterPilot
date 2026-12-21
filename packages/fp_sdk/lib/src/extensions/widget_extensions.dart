@@ -27,13 +27,8 @@ part of '../../fp_sdk.dart';
 extension _WidgetExtensions on FlutterPilot {
   static final KeyboardSimulator _keyboardSimulator = KeyboardSimulator();
 
-  /// Tapping a widget that isn't hittable (behind a dialog barrier, menu or
-  /// overlay, or clipped) would hit whatever is on top and still "succeed".
-  static bool _isToggle(Widget w) =>
-      PilotWidgetInspector.isNamed(w, 'Checkbox') ||
-      PilotWidgetInspector.isNamed(w, 'Switch') ||
-      PilotWidgetInspector.isNamed(w, 'Radio');
-
+  /// Tapping a widget behind a barrier or outside a clip would hit a
+  /// different control and still appear to succeed.
   static ServiceExtensionResponse? _refuseIfCovered(
     Element element,
     String target,
@@ -553,30 +548,22 @@ extension _WidgetExtensions on FlutterPilot {
         value: null,
       );
     }
-    if (value != null) {
-      final currentVal = PilotWidgetInspector.controlValue(element);
-      if (currentVal is bool && currentVal == value) {
-        return (status: 'ok', error: null, alreadySet: true, value: value);
-      }
+    final toggle = PilotWidgetInspector.toggleUnder(element);
+    if (toggle == null) {
+      return (
+        status: 'notFound',
+        error:
+            'Expected one checkbox, switch or radio under "$target". '
+            'Use the control label or key from get_interactive_elements.',
+        alreadySet: false,
+        value: null,
+      );
     }
-    RenderBox? renderBox;
-    void findToggleable(Element e) {
-      if (renderBox != null) return;
-      final w = e.widget;
-      if (_isToggle(w)) {
-        renderBox = e.renderObject as RenderBox?;
-        return;
-      }
-      e.debugVisitOnstageChildren(findToggleable);
+    if (value != null && PilotWidgetInspector.controlValue(toggle) == value) {
+      return (status: 'ok', error: null, alreadySet: true, value: value);
     }
-
-    if (_isToggle(element.widget)) {
-      renderBox = element.renderObject as RenderBox?;
-    } else {
-      findToggleable(element);
-    }
-    renderBox ??= element.renderObject as RenderBox?;
-    if (renderBox == null) {
+    final box = toggle.renderObject;
+    if (box is! RenderBox || !box.hasSize) {
       return (
         status: 'noLayout',
         error: 'Widget "$target" has no renderable box',
@@ -584,7 +571,7 @@ extension _WidgetExtensions on FlutterPilot {
         value: null,
       );
     }
-    if (!HitTestUtils.isElementHittable(element)) {
+    if (!HitTestUtils.isElementHittable(toggle)) {
       return (
         status: 'covered',
         error: _coveredMessage(target),
@@ -592,13 +579,8 @@ extension _WidgetExtensions on FlutterPilot {
         value: null,
       );
     }
-    final box = renderBox!;
-    final offset = box.localToGlobal(Offset.zero);
-    final center = offset + Offset(box.size.width / 2, box.size.height / 2);
+    final center = box.localToGlobal(box.size.center(Offset.zero));
     beforeTap?.call();
-    final toggle = box.debugCreator is DebugCreator
-        ? (box.debugCreator as DebugCreator).element
-        : element;
     TestRecorder.add('tap', element: toggle, data: {'target': target});
     await InteractionManager.tapAt(center, label: target);
     return (status: 'ok', error: null, alreadySet: false, value: value);
@@ -1965,45 +1947,11 @@ extension _WidgetExtensions on FlutterPilot {
           'Missing text',
         );
       }
-      if (parameters['autoScroll'] == 'true') {
-        bool hasTextOnScreen() {
-          bool foundText = false;
-          void check(Element e) {
-            if (foundText) return;
-            if (e.widget is Text) {
-              final data = (e.widget as Text).data ?? '';
-              foundText = exact ? data == text : data.contains(text);
-            } else if (e.widget is RichText) {
-              final plain = (e.widget as RichText).text.toPlainText();
-              foundText = exact ? plain == text : plain.contains(text);
-            }
-            if (!foundText) e.debugVisitOnstageChildren(check);
-          }
-
-          final root = WidgetsBinding.instance.rootElement;
-          if (root != null) check(root);
-          return foundText;
-        }
-
-        if (!hasTextOnScreen()) {
-          await ScrollSimulator.scrollUntilVisible(text);
-        }
+      var found = PilotWidgetInspector.hasVisibleText(text, exact: exact);
+      if (!found && parameters['autoScroll'] == 'true') {
+        await ScrollSimulator.scrollUntilVisible(text);
+        found = PilotWidgetInspector.hasVisibleText(text, exact: exact);
       }
-      bool found = false;
-      void findText(Element e) {
-        if (found) return;
-        if (e.widget is Text) {
-          final data = (e.widget as Text).data ?? '';
-          found = exact ? data == text : data.contains(text);
-        } else if (e.widget is RichText) {
-          final plain = (e.widget as RichText).text.toPlainText();
-          found = exact ? plain == text : plain.contains(text);
-        }
-        if (!found) e.debugVisitOnstageChildren(findText);
-      }
-
-      final root = WidgetsBinding.instance.rootElement;
-      if (root != null) findText(root);
       if (found) {
         TestRecorder.add('expectText', data: {'text': text, 'exact': exact});
         return ServiceExtensionResponse.result(
@@ -2449,11 +2397,11 @@ extension _WidgetExtensions on FlutterPilot {
                     );
             case 'assert_widget' || 'assertWidget' when target != null:
               final exact = item['exact'] == 'true' || item['exact'] == true;
-              final found = PilotWidgetInspector.findElement(
-                target,
-                partial: !exact,
-              );
-              r = found != null
+              final found = item['matchText'] == 'true'
+                  ? PilotWidgetInspector.hasVisibleText(target, exact: exact)
+                  : PilotWidgetInspector.findElement(target, partial: !exact) !=
+                        null;
+              r = found
                   ? (status: 'ok', error: null)
                   : (
                       status: 'assertionFailed',
