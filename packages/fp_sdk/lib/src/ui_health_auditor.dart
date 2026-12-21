@@ -32,7 +32,12 @@ class UiHealthAuditor {
     }
   }
 
-  static Map<String, dynamic> audit({bool designQuality = false}) {
+  /// A caller building a snapshot can share its controls with both checks.
+  /// The list must come from this frame, before yielding to the event loop.
+  static Map<String, dynamic> audit({
+    bool designQuality = false,
+    List<Map<String, dynamic>>? interactiveElements,
+  }) {
     final root = WidgetsBinding.instance.rootElement;
     final overflows = <Map<String, dynamic>>[];
     final cramped = <Map<String, dynamic>>[];
@@ -172,8 +177,10 @@ class UiHealthAuditor {
     if (root != null) visit(root);
 
     final min = minTouchTargetSize;
+    final controls =
+        interactiveElements ?? PilotWidgetInspector.getInteractiveElements();
     final accessibilityIssues = [
-      for (final e in PilotWidgetInspector.getInteractiveElements())
+      for (final e in controls)
         if ((e['bounds']['width'] as int) < min ||
             (e['bounds']['height'] as int) < min)
           {
@@ -186,7 +193,9 @@ class UiHealthAuditor {
           },
     ];
 
-    final clippedElements = detectClippedElements();
+    final clippedElements = detectClippedElements(
+      interactiveElements: controls,
+    );
 
     // Deliberately not part of isHealthy: an ellipsized identifier (a UUID in
     // a table cell) is sometimes the right answer, so clippedText is a list to
@@ -223,7 +232,9 @@ class UiHealthAuditor {
   }
 
   /// Detects interactive elements that are partially cut off by screen boundaries.
-  static List<Map<String, dynamic>> detectClippedElements() {
+  static List<Map<String, dynamic>> detectClippedElements({
+    List<Map<String, dynamic>>? interactiveElements,
+  }) {
     final view =
         WidgetsBinding.instance.platformDispatcher.implicitView ??
         WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
@@ -234,7 +245,9 @@ class UiHealthAuditor {
     if (logicalWidth <= 0 || logicalHeight <= 0) return const [];
 
     final clipped = <Map<String, dynamic>>[];
-    for (final e in PilotWidgetInspector.getInteractiveElements()) {
+    for (final e
+        in interactiveElements ??
+            PilotWidgetInspector.getInteractiveElements()) {
       final bounds = e['bounds'] as Map<String, dynamic>?;
       if (bounds == null) continue;
       final x = (bounds['x'] as num?)?.toDouble() ?? 0.0;

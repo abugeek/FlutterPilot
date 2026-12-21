@@ -1,3 +1,8 @@
+## Unreleased
+
+- App summaries and health audits reuse the current frame's control list
+  for both clipping and tap target checks.
+
 ## 0.1.0
 
 - The device screen stays on while an agent drives the app (a real phone no

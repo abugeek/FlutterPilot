@@ -13,6 +13,7 @@ This skill guides AI coding agents (Antigravity, Claude, Cursor, Copilot, Cline,
 - **Autonomous UI Driving**: Filling forms, tapping buttons, and navigating complex user journeys without requiring manual `ValueKey`s.
 - **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.
+- `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
 - **Crash Reports**: the exception, the failing source location, route and recent requests (`get_errors(report: true)`).
 - **Memory & Allocation Inspections**: Checking heap capacity, used bytes, and top Dart classes (`get_memory_details`, `classes: true`).

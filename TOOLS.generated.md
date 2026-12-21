@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42477 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 42078 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -397,26 +397,26 @@ Crawls reachable screens via list rows and tabs; reports route graph and health 
 
 ## `capture_screenshot`
 
-Screenshot of the app screen (or specific widget with key). Supports scale, format, and labeled Set-of-Mark.
+Capture the screen or a widget. Use labeled for Set-of-Mark.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `key` | string | no | Optional widget key to crop screenshot to. |
-| `format` | string: png \| jpeg \| webp | no | Image encoding format (default: png). |
+| `key` | string | no | Crop to this widget. |
+| `format` | string: png \| jpeg \| webp | no | Default png. |
 | `scale` | number | no | 0.2–1.0 (default 0.5). |
 | `labeled` | boolean | no | Overlay numbered badges on interactive elements. |
-| `quality` | integer | no | JPEG compression quality 10-100 (default: 80 for jpeg). |
+| `quality` | integer | no | JPEG 10-100 (default 80). |
 
 ## `compare_screenshot`
 
-Visual diff vs baseline or previous frame. Supports key cropping and changed bounds.
+Visual diff with changed bounds against a baseline or previous frame.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `name` | string | no | Baseline name. |
-| `key` | string | no | Widget key to crop comparison to. |
+| `key` | string | no | Crop to widget. |
 | `comparePrevious` | boolean | no | Compare against previous frame. |
 | `save` | boolean | no | Save current screen as baseline. |
 | `threshold` | number | no | Allowed diff % before failing (default 1.0). |
@@ -426,48 +426,50 @@ Visual diff vs baseline or previous frame. Supports key cropping and changed bou
 
 ## `get_widget_tree`
 
-App widgets on screen with keys, text, selectors and bounds. diff:true returns changes since last call.
+On-screen widgets with keys, text, selectors and bounds.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `diff` | boolean | no | Return structural tree diff since last call. |
+| `diff` | boolean | no | Changes since last call. |
 | `rootKey` | string | no | Subtree key or selector. |
 | `subtree` | string | no | Subtree root key. |
-| `query` | string | no | Filter tree nodes matching key, type, or text. |
+| `query` | string | no | Key, type or text substring. |
 | `maxDepth` | integer | no | Default 50. |
 | `compact` | boolean | no | false keeps unkeyed layout wrappers (default true). |
-| `collapse` | boolean | no | Collapse repeated sibling widgets. |
+| `collapse` | boolean | no | Group repeated siblings. |
 
 ## `get_interactive_elements`
 
-Interactive controls currently on screen with type, label, key, and bounds. query filters by key/label.
+On-screen controls with labels, keys, state and bounds.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `types` | array | no | Optional filter for widget types (e.g. ["ElevatedButton"]). |
-| `query` | string | no | Optional filter matching key, label, or text. |
-| `collapse` | boolean | no | Collapse repeated list items to save tokens (default true). |
+| `types` | array | no | Widget types, e.g. ListTile. |
+| `query` | string | no | Key, label or type substring. |
+| `collapse` | boolean | no | false shows all rows. |
+| `compact` | boolean | no | Omit bounds and source. |
+| `diff` | boolean | no | Return just unchanged and count for an identical repeat. |
 
 ## `get_app_summary`
 
-Running app summary: route, viewport, focus, tappable elements, errors, health, and logs.
+Route, viewport, focus, controls, errors, health and logs.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `setup` | boolean | no | Also server/app setup: connection, registered plugins, SDK capabilities. |
+| `setup` | boolean | no | Include connection, plugins and SDK capabilities. |
 | `query` | string | no | Filter tappable elements and logs by substring. |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{connected: bool, device?: string, platform?: string, route?: string, errorCount: int, buildMode?: string}`
 
 ## `get_widget_properties`
 
-Widget state: type, text, isEnabled, isChecked, isFocused, bounds, slider values, and validation errors.
+Widget text, bounds, focus, enabled/checked state, value and errors.
 
 _Read-only._
 
@@ -497,13 +499,13 @@ _Read-only._
 
 ## `get_semantics_tree`
 
-Screen reader semantics tree (VoiceOver/TalkBack): label, value, hint, role flags, and rect. Supports query filter and maxDepth.
+Screen reader tree with labels, values, hints, roles and bounds.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `query` | string | no | Substring filter for node label, hint, value, or identifier. |
+| `query` | string | no | Label, hint, value or ID substring. |
 | `maxDepth` | integer | no | Default 50. |
 
 ## `hot_reload`

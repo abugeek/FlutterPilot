@@ -1,3 +1,11 @@
+## Unreleased
+
+- `get_interactive_elements` now applies `types` and `query` before grouping.
+  Use `compact: true` to omit bounds and source, or `diff: true` to shorten
+  identical repeats.
+- Reuse isolate metadata for live app summaries and a single decoded
+  baseline for repeated visual checks. Previous screenshots are device-local.
+
 ## 0.1.0
 
 - **Breaking:** `swipe_widget`, `drag_widget`, `pinch_zoom`, `focus_widget` and

@@ -10,6 +10,10 @@ run_on_devices runs the same steps on every registered device and compares.
 3. `get_widget_tree` — keys and structure (diff:true: only what changed)
 4. `inspect_widget(key | x,y)` — the file:line in the app's code that draws a widget, and the app widgets above it
 
+For a short list of controls, use `get_interactive_elements(compact: true)`.
+Narrow it with `types` or `query`. On a repeat with the same options, add
+`diff: true` to skip the list when it is unchanged.
+
 ## Acting
 - <!-- include: finding-widgets -->
 - <!-- include: batching -->

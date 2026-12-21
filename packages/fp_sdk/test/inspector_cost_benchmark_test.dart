@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fp_sdk/fp_sdk.dart';
 
@@ -82,6 +82,20 @@ void main() {
     });
     // ignore: avoid_print
     print('findElement(text): ${ms.toStringAsFixed(2)} ms');
+    expect(ms, lessThan(2000));
+  });
+
+  testWidgets('full app snapshot on a 200-card grid', (tester) async {
+    await pumpGrid(tester);
+    late Map<String, dynamic> snapshot;
+    final ms = medianMs(() => snapshot = FlutterPilot.getAppSnapshot());
+    // ignore: avoid_print
+    print('getAppSnapshot: ${ms.toStringAsFixed(2)} ms');
+    expect(
+      (snapshot['interactiveElements'] as List).length,
+      greaterThanOrEqualTo(200),
+    );
+    expect(snapshot['health'], contains('accessibilityIssueCount'));
     expect(ms, lessThan(2000));
   });
 }

@@ -37,7 +37,9 @@ void main() {
     'docs/SETUP.md',
     'docs/TROUBLESHOOTING.md',
     'docs/field-test-findings.md',
+    'docs/performance.md',
     'docs/security-review.md',
+    'packages/fp_server/tool/benchmarks/README.md',
   ];
 
   group('every relative link in the published docs resolves', () {

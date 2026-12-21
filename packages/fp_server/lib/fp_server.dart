@@ -36,6 +36,7 @@ import 'src/ios_device.dart';
 import 'src/launch_failure.dart';
 import 'src/http_detail.dart';
 import 'src/image_budget.dart';
+import 'src/interactive_elements.dart';
 import 'src/memory_leaks.dart';
 import 'src/native_crash.dart';
 import 'src/state_history.dart';
@@ -51,6 +52,7 @@ import 'src/reload_failure.dart';
 import 'src/scenario.dart';
 import 'src/signing_team.dart';
 import 'src/screen_memory.dart';
+import 'src/screenshot_diff.dart';
 import 'src/sdk_protocol.dart';
 import 'src/self_heal_manager.dart';
 import 'src/sql_hints.dart';
@@ -141,44 +143,36 @@ abstract class _FlutterPilotServerBase {
   /// What changed on disk since the connected app loaded it (edited Dart
   /// files, a changed pubspec.lock), as one line, or null when the app runs
   /// what is there or its folder can't be told (web, a remote device).
-  Future<String?> _staleCodeNote() async {
+  Future<String?> _staleCodeNote({String? respondingIsolate}) async {
     final context = _activeContext;
     final vm = context?.service;
     if (context == null || vm == null) return null;
     try {
       return await () async {
-        final info = await vm.getVM();
-        for (final ref in info.isolates ?? const <IsolateRef>[]) {
-          final isolate = await vm.getIsolate(ref.id!);
-          var uri = isolate.rootLib?.uri;
-          if (uri != null && uri.startsWith('package:')) {
-            uri = (await vm.lookupResolvedPackageUris(ref.id!, [
-              uri,
-            ])).uris?.first;
-          }
-          if (uri == null || !uri.startsWith('file:')) continue;
-          final root = projectRootOfFile(Uri.parse(uri).toFilePath());
-          final isolateStart = isolate.startTime;
-          final vmStart = info.startTime;
-          if (root == null || isolateStart == null || vmStart == null) {
-            continue;
-          }
-          // A hot restart starts a new isolate; a reload is noted when it
-          // happens, whoever asked for it.
-          var loaded = DateTime.fromMillisecondsSinceEpoch(isolateStart);
-          final reloaded = context.lastReload;
-          if (reloaded != null && reloaded.isAfter(loaded)) loaded = reloaded;
-          final changed = codeFreshness(
-            root,
-            codeLoaded: loaded,
-            appStarted: DateTime.fromMillisecondsSinceEpoch(vmStart),
-          );
-          return CodeFreshness(
-            dart: await _notLoaded(vm, ref.id!, root, changed.dart),
-            relaunch: changed.relaunch,
-          ).note(hotReload: context.buildMode != BuildMode.profile);
-        }
-        return null;
+        final source = await context.freshnessSource.resolve(
+          vm,
+          generation: context.connectionGeneration,
+          respondingIsolate: respondingIsolate,
+        );
+        if (source == null) return null;
+        // Check the disk and the latest reload even on a metadata cache hit.
+        var loaded = source.isolateStarted;
+        final reloaded = context.lastReload;
+        if (reloaded != null && reloaded.isAfter(loaded)) loaded = reloaded;
+        final changed = codeFreshness(
+          source.root,
+          codeLoaded: loaded,
+          appStarted: source.appStarted,
+        );
+        return CodeFreshness(
+          dart: await _notLoaded(
+            vm,
+            source.isolateId,
+            source.root,
+            changed.dart,
+          ),
+          relaunch: changed.relaunch,
+        ).note(hotReload: context.buildMode != BuildMode.profile);
       }().timeout(const Duration(seconds: 4));
     } catch (_) {
       return null;
@@ -642,7 +636,7 @@ abstract class _FlutterPilotServerBase {
   Queue<Map<String, dynamic>> get _eventBuffer;
   Queue<Map<String, dynamic>> get _debugLogBuffer;
   void _clearDebugLogBuffer();
-  Map<String, Uint8List> get _screenshotBaselines;
+  Map<String, ScreenshotFrame> get _screenshotBaselines;
   int get _screenshotBaselineBytes;
   set _screenshotBaselineBytes(int value);
   SelfHealManager get _selfHealManager;
@@ -858,7 +852,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   @override
   late final FleetManager _fleetManager = FleetManager();
   @override
-  final Map<String, Uint8List> _screenshotBaselines = {};
+  final Map<String, ScreenshotFrame> _screenshotBaselines = {};
   @override
   int _screenshotBaselineBytes = 0;
 
@@ -1487,6 +1481,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         // (task 27).
         if (event.kind == EventKind.kIsolateStart ||
             event.kind == EventKind.kIsolateReload) {
+          context.interactiveElements.reset();
+          context.freshnessSource.reset();
           _notifyAppReloaded();
         }
         // Plugins register when the app sets them up (after Firebase init,

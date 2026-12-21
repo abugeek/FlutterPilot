@@ -1,10 +1,13 @@
-import 'build_mode.dart';
 import 'dart:async';
 
 import 'package:vm_service/vm_service.dart';
 
+import 'build_mode.dart';
+import 'code_freshness.dart';
+import 'interactive_elements.dart';
 import 'operation_scheduler.dart';
 import 'screen_memory.dart';
+import 'screenshot_diff.dart';
 
 /// Runtime-owned state for one Flutter VM-service connection.
 ///
@@ -58,6 +61,9 @@ class DeviceRuntimeContext {
 
   /// What the last action response listed as tappable on this device.
   final ScreenMemory screenMemory = ScreenMemory();
+  final FreshnessSource freshnessSource = FreshnessSource();
+  final InteractiveElements interactiveElements = InteractiveElements();
+  ScreenshotFrame? previousScreenshot;
 
   /// The VM's `operatingSystem` (`ios`, `android`, `macos`, ...).
   String? operatingSystem;
@@ -99,6 +105,9 @@ class DeviceRuntimeContext {
     sdkProtocol = null;
     zeroCodeErrors.clear();
     screenMemory.reset();
+    interactiveElements.reset();
+    freshnessSource.reset();
+    previousScreenshot = null;
     sqlTablesShown.clear();
     pausedIsolateId = null;
     lifecycle = null;

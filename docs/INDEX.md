@@ -17,6 +17,7 @@ FlutterPilot documentation is organized into focused guides:
 - **[BEST_PRACTICES.md](./BEST_PRACTICES.md)** — Production patterns and recommendations
 
 ### **Development**
+- **[Performance](./performance.md)** — MCP latency, token costs and reproducible benchmarks
 - **[PLUGINS.md](./PLUGINS.md)** — Creating custom plugins for state managers
 - **[ARCHITECTURE.md](./ARCHITECTURE.md)** — System design and internal structure
 - **[CONTRIBUTING.md](../CONTRIBUTING.md)** — How to contribute to FlutterPilot

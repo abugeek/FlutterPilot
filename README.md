@@ -61,6 +61,20 @@ describes reliable workflows for using them.
 
 Current tool inventory: 67 tools; each app receives only the tools it supports.
 
+### Keep inspection responses short
+
+Use `assert_widget` to check a known target. To discover controls, try
+`get_interactive_elements(compact: true)`. It keeps labels, keys, state and
+validation messages, leaving out source paths and bounds. Filter with
+`types: ["ListTile"]` or `query: "Settings"` before repeated rows are grouped.
+Use `collapse: false` to see every match.
+
+Repeat the same request with `diff: true` to get just `unchanged` and the
+match count when the controls are identical. FlutterPilot checks the live
+app on every request. Omit `diff` to retrieve the list again.
+See the [runtime benchmarks](docs/performance.md) for measured costs and
+instructions to repeat them on your own screen.
+
 ## Packages
 
 The initial release contains 15 packages, published separately to pub.dev.

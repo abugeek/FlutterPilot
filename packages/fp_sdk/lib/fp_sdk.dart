@@ -320,8 +320,7 @@ class FlutterPilot {
   static List<Map<String, dynamic>> get consoleBuffer =>
       List.unmodifiable(_consoleBuffer.toList());
 
-  /// Returns a comprehensive, consolidated snapshot of the running application
-  /// in sub-millisecond execution time.
+  /// Returns a consolidated snapshot of the running application.
   ///
   /// Combines:
   /// - Current route and navigation stack depth
@@ -409,7 +408,9 @@ class FlutterPilot {
       'lastError': ?recentErrors.lastOrNull?['exception'],
       'health': () {
         try {
-          final h = UiHealthAuditor.audit();
+          final h = UiHealthAuditor.audit(
+            interactiveElements: interactiveElements,
+          );
           return {
             'isHealthy': h['isHealthy'] ?? true,
             'overflowCount': h['overflowCount'] ?? 0,

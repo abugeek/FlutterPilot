@@ -1,6 +1,52 @@
-# Development benchmarks (tasks 09–10)
+# Development benchmarks
 
-Two independent measurement tools live here:
+## Live calls and response sizes
+
+Use a **dedicated bridge** for each run. The benchmark saves two in-memory
+baselines, changes the previous screenshot and tree, and calls the screen
+audit. Run it on a stable SDK screen with the default tool profile. A spinner,
+caret or changing clock can fail the zero-tolerance screenshot check.
+
+From `packages/fp_server`, start an AOT server via the bridge. On Windows
+PowerShell, with a running app in `D:\apps\example`, run
+
+```powershell
+New-Item -ItemType Directory -Force build | Out-Null
+dart compile exe bin/fp_server.dart -o build/bench.exe
+$env:FP_SERVER = (Resolve-Path build/bench.exe).Path
+$env:FP_BRIDGE_PORT = "8765"
+dart run tool/fp_bridge.dart -p D:\apps\example
+```
+
+Point the bridge at the app directory with its VM service file, or use
+`-u <vm-service-uri>` instead of `-p`. In a second terminal, from the same
+package, run
+
+```sh
+python tool/benchmarks/runtime_benchmark.py --trials 50
+```
+
+Python 3.10+ suffices for milliseconds and bytes. Install `tiktoken` in
+your development environment for `--tokens`. Its first run can download
+the tokenizer data. Text stays local. For the two-build comparison, run a
+second copy of the app and bridge on a different port with the baseline
+SDK and server. Use the same screen size, data and build mode on both.
+With the example's Todos screen loaded, run
+
+```sh
+python tool/benchmarks/runtime_benchmark.py --port 8765 --baseline-port 8766 --key todo_3 --tokens --trials 50
+```
+
+`--key` adds a visible-key assertion. The runner rotates which build goes
+first, skips options missing from an older server's schema, and reports
+medians and nearest-rank p95s after one warm-up round. The clock is the
+bridge's integer millisecond measurement around its MCP request. A tool
+error or unexpected screen change stops the run. Only metrics are printed.
+See [results and limits](../../../../docs/performance.md).
+
+## Startup and analysis
+
+Two additional measurement tools live here:
 
 - **`startup_benchmark.dart`** (task 09) — startup and MCP readiness.
 - **`analyzer_fallback.dart`** and **`companion_capabilities.dart`** (task 10) —
@@ -190,21 +236,10 @@ lands after `stop()`). `test/startup_order_test.dart` pins them.
 
 ## Connected case
 
-**Not run here.** It needs a healthy, pre-running FlutterPilot app, and this
-machine had none (the sibling sample labs are neither pre-built nor dependency-
-resolved). Rather than fake it, the connected path is left unmeasured; the
-`--case connected` wiring and the separate `spawnToConnectedReadMs` metric are in
-place and unit-tested, and the run is a documented manual step. A `connected`
-result must never be inferred from the `no-app`/`unavailable` runs.
-
-## Connected case
-
-**Not run here.** It needs a healthy, pre-running FlutterPilot app, and this
-machine had none (the sibling sample labs are neither pre-built nor dependency-
-resolved). Rather than fake it, the connected path is left unmeasured; the
-`--case connected` wiring and the separate `spawnToConnectedReadMs` metric are in
-place and unit-tested, and the run is a documented manual step. A `connected`
-result must never be inferred from the `no-app`/`unavailable` runs.
+The original study omitted this case. A [Windows follow-up](../../../../docs/performance.md)
+used the live example. The harness calls `get_app_summary` twice in this
+mode. `spawnToReadMs` includes the first summary, while
+`spawnToConnectedReadMs` includes both.
 
 ## Known limits (recorded, not hidden)
 

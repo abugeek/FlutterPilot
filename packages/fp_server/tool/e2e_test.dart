@@ -1098,6 +1098,39 @@ Future<void> main(List<String> args) async {
         'Send',
         'card',
       ]);
+      final sendButton = {
+        'types': ['ElevatedButton'],
+        'query': 'Send',
+        'compact': true,
+      };
+      await check(
+        'filter controls before collapsing and omit geometry',
+        'get_interactive_elements',
+        sendButton,
+        ['"count":1', '"text":"Send"'],
+      );
+      await check(
+        'an identical controls read returns only the count and unchanged',
+        'get_interactive_elements',
+        {...sendButton, 'diff': true},
+        ['"unchanged":true', '"count":1'],
+      );
+      await check(
+        'type filter excludes a button even when its label matches',
+        'get_interactive_elements',
+        {
+          ...sendButton,
+          'types': ['Checkbox'],
+          'diff': true,
+        },
+        ['"count":0', '"elements":[]'],
+      );
+      await checkAbsent(
+        'compact controls leave out geometry and source',
+        'get_interactive_elements',
+        sendButton,
+        ['"bounds":', '"source":'],
+      );
       // Android shows text-selection handles after the key checks: they are
       // in the root Overlay, not part of MaterialApp's own UI.
       await checkAbsent(
