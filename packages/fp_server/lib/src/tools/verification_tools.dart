@@ -47,9 +47,39 @@ mixin _VerificationToolsMixin
           'finish': JsonSchema.boolean(
             description: 'Close the last criterion and write the report.',
           ),
+          'resume': JsonSchema.boolean(),
+          'resolve': JsonSchema.string(description: 'Unknown write ID.'),
+          'outcome': JsonSchema.string(enumValues: ['applied', 'not_applied']),
         },
       ),
       callback: (params, extra) async {
+        if (params['resume'] == true) {
+          if (params.length != 1) return _verifyError('Pass resume alone.');
+          return _resumeVerification();
+        }
+        if (params.containsKey('resolve') || params.containsKey('outcome')) {
+          final checkpoint = _checkpoint;
+          final v = _verification;
+          if (params.length != 2 ||
+              checkpoint == null ||
+              v == null ||
+              checkpoint.unresolved == null ||
+              checkpoint.unresolved != params['resolve'] ||
+              !const {'applied', 'not_applied'}.contains(params['outcome'])) {
+            return _verifyError(
+              'Pass the unresolved write ID and outcome (applied or not_applied) together.',
+            );
+          }
+          checkpoint.complete(v, params['resolve'], params['outcome']);
+          return CallToolResult(
+            content: [
+              TextContent(
+                text:
+                    'Recorded ${params['outcome']}. No action replayed. Check the outcome with assert_widget.',
+              ),
+            ],
+          );
+        }
         // Validate the entire plan before loading a scenario, replacing a
         // verification or clearing any evidence in _selectCriterion.
         final criteria = params['criteria'] as List?;
@@ -96,6 +126,10 @@ mixin _VerificationToolsMixin
         }
         final v = _verification;
         if (v == null) {
+          final device = _activeContext;
+          if (device != null && (await _journal(device))?.exists == true) {
+            return _verifyError(_AgentSession._resume);
+          }
           return _verifyError(
             'No verification running: start with feature and criteria.',
           );
@@ -125,6 +159,8 @@ mixin _VerificationToolsMixin
                     '${v.current == null ? '' : ', criterion ${v.current!.index}'}:',
                 for (final c in v.criteria)
                   '${c.index}. ${c.text} — ${c.verdict.label} so far',
+                if (_checkpoint?.unresolved case final id?)
+                  'Write $id has an unknown outcome. Inspect the app before resolving it.',
               ].join('\n'),
             ),
           ],
@@ -161,13 +197,22 @@ mixin _VerificationToolsMixin
     bool nonEmpty(Object? value) => value is String && value.trim().isNotEmpty;
     final valid =
         (nonEmpty(args['text']) &&
-            args.keys.every(const {'text', 'exact'}.contains)) ||
+            args.keys.every(const {'text', 'exact', 'visibility'}.contains)) ||
+        (nonEmpty(args['key'] ?? args['target']) &&
+            !(args.containsKey('key') && args.containsKey('target')) &&
+            args['text'] is String &&
+            args.keys.every(
+              const {'text', 'exact', 'key', 'target', 'visibility'}.contains,
+            )) ||
         (nonEmpty(args['type']) &&
             args['count'] is int &&
             args['count'] >= 0 &&
             args.length == 2) ||
         (nonEmpty(args['key'] ?? args['target']) &&
-            args.length == (args.containsKey('enabled') ? 2 : 1));
+            args.keys.every(
+              const {'key', 'target', 'visibility', 'enabled'}.contains,
+            ) &&
+            !(args.containsKey('key') && args.containsKey('target')));
     return (
       args: args,
       problem: valid
@@ -197,6 +242,7 @@ mixin _VerificationToolsMixin
       isError: failed,
       structured: result.structuredContent,
     );
+    _checkpoint?.save(v);
     return (text: text, failed: failed);
   }
 
@@ -222,26 +268,48 @@ mixin _VerificationToolsMixin
     RequestHandlerExtra? extra,
   ) async {
     if (criteria.isEmpty) return _verifyError('Pass at least one criterion.');
+    if (_verification != null) {
+      return _verifyError('Finish the current verification first.');
+    }
     final root = await _scenarioRoot();
-    if (root == null) {
+    final device = _activeContext;
+    if (root == null || device == null) {
       return _verifyError(
         "No running app, or its folder can't be told from its root library.",
       );
     }
+    final pin = _DevicePin(device);
+    final checkpoint = VerificationCheckpoint(Directory(root), pin.instance);
+    if (checkpoint.exists) return _verifyError(_AgentSession._resume);
+    final started = DateTime.now();
+    final v = Verification(feature, criteria, started: started);
     var loaded = '';
     if (scenario != null) {
       final load = _toolCallbacks['scenario'];
       if (load == null || extra == null) {
         return _verifyError('Scenarios are not available.');
       }
+      // Loading a scenario can replace stored data before it restarts the
+      // app. A lost reply requires the same reconciliation as an action.
+      final ticket = checkpoint.begin(v);
       final res = await load({'load': scenario}, extra);
+      final call = _SessionCall.current;
+      if (call?.unknown == true ||
+          !pin.matches(_activeContext) ||
+          (call?.cancelled == true && call?.sent == true)) {
+        checkpoint.complete(v, ticket, 'unknown');
+        return _verifyError(
+          'Scenario write $ticket could not be confirmed. Resume verification and inspect the app.',
+        );
+      }
+      checkpoint.complete(v, ticket, 'confirmed');
       final text = res.content.whereType<TextContent>().map((c) => c.text);
       if (res.isError == true) {
+        checkpoint.finish();
         return _verifyError('Could not load scenario: ${text.join(' ')}');
       }
       loaded = '${text.join(' ')}\n';
     }
-    final started = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
     final slug = feature
         .toLowerCase()
@@ -257,7 +325,14 @@ mixin _VerificationToolsMixin
     );
     // The requests each criterion makes come from dart:io's profile.
     await _enableHttpProfiling(const {});
-    _verification = Verification(feature, criteria, started: started);
+    if (!pin.matches(_activeContext)) {
+      return _verifyError('App changed. Check the current screen.');
+    }
+    if (scenario == null) checkpoint.save(v);
+    device.projectRoot = root;
+    _checkpoint = checkpoint;
+    _verificationPin = pin;
+    _verification = v;
     return CallToolResult(
       content: [
         TextContent(
@@ -272,6 +347,67 @@ mixin _VerificationToolsMixin
     );
   }
 
+  Future<CallToolResult> _resumeVerification() async {
+    final device = _activeContext;
+    if (device == null || !device.connected) {
+      return _verifyError('No connected app.');
+    }
+    final pin = _DevicePin(device);
+    final checkpoint = await _journal(device);
+    if (checkpoint == null || !checkpoint.exists) {
+      return _verifyError('No saved verification for this app instance.');
+    }
+    final Verification v;
+    try {
+      v = checkpoint.restore();
+    } on FormatException {
+      return _verifyError(
+        'Checkpoint is corrupt or belongs to another app. Nothing was replayed.',
+      );
+    }
+    final snapshot = await _callExtensionRaw(
+      'ext.flutterpilot.getAppSnapshot',
+      {},
+    );
+    if (snapshot.isError) {
+      return _verifyError(
+        'Could not confirm the current screen. No action replayed.',
+      );
+    }
+    if (v.current != null) await _startEvidenceWindow();
+    if (!pin.matches(_activeContext)) {
+      return _verifyError('App changed. Check the current screen.');
+    }
+    final reports = Directory('${device.projectRoot}/flutterpilot/reports')
+      ..createSync(recursive: true);
+    _reportDir = reports.createTempSync('resumed-');
+    checkpoint.save(v);
+    _checkpoint = checkpoint;
+    _verificationPin = pin;
+    _verification = v;
+    return CallToolResult(
+      content: [
+        TextContent(
+          text: [
+            'Resumed ${v.criteria.length} criteria. No action replayed. Labels and raw evidence were not stored.',
+            for (final c in v.criteria) '${c.index}. ${c.verdict.label}',
+            if (v.current != null)
+              'Recheck open criterion ${v.current!.index}.',
+            if (checkpoint.unresolved case final id?)
+              'Unknown write $id. Inspect the app, then call verify_feature(resolve: "$id", outcome: "applied" or "not_applied").',
+          ].join('\n'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _startEvidenceWindow() async {
+    _requestIdsBefore = {for (final r in await _httpRequests()) r['id']};
+    _lastErrorBefore = (await _appErrors())
+        .map((e) => '${e['timestamp']}')
+        .fold('', (a, b) => b.compareTo(a) > 0 ? b : a);
+  }
+
   Future<CallToolResult> _selectCriterion(
     Verification v,
     int n,
@@ -282,11 +418,9 @@ mixin _VerificationToolsMixin
       await _closeCriterion(previous, extra);
     }
     final c = v.criteria[n - 1]..reset();
-    _requestIdsBefore = {for (final r in await _httpRequests()) r['id']};
-    _lastErrorBefore = (await _appErrors())
-        .map((e) => '${e['timestamp']}')
-        .fold('', (a, b) => b.compareTo(a) > 0 ? b : a);
+    await _startEvidenceWindow();
     v.current = c;
+    _checkpoint?.save(v);
     return CallToolResult(
       content: [
         TextContent(
@@ -344,6 +478,7 @@ mixin _VerificationToolsMixin
         // A report without a picture is still a report.
       }
     }
+    if (c.verdict == Verdict.pass) SessionTrace.notePass();
   }
 
   Future<List<Map<String, dynamic>>> _httpRequests() async {
@@ -380,7 +515,12 @@ mixin _VerificationToolsMixin
         ),
       );
     final result = verifyFeatureResult(v, report.path);
-    if (identical(v, _verification)) _verification = null;
+    if (identical(v, _verification)) {
+      _checkpoint?.finish();
+      _checkpoint = null;
+      _verificationPin = null;
+      _verification = null;
+    }
     return CallToolResult(
       content: [TextContent(text: result.text)],
       structuredContent: result.structured,

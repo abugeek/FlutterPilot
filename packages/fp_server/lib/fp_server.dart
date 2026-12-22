@@ -13,6 +13,7 @@ import 'package:path/path.dart' as path_pkg;
 import 'package:vm_service/vm_service.dart';
 
 import 'src/action_chain.dart';
+import 'src/action_matrix.dart';
 import 'src/android_device.dart';
 import 'src/app_root.dart';
 import 'src/app_launcher.dart';
@@ -33,6 +34,8 @@ import 'src/gesture.dart';
 import 'src/golden_test_source.dart';
 import 'src/hang_diagnosis.dart';
 import 'src/source_span.dart';
+import 'src/design_reference.dart';
+import 'src/failure_guard.dart';
 import 'src/ios_device.dart';
 import 'src/launch_failure.dart';
 import 'src/http_detail.dart';
@@ -40,6 +43,7 @@ import 'src/image_budget.dart';
 import 'src/interactive_elements.dart';
 import 'src/memory_leaks.dart';
 import 'src/native_crash.dart';
+import 'src/operation_scheduler.dart';
 import 'src/state_history.dart';
 import 'src/device_runtime_context.dart';
 import 'src/error_freshness.dart';
@@ -53,6 +57,7 @@ import 'src/reload_failure.dart';
 import 'src/scenario.dart';
 import 'src/signing_team.dart';
 import 'src/screen_memory.dart';
+import 'src/session_trace.dart';
 import 'src/screenshot_diff.dart';
 import 'src/sdk_protocol.dart';
 import 'src/self_heal_manager.dart';
@@ -64,14 +69,17 @@ import 'src/tool_annotations.dart';
 import 'src/truncation.dart';
 import 'src/tool_profiles.dart';
 import 'src/verification.dart';
+import 'src/verification_checkpoint.dart';
 import 'src/vm_discovery.dart';
 import 'src/web_limits.dart';
 import 'src/window_size.dart';
+import 'src/writer_lease.dart';
 import 'src/zero_code.dart';
 
 export 'src/cli.dart' show runFlutterPilotServer;
 export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 
+part 'src/agent_session.dart';
 part 'src/constants.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';
@@ -99,8 +107,9 @@ const _pinnedDevice = #flutterpilotPinnedDevice;
 /// refusal an agent should see.
 typedef _ArgGate =
     ({Map<String, dynamic> args, String? problem}) Function(
-      Map<String, dynamic> args,
-    );
+      Map<String, dynamic> args, {
+      bool schemaOnly,
+    });
 
 /// Base class exposing the members that tool mixins need.
 abstract class _FlutterPilotServerBase {
@@ -298,6 +307,7 @@ abstract class _FlutterPilotServerBase {
   /// Where each tool call is noted for `flutterpilot stats`; null when
   /// turned off or outside a Dart project.
   CallLog? get _callLog;
+  bool get traceCalls;
 
   /// Where the connected app runs, to find its crash report if it dies.
   CrashTarget? _crashTarget;
@@ -308,6 +318,15 @@ abstract class _FlutterPilotServerBase {
   /// Between verify_feature(criteria) and verify_feature(finish): every
   /// action and check is evidence for the current criterion.
   Verification? _verification;
+  final _sessionElapsed = Stopwatch();
+  bool _reportedFirstPass = false;
+  VerificationCheckpoint? _checkpoint;
+  _DevicePin? _verificationPin;
+  final _writers = WriterLeases();
+  bool get observer;
+  bool _verificationBusy = false;
+  int _activeWrites = 0;
+  bool _switching = false;
 
   /// Between generate_test(start) and generate_test(name): mocks are
   /// recorded too.
@@ -351,7 +370,27 @@ abstract class _FlutterPilotServerBase {
   /// a failed screenshot into a failed tap (and a potentially unsafe retry).
   ToolFunction _withReview(ToolFunction run) => (args, extra) async {
     final result = await run(args, extra);
-    if (args['review'] != true || result.isError == true) return result;
+    if (args['review'] != true) return result;
+    if (result.isError) {
+      final summary = result.structuredContent;
+      if (summary?['failedStep'] == null ||
+          summary?['status'] == 'refused' ||
+          summary?['status'] == 'unavailable') {
+        return result;
+      }
+      try {
+        final shot = await _toolCallbacks['capture_screenshot']!({
+          'scale': 0.25,
+        }, extra);
+        final image = shot.content.whereType<ImageContent>().firstOrNull;
+        if (image != null && image.data.length <= 256 * 1024) {
+          return keepingStructured(result, content: [...result.content, image]);
+        }
+      } on Object {
+        // Preserve the original failure even when the screen disappears.
+      }
+      return result;
+    }
     final content = [...result.content];
     Map<String, dynamic>? audit;
     try {
@@ -411,8 +450,9 @@ abstract class _FlutterPilotServerBase {
     // so the fuzz test (task 02 §D) can check every tool's arguments without
     // running its callback — some callbacks launch a build.
     ({Map<String, dynamic> args, String? problem}) gate(
-      Map<String, dynamic> args,
-    ) {
+      Map<String, dynamic> args, {
+      bool schemaOnly = false,
+    }) {
       final unknown = unknownToolArguments(args.keys, [
         ...properties,
         'deviceId', // refused with its own message in _registerTool
@@ -426,7 +466,21 @@ abstract class _FlutterPilotServerBase {
               'done. ${properties.isEmpty ? 'It takes no arguments.' : 'It takes: ${properties.join(', ')}.'}',
         );
       }
-      return coerceArguments(name, args, argTypes, required: requiredArgs);
+      final checked = coerceArguments(
+        name,
+        args,
+        argTypes,
+        required: requiredArgs,
+      );
+      // Schema coercion is testable without a device. The second pass is
+      // context-dependent and required for direct and nested dispatch.
+      if (schemaOnly || checked.problem != null) return checked;
+      final err = validateSdkArguments(
+        name,
+        checked.args,
+        _activeContext?.sdkProtocol,
+      );
+      return (args: checked.args, problem: err);
     }
 
     Future<CallToolResult> checked(
@@ -550,7 +604,7 @@ abstract class _FlutterPilotServerBase {
     // Task 07: the pilot families advertise a schema only behind the opt-in
     // flag; every other tool keeps the local-only contract.
     outputSchema: advertiseOutputSchemas ? _pilotOutputSchema(name) : null,
-    callback: (args, extra) async {
+    callback: (args, extra) => SessionTrace.run(traceCalls, () async {
       // Only some tools used to take a per-call device, and most ignored it:
       // answering from another device than the one asked for is worse than
       // refusing.
@@ -567,17 +621,25 @@ abstract class _FlutterPilotServerBase {
           ],
         );
       }
+      if (traceCalls && !_sessionElapsed.isRunning) _sessionElapsed.start();
       final started = DateTime.now();
       String resultText(CallToolResult r) =>
           r.content.whereType<TextContent>().map((c) => c.text).join('\n');
       void log(CallToolResult result, [String? precomputedText]) {
         final text = precomputedText ?? resultText(result);
+        final first = SessionTrace.passed && !_reportedFirstPass;
+        if (first) _reportedFirstPass = true;
         _callLog?.record(
           name,
           ms: DateTime.now().difference(started).inMilliseconds,
           isError: result.isError == true,
           chars: text.length,
           error: text,
+          bytes: traceCalls ? utf8.encode(text).length : null,
+          repeat: SessionTrace.repeated,
+          firstVerifiedMs: first ? _sessionElapsed.elapsedMilliseconds : null,
+          timings: SessionTrace.current,
+          platform: traceCalls ? _activeContext?.operatingSystem : null,
         );
       }
 
@@ -588,7 +650,7 @@ abstract class _FlutterPilotServerBase {
             return refusal;
           }
         }
-        var result = await callback(args, extra);
+        var result = await _runSessionTool(name, args, extra, callback);
         var text = resultText(result);
         if (result.isError) {
           final isSilentOrDropped =
@@ -605,13 +667,6 @@ abstract class _FlutterPilotServerBase {
           }
         }
         log(result, text);
-        _verification?.record(
-          name,
-          args,
-          text,
-          isError: result.isError == true,
-          structured: result.structuredContent,
-        );
         final tip = _batchNudge.after(name, isError: result.isError == true);
         if (tip != null) {
           result = keepingStructured(
@@ -663,7 +718,7 @@ abstract class _FlutterPilotServerBase {
           content: [TextContent(text: text)],
         );
       }
-    },
+    }),
   );
 
   McpServer get server;
@@ -696,6 +751,7 @@ abstract class _FlutterPilotServerBase {
   /// Emits `notifications/resources/updated` for [uri] when the client has
   /// subscribed to it, and does nothing otherwise (task 27).
   Future<void> notifyResourceUpdated(String uri);
+  void _notifyResourceListChanged();
 
   /// The app attached or detached: the summary and the device fleet changed.
   void _notifyAppConnectionChanged() {
@@ -847,10 +903,11 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         _PromptsMixin {
   @override
   final McpServer server;
+  @override
+  final bool observer;
   String? _vmServiceUri;
   @override
   String get vmServiceUri => _redactVmServiceUri(_vmServiceUri ?? '');
-  @override
   @override
   final bool allowDestructive;
   @override
@@ -869,6 +926,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
 
   /// `--no-call-log` (or FLUTTERPILOT_NO_CALL_LOG) turns the log off.
   final bool callLog;
+  @override
+  final bool traceCalls;
 
   @override
   late final CallLog? _callLog = callLog
@@ -952,6 +1011,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
 
   FlutterPilotServer({
     String? vmServiceUri,
+    this.observer = false,
     this.allowDestructive = false,
     this.allowRemoteConnections = false,
     this.remoteAccessToken,
@@ -959,6 +1019,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     bool staticTools = false,
     this.toolProfile = ToolProfile.all,
     bool callLog = true,
+    this.traceCalls = false,
     this.debugInitialConnect,
     this.advertiseOutputSchemas = false,
   }) : callLog =
@@ -1072,7 +1133,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
 
   @override
   DeviceRuntimeContext? get _activeContext =>
-      _deviceContexts[_fleetManager.activeDeviceId ?? 'default'];
+      _deviceContexts[Zone.current[_pinnedDevice] as String? ??
+          _fleetManager.activeDeviceId ??
+          'default'];
 
   @override
   Future<void> _renameDeviceContext(String from, String to) async {
@@ -1301,6 +1364,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       await activeContext.dispose();
     }
     activeContext.uri = _vmServiceUri!;
+    activeContext.resetIdentity();
     _deviceContexts[activeDevice] = activeContext;
     activeContext.service = _vmService;
     activeContext.connectionGeneration = _connectionGeneration;
@@ -1325,6 +1389,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       _nativeCrash = null;
       final vm = await _vmService!.getVM();
       activeContext.operatingSystem = vm.operatingSystem;
+      activeContext.identify(vm);
       activeContext.targetCPU = vm.targetCPU;
       try {
         activeContext.buildMode = buildModeFromFlags(
@@ -1371,7 +1436,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     await _setupEventStreaming(activeContext);
     // A resource attached before this connection may now answer: tell clients
     // to re-read (task 16).
-    server.sendResourceListChanged();
+    _notifyResourceListChanged();
     // A subscriber is pushed the new state instead of polling (task 27).
     _notifyAppConnectionChanged();
   }
@@ -1423,7 +1488,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     }
     // The app-scoped resources fall back to their "not connected" message now
     // (task 16).
-    server.sendResourceListChanged();
+    _notifyResourceListChanged();
     // Subscribers are pushed that fallback (task 27).
     _notifyAppConnectionChanged();
     _attemptReconnect();
@@ -1819,7 +1884,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (gate == null) {
       throw ArgumentError.value(name, 'name', 'is not a registered tool');
     }
-    return gate(args).problem;
+    return gate(args, schemaOnly: true).problem;
   }
 
   /// Runs a tool's checked callback directly — the unknown-argument check,
@@ -1961,7 +2026,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       }
     }
     if (changed) {
-      server.sendToolListChanged();
+      _notifyToolListChanged();
       _recordListedTools();
     }
   }
@@ -2056,6 +2121,23 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         ErrorCategory.connectionLost,
       );
     }
+    if (const {
+      'tapWidget',
+      'secondaryTapWidget',
+      'longPressWidget',
+      'doubleTapWidget',
+      'scrollIntoView',
+      'scrollToFraction',
+      'swipeWidget',
+      'dragWidget',
+      'navigateTo',
+      'navigateBack',
+      'setAppSettings',
+      'pressKey',
+      'executeActionChain',
+    }.contains(extension.split('.').last)) {
+      context.interactiveElements.cursor.reset();
+    }
     // Stopped in a debugger (seen as it happened, confirmed now): say so at
     // once instead of after the timeout.
     if (context.pausedIsolateId case final pausedId?) {
@@ -2088,7 +2170,24 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     context.connectionGeneration = context.connectionGeneration == 0
         ? _connectionGeneration
         : context.connectionGeneration;
-    return _callExtensionScheduled(extension, parameters, context);
+    final tracing =
+        SessionTrace.current != null && (context.sdkProtocol ?? 0) >= 4;
+    final result = await _callExtensionScheduled(
+      extension,
+      tracing && SessionTrace.profiled.contains(extension)
+          ? {...parameters, 'trace': 'true'}
+          : parameters,
+      context,
+    );
+    if (tracing && result.data?['timingsUs'] is Map) {
+      SessionTrace.collect(result.data?['timingsUs']);
+      // Timing detail belongs in the opt-in metrics log. Preserve the normal
+      // response size and shape for the model.
+      return _ExtensionResult.success(
+        Map.of(result.data!)..remove('timingsUs'),
+      );
+    }
+    return result;
   }
 
   @override
@@ -2137,6 +2236,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       ).timeout(_Constants.vmServiceTimeout);
       final vm = await service.getVM();
       context
+        ..identify(vm)
         ..operatingSystem = vm.operatingSystem
         ..targetCPU = vm.targetCPU
         ..connectionGeneration = _connectionGeneration
@@ -2172,14 +2272,20 @@ class FlutterPilotServer extends _FlutterPilotServerBase
 
     _log.fine(
       '[$operationId] ${mutating ? 'mutation' : 'read'} $extension '
-      '(device=${context.deviceId}, connection=${context.uri}, generation=$generation)',
+      '(device=${context.deviceId}, generation=$generation)',
     );
 
     final deadline = allowingWait(_operationDeadline, parameters);
+    final call = _SessionCall.current;
+    final budget = OperationDeadline(
+      deadline,
+      cancelled: () => _disposed || call?.cancelled == true,
+    );
     final scheduled = scheduler.schedule(
       mutating: mutating,
-      timeout: deadline,
+      deadline: budget,
       operation: () async {
+        SessionTrace.add('queue', budget.clock.elapsed);
         if (generation != context.connectionGeneration && generation != 0) {
           return _ExtensionResult.error(
             'The app connection changed while this call waited. Retry '
@@ -2191,11 +2297,12 @@ class FlutterPilotServer extends _FlutterPilotServerBase
           extension,
           parameters,
           context: context,
+          budget: budget,
         );
         if (generation != context.connectionGeneration && !result.isError) {
           return _ExtensionResult.error(
-            'The app connection changed while this call ran. Retry against '
-            'the current device.',
+            'The app connection changed while this call ran. Inspect the '
+            'app before retrying. A change may still apply.',
             ErrorCategory.staleOperation,
           );
         }
@@ -2225,24 +2332,37 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       }
     });
     try {
-      return await Future.any([
-        scheduled.timeout(
-          deadline,
-          onTimeout: () => _ExtensionResult.error(
-            'No answer from the app within ${deadline.inSeconds} s. '
-            'Check the app state before retrying: a change may still apply.',
+      final result = await Future.any([scheduled, stopped.future]);
+      if (mutating &&
+          budget.dispatched &&
+          const {
+            ErrorCategory.timeout,
+            ErrorCategory.connectionLost,
             ErrorCategory.deadlineExceeded,
-          ),
-        ),
-        stopped.future,
-      ]);
-    } on TimeoutException {
+            ErrorCategory.staleOperation,
+          }.contains(result.errorCategory)) {
+        call?.unknown = true;
+      }
+      return result;
+    } on OperationCancelled {
+      if (mutating && budget.dispatched) call?.unknown = true;
       return _ExtensionResult.error(
-        'No answer from the app within ${deadline.inSeconds} s. '
-        'Check the app state before retrying: a change may still apply.',
+        budget.dispatched
+            ? 'Interrupted after dispatch. Check the app before retrying.'
+            : 'Cancelled or connection changed before dispatch. Nothing was sent.',
+        ErrorCategory.staleOperation,
+      );
+    } on TimeoutException {
+      if (mutating && budget.dispatched) call?.unknown = true;
+      return _ExtensionResult.error(
+        budget.dispatched
+            ? 'No answer from the app within ${deadline.inSeconds} s. '
+                  'Check the app state before retrying: a change may still apply.'
+            : 'Expired before dispatch. Nothing was sent.',
         ErrorCategory.deadlineExceeded,
       );
     } finally {
+      budget.close();
       await pauses.cancel();
     }
   }
@@ -2318,26 +2438,35 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   Future<_ExtensionResult> _callExtensionImmediate(
     String extension,
     Map<String, dynamic> parameters, {
-    DeviceRuntimeContext? context,
+    required DeviceRuntimeContext context,
+    required OperationDeadline budget,
   }) async {
     final policy = extensionPolicyOf(extension, parameters);
     final outcome = await runWithReplay<_ExtensionResult>(
       policy: policy,
-      callOnce: () =>
-          _callExtensionImmediateOnce(extension, parameters, context: context),
+      callOnce: () => _callExtensionImmediateOnce(
+        extension,
+        parameters,
+        context: context,
+        budget: budget,
+      ),
       lostResponse: _connectionDropped,
       reconnect: () async {
         _markContextConnectionLost(context);
         try {
-          await _connectToVmService();
+          if (context.deviceId == _fleetManager.activeDeviceId) {
+            await _connectToVmService();
+          } else {
+            await _pinnedContext(context.deviceId);
+          }
         } catch (_) {}
       },
-      canReplay: () => _vmService != null,
+      canReplay: () => context.service != null,
     );
     if (!outcome.uncertain) return outcome.result;
     return _ExtensionResult.error(
       'The connection to the app dropped during this call (reconnected: '
-      '${_vmService != null}). ${policy.known ? 'The action' : 'The operation'} '
+      '${context.service != null}). ${policy.known ? 'The action' : 'The operation'} '
       'may or may not have run — check with get_app_summary before retrying.',
       ErrorCategory.connectionLost,
     );
@@ -2355,39 +2484,33 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   Future<_ExtensionResult> _callExtensionImmediateOnce(
     String extension,
     Map<String, dynamic> parameters, {
-    DeviceRuntimeContext? context,
+    required DeviceRuntimeContext context,
+    required OperationDeadline budget,
   }) async {
-    final vmService = context?.service ?? _vmService;
+    budget.check();
+    final vmService = context.service;
     // The global cache is the active device's isolate, not another one's.
     String? cachedIsolateId =
-        context?.cachedMainIsolateId ??
-        (context == null || identical(context, _activeContext)
+        context.cachedMainIsolateId ??
+        (context.deviceId == _fleetManager.activeDeviceId
             ? _cachedMainIsolateId
             : null);
     void cacheIsolate(String? isolateId) {
-      if (context != null) {
-        context.cachedMainIsolateId = isolateId;
-      } else {
-        _cachedMainIsolateId = isolateId;
-      }
+      context.cachedMainIsolateId = isolateId;
       cachedIsolateId = isolateId;
     }
 
     if (vmService == null) {
-      // Attempt quick auto-connect if disconnected
-      await _connectWithUri();
-      if (_vmService == null) {
-        if (_isReconnecting) {
-          return _ExtensionResult.error(
-            'VM Service is reconnecting. Please retry shortly.',
-            ErrorCategory.reconnecting,
-          );
-        }
+      if (_isReconnecting) {
         return _ExtensionResult.error(
-          'No active Flutter app connection. Start your app with "flutter run" or call connect_app(uri: "...") to connect.',
-          ErrorCategory.connectionLost,
+          'VM Service is reconnecting. Please retry shortly.',
+          ErrorCategory.reconnecting,
         );
       }
+      return _ExtensionResult.error(
+        'No active Flutter app connection. Start your app with "flutter run" or call connect_app(uri: "...") to connect.',
+        ErrorCategory.connectionLost,
+      );
     }
     final stringArgs = parameters is Map<String, String>
         ? parameters
@@ -2407,21 +2530,32 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       ErrorCategory.timeout,
     );
 
+    Future<Response> send(String id) async {
+      final args = await _withAppRoot(vmService, id, extension, stringArgs);
+      budget.check();
+      final call = _SessionCall.current;
+      final pin = call?.pins[context.deviceId];
+      if (!identical(context.service, vmService) ||
+          (pin != null && !pin.matches(context)) ||
+          (call?.requiresPin == true && pin == null)) {
+        throw const OperationCancelled();
+      }
+      budget.dispatched = true;
+      if (!replaySafe) call?.sent = true;
+      final watch = Stopwatch()..start();
+      try {
+        return await vmService
+            .callServiceExtension(extension, isolateId: id, args: args)
+            .timeout(callTimeout);
+      } finally {
+        SessionTrace.add('vm', watch.elapsed);
+      }
+    }
+
     // Fast-path: use cached isolate ID if available
     if (cachedIsolateId != null) {
       try {
-        final response = await vmService!
-            .callServiceExtension(
-              extension,
-              isolateId: cachedIsolateId!,
-              args: await _withAppRoot(
-                vmService,
-                cachedIsolateId!,
-                extension,
-                stringArgs,
-              ),
-            )
-            .timeout(callTimeout);
+        final response = await send(cachedIsolateId!);
         if (response.json != null) {
           if (response.json!['error'] != null) {
             return _ExtensionResult.error(
@@ -2431,6 +2565,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
           }
           return _ExtensionResult.success(response.json!);
         }
+        if (!replaySafe) return actionTimedOut;
       } on RPCError catch (e) {
         if (e.code == -32601) {
           final fallback = await _handleZeroCodeFallback(
@@ -2440,7 +2575,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
             context: context,
           );
           if (fallback != null) return fallback;
-        } else if (e.code == 105 || e.message.contains('Isolate')) {
+        } else if (e.code == 105 ||
+            (replaySafe && e.message.contains('Isolate'))) {
           cacheIsolate(null);
         } else {
           return _ExtensionResult.error(
@@ -2448,10 +2584,19 @@ class FlutterPilotServer extends _FlutterPilotServerBase
             ErrorCategory.extensionError,
           );
         }
+      } on OperationCancelled {
+        rethrow;
       } on TimeoutException {
+        budget.check();
         if (!replaySafe) return actionTimedOut;
         // Fall back to full isolate refresh
       } catch (e) {
+        if (!replaySafe && budget.dispatched) {
+          return _ExtensionResult.error(
+            'No confirmation from the app: $e. Inspect the app before retrying.',
+            ErrorCategory.connectionLost,
+          );
+        }
         _log.fine(
           'Unexpected error calling extension on cached isolate, clearing cache: $e',
         );
@@ -2460,22 +2605,12 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     }
 
     try {
-      final vm = await vmService!.getVM().timeout(_Constants.vmServiceTimeout);
+      budget.check();
+      final vm = await vmService.getVM().timeout(_Constants.vmServiceTimeout);
       for (final isolateRef in vm.isolates ?? []) {
         if (isolateRef.id == null) continue;
         try {
-          final response = await vmService
-              .callServiceExtension(
-                extension,
-                isolateId: isolateRef.id!,
-                args: await _withAppRoot(
-                  vmService,
-                  isolateRef.id!,
-                  extension,
-                  stringArgs,
-                ),
-              )
-              .timeout(callTimeout);
+          final response = await send(isolateRef.id!);
           if (response.json != null) {
             if (response.json!['error'] != null) {
               return _ExtensionResult.error(
@@ -2486,6 +2621,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
             cacheIsolate(isolateRef.id);
             return _ExtensionResult.success(response.json!);
           }
+          if (!replaySafe) return actionTimedOut;
         } on RPCError catch (e) {
           if (e.code == -32601) {
             final fallback = await _handleZeroCodeFallback(
@@ -2509,7 +2645,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
           );
         }
       }
-      if (extension.startsWith('ext.dart.io.') && context?.isWeb == true) {
+      if (extension.startsWith('ext.dart.io.') && context.isWeb) {
         return _ExtensionResult.error(
           'Extension "$extension" is not available on web: web apps use browser networking rather than dart:io.',
           ErrorCategory.extensionError,
@@ -2563,7 +2699,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     DeviceRuntimeContext? context,
   }) async {
     context ??= _deviceContexts[_fleetManager.activeDeviceId ?? 'default'];
-    final vmService = context?.service ?? _vmService;
+    final vmService = context == null ? _vmService : context.service;
     if (vmService == null || !extension.startsWith('ext.flutterpilot.')) {
       return null;
     }
@@ -2764,7 +2900,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   // ---------------------------------------------------------------------------
 
   Future<void> stop() async {
+    _closeSubscriptions();
     _disposed = true;
+    _writers.close();
     _isReconnecting = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;

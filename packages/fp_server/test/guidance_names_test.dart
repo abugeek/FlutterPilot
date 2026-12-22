@@ -78,6 +78,11 @@ void main() {
     add('CLAUDE.md');
     add('README.md');
     add('skills/flutterpilot/SKILL.md');
+    for (final dir in Directory(
+      p.join(repoRoot, 'packages/fp_sdk/skills'),
+    ).listSync().whereType<Directory>()) {
+      add('packages/fp_sdk/skills/${p.basename(dir.path)}/SKILL.md');
+    }
     // The landing page shows real calls and is user-facing too. Strip the tags
     // so attributes and class names are not read as prose.
     final site = File(p.join(repoRoot, 'site/index.html'));

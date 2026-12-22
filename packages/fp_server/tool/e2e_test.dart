@@ -746,6 +746,24 @@ Future<void> main(List<String> args) async {
       );
       if (device == 'windows') {
         await check(
+          'breakpoint triplet measures real field bounds and restores the window',
+          'audit_screen_health',
+          {
+            'breakpoints': {
+              'widths': [640],
+              'height': 800,
+              'keys': ["TextField['Name']"],
+            },
+          },
+          [
+            '639x800',
+            '640x800',
+            '641x800',
+            '"width":',
+            'Restored initial viewport',
+          ],
+        );
+        await check(
           'viewport review returns the actual size and restores it',
           'audit_screen_health',
           {
@@ -800,6 +818,64 @@ Future<void> main(List<String> args) async {
         'target': 'Name',
         'text': 'Pilot',
       });
+      await check(
+        'read a control revision',
+        'get_interactive_elements',
+        {'since': 'start', 'compact': true},
+        ['"cursor"', '"full":true'],
+      );
+      await check(
+        'identify app components',
+        'inspect_widget',
+        {'key': "TextField['Name']", 'reference': true},
+        ['"reference"', '"constructor"'],
+      );
+      const inputSteps = [
+        {
+          'tool': 'enter_text',
+          'arguments': {'key': "TextField['Name']", 'text': '{{name}}'},
+        },
+        {
+          'tool': 'assert_widget',
+          'arguments': {'key': "TextField['Name']", 'text': '{{expected}}'},
+        },
+      ];
+      await check(
+        'two verified edits',
+        'execute_action_chain',
+        {
+          'steps': inputSteps,
+          'rows': [
+            {'name': 'Ada', 'expected': 'Ada'},
+            {'name': 'Pilot', 'expected': 'Pilot'},
+          ],
+        },
+        ['2/2 rows verified', 'steps.json'],
+      );
+      await check(
+        'bad expectation stops at the failing row',
+        'execute_action_chain',
+        {
+          'steps': inputSteps,
+          'rows': [
+            {'name': 'Pilot', 'expected': 'Ada'},
+            {'name': 'Skipped', 'expected': 'Skipped'},
+          ],
+        },
+        ['Row 1, step 2'],
+        true,
+      );
+      await check(
+        'field retains the failing row',
+        'assert_widget',
+        {
+          'key': "TextField['Name']",
+          'text': 'Pilot',
+          'exact': true,
+          'visibility': 'visible',
+        },
+        ['"fieldValueMatched":true'],
+      );
       await check(
         'custom checkbox already clear',
         'toggle_checkbox',

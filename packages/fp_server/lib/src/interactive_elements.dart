@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'control_cursor.dart';
+import 'failure_guard.dart';
 
 /// Replace the middle of long runs with a count and a recovery instruction.
 List<dynamic> collapseRepeatedElements(List elements, {int threshold = 4}) {
@@ -40,7 +42,13 @@ List<dynamic> collapseRepeatedElements(List elements, {int threshold = 4}) {
 class InteractiveElements {
   String? _previous;
 
-  void reset() => _previous = null;
+  final cursor = ControlCursor();
+  final failedTap = FailureGuard();
+  void reset() {
+    _previous = null;
+    cursor.reset();
+    failedTap.reset();
+  }
 
   String render(
     List raw, {

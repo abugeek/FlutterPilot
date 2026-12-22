@@ -333,6 +333,9 @@ final structuredContracts = <String, StructuredSpec>{
   'execute_action_chain': StructuredSpec.object({
     'passed': _req(StructuredSpec.boolean()),
     'completedSteps': _req(StructuredSpec.integer()),
+    'completedRows': _opt(StructuredSpec.integer()),
+    'totalRows': _opt(StructuredSpec.integer()),
+    'report': _opt(StructuredSpec.string()),
     'review': _opt(
       StructuredSpec.object({
         'incomplete': _req(StructuredSpec.boolean()),
@@ -355,6 +358,29 @@ final structuredContracts = <String, StructuredSpec>{
     'status': _opt(StructuredSpec.string(oneOf: {'ok', 'unavailable'})),
   }),
   'audit_screen_health': StructuredSpec.object({
+    'breakpoints': _opt(
+      StructuredSpec.object({
+        'inset': _req(StructuredSpec.integer()),
+        'samples': _req(
+          StructuredSpec.list(
+            StructuredSpec.object({
+              'requested': _req(StructuredSpec.string()),
+              'actual': _opt(StructuredSpec.string()),
+              'exact': _req(StructuredSpec.boolean()),
+              'bounds': _req(
+                StructuredSpec.list(
+                  StructuredSpec.object({
+                    'key': _req(StructuredSpec.string()),
+                    for (final name in ['x', 'y', 'width', 'height'])
+                      name: _req(StructuredSpec.number()),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        ),
+      }),
+    ),
     'requested': _req(StructuredSpec.integer()),
     'visited': _req(StructuredSpec.integer()),
     'audited': _req(StructuredSpec.integer()),

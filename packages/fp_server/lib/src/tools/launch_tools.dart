@@ -178,6 +178,12 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
         final team = command.fromConfig
             ? null
             : await signingTeamFor(root, device: device);
+        if (_SessionCall.current?.cancelled == true) {
+          return _launchResult(
+            'Cancelled before starting the build.',
+            isError: true,
+          );
+        }
         signingTeam = team;
         await startSupervised(
           root,
@@ -375,6 +381,14 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
   /// whoever started it), then stops a launch command of ours that is still
   /// there.
   Future<void> _stopRunningApp(Directory root, String? device) async {
+    final call = _SessionCall.current;
+    void checkCancelled() {
+      if (call?.cancelled == true) {
+        throw const FormatException('Relaunch cancelled.');
+      }
+    }
+
+    checkCancelled();
     final uri = device == null ? _connectedUri : _uriRunningOn(device);
     final own = uri != null && uri != _connectedUri;
     VmService? vm = own ? null : _vmService;
@@ -384,18 +398,50 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
       } catch (_) {}
     }
     if (vm != null) {
+      var exiting = false;
       try {
-        for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
+        final VM target;
+        try {
+          target = await vm.getVM().timeout(_Constants.vmServiceTimeout);
+        } catch (_) {
+          throw const FormatException(
+            'Could not identify the running VM. Nothing was stopped.',
+          );
+        }
+        if (call != null) {
+          final key = appInstanceKey(
+            uri: uri ?? '',
+            process: target.pid,
+            started: target.startTime,
+            platform: target.operatingSystem,
+          );
+          final held = _writers.owns(key);
+          if (!_writers.enter(key)) {
+            throw const FormatException(_AgentSession._blocked);
+          }
+          call.leases.add(key);
+          if (!held) call.tentative.add(key);
+          if (VerificationCheckpoint(root, key).exists) {
+            throw const FormatException(_AgentSession._resume);
+          }
+        }
+        for (final ref in target.isolates ?? const <IsolateRef>[]) {
           final rpcs = (await vm.getIsolate(ref.id!)).extensionRPCs ?? const [];
           if (!rpcs.contains('ext.flutter.exit')) continue;
+          checkCancelled();
+          exiting = true;
           await vm
               .callServiceExtension('ext.flutter.exit', isolateId: ref.id)
               .timeout(const Duration(seconds: 2));
         }
+      } on FormatException {
+        rethrow;
       } catch (_) {
         // The app exiting drops the connection mid-call.
+        if (!exiting) rethrow;
+      } finally {
+        if (own) unawaited(vm.dispose());
       }
-      if (own) unawaited(vm.dispose());
     }
     for (
       var i = 0;
@@ -406,6 +452,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     }
     final pid = runningLaunchPid(root, device: device);
     if (pid != null) {
+      checkCancelled();
       await killLaunchTree(pid);
       for (
         var i = 0;

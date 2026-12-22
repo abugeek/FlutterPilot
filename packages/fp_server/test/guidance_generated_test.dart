@@ -6,9 +6,9 @@ import 'package:test/test.dart';
 // The generator is imported so the test checks the real thing, not a copy.
 import '../tool/generate_guidance.dart';
 
-/// `guidance/` is the one source for the three agent-facing texts:
-/// `serverInstructions`, the `flutterpilot_guide` prompt and
-/// `skills/flutterpilot/SKILL.md`. This fails when a generated file is stale,
+/// `guidance/` is the one source for the server instructions,
+/// the `flutterpilot_guide` prompt, and the repo and fp_sdk skills.
+/// This fails when a generated file is stale,
 /// so a hand edit to a generated file cannot survive (run
 /// `dart run tool/generate_guidance.dart`).
 void main() {
@@ -38,6 +38,34 @@ void main() {
       normalized(renderSkill(packageRoot)),
       reason: 'Run: dart run tool/generate_guidance.dart',
     );
+  });
+
+  test('fp_sdk ships exactly the generated package skills', () {
+    final skills = Directory(
+      p.join(packageRoot.parent.path, 'fp_sdk', 'skills'),
+    );
+    final expected = renderPackageSkills(packageRoot);
+    expect(expected, isNotEmpty);
+    final shipped = skills.listSync().whereType<Directory>().map(
+      (dir) => p.basename(dir.path),
+    );
+    expect(
+      shipped,
+      unorderedEquals(expected.keys),
+      reason:
+          'Remove retired skills and run dart run tool/generate_guidance.dart',
+    );
+    for (final entry in expected.entries) {
+      final file = File(p.join(skills.path, entry.key, 'SKILL.md'));
+      final text = normalized(file.readAsStringSync());
+      expect(
+        text,
+        entry.value,
+        reason: 'Run: dart run tool/generate_guidance.dart',
+      );
+      expect(text, startsWith('---\nname: ${entry.key}\ndescription: '));
+      expect(text, isNot(contains('<!-- include:')));
+    }
   });
 
   test('the server sends the generated instructions, not a copy', () {

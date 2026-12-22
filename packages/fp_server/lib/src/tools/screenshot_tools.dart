@@ -1057,6 +1057,9 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           ),
           'collapse': JsonSchema.boolean(description: 'false shows all rows.'),
           'compact': JsonSchema.boolean(description: 'Omit bounds and source.'),
+          'since': JsonSchema.string(
+            description: 'Use start or a cursor for keyed deltas.',
+          ),
           'diff': JsonSchema.boolean(
             description:
                 'Return just unchanged and count for an identical repeat.',
@@ -1074,6 +1077,33 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         final memory = identical(context, _activeContext)
             ? context?.interactiveElements
             : null;
+        memory?.failedTap.reset();
+        if (p['since'] case final String since) {
+          if (memory == null ||
+              (context?.sdkProtocol ?? 0) < 4 ||
+              p['query'] != null ||
+              p['types'] != null ||
+              p['diff'] == true) {
+            return CallToolResult(
+              isError: true,
+              content: [
+                TextContent(
+                  text:
+                      'Use since on an SDK 4+ app without query, types or diff.',
+                ),
+              ],
+            );
+          }
+          final state = memory.cursor.read(
+            (res.data?['elements'] as List?) ?? const [],
+            res.data?['route']?.toString() ?? '',
+            since,
+            compact: p['compact'] == true,
+          );
+          return CallToolResult(
+            content: [TextContent(text: jsonEncode(state))],
+          );
+        }
         final text = (memory ?? InteractiveElements()).render(
           (res.data?['elements'] as List?) ?? const [],
           types: (p['types'] as List?)?.cast<String>() ?? const [],
@@ -1165,36 +1195,29 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     _tool(
       'inspect_widget',
       description:
-          'Returns widget source file:line, AST, bounds, ancestors, layout, '
+          'Source file:line, bounds, ancestors, layout, '
           'style, or properties.',
       inputSchema: ToolInputSchema(
         properties: {
           'key': JsonSchema.string(
             description: 'Key, selector or visible text.',
           ),
-          'x': JsonSchema.number(description: 'X in logical px, with y.'),
-          'y': JsonSchema.number(description: 'Y in logical px.'),
+          'x': JsonSchema.number(description: 'Logical x,y.'),
+          'y': JsonSchema.number(),
           'layout': JsonSchema.boolean(
-            description:
-                'Include ancestor constraints/sizes and overflow cause.',
+            description: 'Constraints and overflow cause.',
           ),
           'style': JsonSchema.boolean(
-            description:
-                'Include text style, padding, fills, borders, and radii.',
+            description: 'Text, padding, fills, borders, radii.',
           ),
-          'properties': JsonSchema.boolean(
-            description: 'Include semantic properties (isEnabled, text, etc.).',
-          ),
-          'ast': JsonSchema.boolean(
-            description: 'Include constructor AST snippet and offsets.',
+          'properties': JsonSchema.boolean(description: 'Enabled, text, etc.'),
+          'ast': JsonSchema.boolean(description: 'Constructor and offsets.'),
+          'reference': JsonSchema.boolean(
+            description: 'App component, style, state and width clues.',
           ),
           'file': JsonSchema.string(description: 'Source file for AST lookup.'),
-          'line': JsonSchema.integer(
-            description: '1-based line for AST lookup.',
-          ),
-          'column': JsonSchema.integer(
-            description: '1-based column for AST lookup.',
-          ),
+          'line': JsonSchema.integer(),
+          'column': JsonSchema.integer(),
         },
       ),
       callback: (p, e) async {
@@ -1212,6 +1235,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         }
 
         if (wantAst &&
+            p['reference'] != true &&
             p['layout'] != true &&
             p['style'] != true &&
             p['properties'] != true) {
@@ -1313,14 +1337,16 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           );
         }
 
-        final inspectFuture =
-            _callExtensionRaw('ext.flutterpilot.inspectWidget', {
-              if (target != null) 'key': target.toString(),
-              if (p['x'] != null) 'x': p['x'].toString(),
-              if (p['y'] != null) 'y': p['y'].toString(),
-              if (p['layout'] == true) 'layout': 'true',
-              if (p['style'] == true) 'style': 'true',
-            });
+        final inspectFuture = _callExtensionRaw(
+          'ext.flutterpilot.inspectWidget',
+          {
+            if (target != null) 'key': target.toString(),
+            if (p['x'] != null) 'x': p['x'].toString(),
+            if (p['y'] != null) 'y': p['y'].toString(),
+            if (p['layout'] == true || p['reference'] == true) 'layout': 'true',
+            if (p['style'] == true || p['reference'] == true) 'style': 'true',
+          },
+        );
         final propsFuture = (p['properties'] == true && target != null)
             ? _callExtensionRaw('ext.flutterpilot.getWidgetProperties', {
                 'key': target.toString(),
@@ -1333,6 +1359,13 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         final error = data.remove('error');
         if (propRes != null && !propRes.isError && propRes.data != null) {
           data['properties'] = propRes.data;
+        }
+        if (p['reference'] == true) {
+          final root = await resolveAppRoot();
+          data['reference'] = root == null
+              ? {'note': 'App sources unavailable.'}
+              : DesignReference(root).describe(data);
+          if (p['layout'] != true) data.remove('layout');
         }
         if (p['ast'] == true) {
           final source = data['source'] is Map ? data['source'] as Map : null;

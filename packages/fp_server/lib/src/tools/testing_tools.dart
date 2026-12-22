@@ -225,8 +225,13 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           'Single check (text, key, enabled, or type+count) or batch via asserts:[...].',
       inputSchema: ToolInputSchema(
         properties: {
-          'text': JsonSchema.string(description: 'Expected text.'),
+          'text': JsonSchema.string(
+            description: 'Expected text. With key, check that field.',
+          ),
           'exact': JsonSchema.boolean(description: 'Exact text match.'),
+          'visibility': JsonSchema.string(
+            description: 'present, visible (default), actionable',
+          ),
           'key': JsonSchema.string(description: 'Key, selector or label.'),
           'enabled': JsonSchema.boolean(
             description: 'Expect enabled/disabled.',
@@ -252,11 +257,30 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
         >
         evalCheck(Map<String, dynamic> checkParams) async {
           final target = checkParams['target'] ?? checkParams['key'];
+          final mode = checkParams['visibility']?.toString();
+          if (checkParams['text'] != null && target != null) {
+            final res = await _callExtensionRaw(
+              'ext.flutterpilot.assertWidgetVisible',
+              {
+                'key': target.toString(),
+                'text': checkParams['text'].toString(),
+                'exact': (checkParams['exact'] == true).toString(),
+                'visibility': ?mode,
+              },
+            );
+            return (
+              res: res,
+              check: 'key',
+              expected: target.toString(),
+              found: 1,
+            );
+          }
           if (checkParams['text'] != null) {
             final expected = checkParams['text'].toString();
             final res =
                 await _callExtensionRaw('ext.flutterpilot.assertTextVisible', {
                   'text': expected,
+                  'visibility': ?mode,
                   if (checkParams['exact'] != null)
                     'exact': checkParams['exact'].toString(),
                   if (checkParams['autoScroll'] == true) 'autoScroll': 'true',
@@ -297,6 +321,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
               'ext.flutterpilot.assertWidgetVisible',
               {
                 'key': expected,
+                'visibility': ?mode,
                 if (checkParams['autoScroll'] == true) 'autoScroll': 'true',
               },
             );

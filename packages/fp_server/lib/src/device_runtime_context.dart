@@ -8,6 +8,7 @@ import 'interactive_elements.dart';
 import 'operation_scheduler.dart';
 import 'screen_memory.dart';
 import 'screenshot_diff.dart';
+import 'writer_lease.dart';
 
 /// Runtime-owned state for one Flutter VM-service connection.
 ///
@@ -22,6 +23,25 @@ class DeviceRuntimeContext {
   VmService? service;
   String? cachedMainIsolateId;
   int connectionGeneration = 0;
+  String? _appInstance;
+  bool get identified => _appInstance != null;
+  String get appInstance => _appInstance ?? appInstanceKey(uri: uri);
+  String? projectRoot;
+
+  void resetIdentity() {
+    _appInstance = null;
+    projectRoot = null;
+  }
+
+  void identify(VM vm) {
+    _appInstance = appInstanceKey(
+      uri: uri,
+      process: vm.pid,
+      started: vm.startTime,
+      platform: vm.operatingSystem,
+    );
+  }
+
   StreamSubscription<Event>? extensionEvents;
   StreamSubscription<Event>? loggingEvents;
   StreamSubscription<Event>? stdoutEvents;
@@ -88,6 +108,8 @@ class DeviceRuntimeContext {
   bool get connected => service != null;
 
   Future<void> dispose() async {
+    connectionGeneration++;
+    resetIdentity();
     await extensionEvents?.cancel();
     await loggingEvents?.cancel();
     await stdoutEvents?.cancel();

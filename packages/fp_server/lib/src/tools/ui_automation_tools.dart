@@ -192,6 +192,132 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     'set_app_settings',
   };
 
+  /// Every row is checked before the first mutation. Native batches keep
+  /// synchronous edits together, with cancellation between batches.
+  Future<CallToolResult> _runMatrix(
+    ActionMatrix matrix,
+    RequestHandlerExtra extra,
+  ) async {
+    final progress = ToolProgress(extra);
+    final context = _activeContext;
+    final generation = context?.connectionGeneration;
+    final timer = Stopwatch()..start();
+    var done = 0;
+    String? problem;
+    var unknown = false;
+    final evidence = <Map<String, Object>>[];
+    for (final batch in matrix.batches) {
+      await progress.advance(
+        'Verified ${done ~/ matrix.columns}/${matrix.rows} rows',
+      );
+      if (progress.cancelled ||
+          !identical(context, _activeContext) ||
+          generation != context?.connectionGeneration) {
+        problem = 'Cancelled or the target changed before the next row.';
+        break;
+      }
+      final result = await _callExtensionRaw(
+        'ext.flutterpilot.executeActionChain',
+        {'actions': jsonEncode(batch)},
+      );
+      final outcomes = result.data?['steps'];
+      if (result.isError ||
+          outcomes is! List ||
+          outcomes.length != batch.length) {
+        unknown = true;
+        problem =
+            'No complete reply. Inspect the current state before retrying.';
+        break;
+      }
+      for (final (i, action) in batch.indexed) {
+        final item = outcomes[i];
+        final row = done ~/ matrix.columns + 1;
+        final step = done % matrix.columns + 1;
+        final ok = item is Map && item['index'] == i && item['status'] == 'ok';
+        evidence.add({
+          'row': row,
+          'step': step,
+          'action': action['action']!,
+          'passed': ok,
+        });
+        if (!ok) {
+          problem =
+              'Row $row, step $step (${action['action']}) failed. Inspect the field before retrying.';
+          break;
+        }
+        done++;
+      }
+      if (problem != null) break;
+      if (result.data?['failure'] != null ||
+          result.data?['executedCount'] != batch.length) {
+        unknown = true;
+        problem = 'Inconsistent step results. Check the app before retrying.';
+        break;
+      }
+    }
+    final passed = problem == null && done == matrix.steps.length;
+    final rows = done ~/ matrix.columns;
+    final message = problem ?? '$rows/${matrix.rows} rows verified.';
+    // Evidence contains step numbers and tool names only, never field data.
+    _verification?.record(
+      'assert_widget',
+      {'rows': matrix.rows},
+      message,
+      isError: !passed,
+    );
+    String? report;
+    try {
+      final vm = context?.service;
+      final isolate = vm == null ? null : await _uiIsolateId(vm, null);
+      final root = isolate == null
+          ? null
+          : (await _appEntrypoint(vm!, isolate))?.root;
+      if (root != null) {
+        final parent = Directory(path_pkg.join(root, 'flutterpilot', 'reports'))
+          ..createSync(recursive: true);
+        final dir = parent.createTempSync('matrix-');
+        final file = File(path_pkg.join(dir.path, 'steps.json'));
+        file.writeAsStringSync(
+          jsonEncode({
+            'passed': passed,
+            'rows': matrix.rows,
+            'verifiedRows': rows,
+            'elapsedMs': timer.elapsedMilliseconds,
+            'uncertain': unknown,
+            'steps': evidence,
+          }),
+        );
+        report = file.path;
+      }
+    } on Object {
+      // A failed diagnostic write must never invite replay of a completed edit.
+    }
+    return withVerdict(
+      CallToolResult(
+        isError: !passed,
+        content: [
+          TextContent(
+            text:
+                '$message\n${report == null ? 'Report unavailable.' : 'Evidence: $report'}',
+          ),
+        ],
+      ),
+      {
+        ...actionChainVerdict(
+          passed: passed,
+          completedSteps: done,
+          totalSteps: matrix.steps.length,
+          failedStep: passed || unknown ? null : done + 1,
+          failureReason: problem,
+          status: unknown ? 'unavailable' : null,
+        ),
+        'completedRows': rows,
+        'totalRows': matrix.rows,
+        'report': ?report,
+      },
+    );
+  }
+
   String _formatActionFeedback(
     String actionName,
     Map<String, dynamic> params,
@@ -268,7 +394,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     final waitRes =
         await _callExtensionRaw('ext.flutterpilot.waitForCondition', {
           if (waitFor != null && waitFor.isNotEmpty) 'selector': waitFor,
-          'anyOf': ?anyOfStr,
+          ...waitLabels(rawAnyOf, _activeContext?.sdkProtocol),
           'failureKey': ?failureKey,
           'timeoutMs': timeout,
           'previousRoute': ?fromRoute,
@@ -308,34 +434,58 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
       inputSchema: ToolInputSchema(
         properties: {
           'key': JsonSchema.string(description: 'Key, selector, text or icon.'),
+          'ref': JsonSchema.string(
+            description: 'cursor:index from get_interactive_elements',
+          ),
           'mark': JsonSchema.integer(description: 'Set-of-Mark id.'),
           'identifier': JsonSchema.string(description: 'Semantics id.'),
           'semanticsId': JsonSchema.integer(description: 'SemanticsNode id.'),
           'text': JsonSchema.string(description: 'Visible text.'),
-          'type': JsonSchema.string(description: 'Widget type.'),
+          'type': JsonSchema.string(),
           'x': JsonSchema.number(description: 'X in logical px.'),
-          'y': JsonSchema.number(description: 'Y in logical px.'),
+          'y': JsonSchema.number(),
           'gesture': JsonSchema.string(
             enumValues: ['tap', 'double', 'long', 'secondary'],
-            description: 'Default tap.',
           ),
           'durationMs': JsonSchema.integer(description: 'Long-press ms (600).'),
-          'waitFor': JsonSchema.string(description: 'Key/text to await.'),
-          'failureKey': JsonSchema.string(description: 'Fast-fail key.'),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Wait timeout ms (5000).',
-          ),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
           'quickSettle': JsonSchema.boolean(description: '<=400ms settle.'),
-          'settleTimeoutMs': JsonSchema.integer(
-            description: 'Settle timeout ms.',
-          ),
+          'settleTimeoutMs': JsonSchema.integer(),
         },
       ),
       callback: (p, e) async {
+        if (p['ref'] case final String ref) {
+          final context = _activeContext;
+          final guard = context?.interactiveElements.cursor.resolve(ref);
+          if (guard == null ||
+              (context?.sdkProtocol ?? 0) < 4 ||
+              p.keys.any(
+                (k) => !const {
+                  'ref',
+                  'waitFor',
+                  'timeoutMs',
+                  'failureKey',
+                  'anyOf',
+                }.contains(k),
+              )) {
+            return CallToolResult(
+              isError: true,
+              content: [
+                TextContent(
+                  text:
+                      'Stale or conflicting ref. Refresh get_interactive_elements(since: "start") and tap by ref alone.',
+                ),
+              ],
+            );
+          }
+          p = Map.of(p)
+            ..remove('ref')
+            ..addAll(guard);
+          context!.interactiveElements.cursor.reset();
+        }
         final gesture = p['gesture']?.toString() ?? 'tap';
         final target = p['target'] ?? p['key'];
         final String extension;
@@ -398,8 +548,45 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               ],
             );
         }
+        final retry =
+            gesture == 'tap' && target != null && !p.containsKey('guardRow')
+            ? _activeContext?.interactiveElements.failedTap
+            : null;
+        Future<String?> signature() async {
+          final screen = await _callExtensionRaw(
+            'ext.flutterpilot.getInteractiveElements',
+            {},
+          );
+          return FailureGuard.signature(args, screen.data);
+        }
+
+        if (retry != null &&
+            retry.watching &&
+            retry.blocked(await signature())) {
+          SessionTrace.noteRepeat();
+          return CallToolResult(
+            isError: true,
+            content: [
+              TextContent(
+                text:
+                    'Tap paused after two identical failures on this screen. Check get_interactive_elements(query: ...) for the current target, or wait_for a change.',
+              ),
+            ],
+          );
+        }
         final res = await _callExtensionRaw(extension, args);
-        if (res.isError) return res.toCallToolResult();
+        if (res.isError) {
+          final error = res.errorMessage ?? '';
+          if (retry != null &&
+              (error.contains('Widget not found') ||
+                  error.contains('is disabled and cannot be tapped'))) {
+            if (retry.failed(await signature())) SessionTrace.noteRepeat();
+          } else {
+            retry?.reset();
+          }
+          return res.toCallToolResult();
+        }
+        retry?.reset();
         final fromRoute =
             (res.data?['delta'] as Map<String, dynamic>?)?['fromRoute']
                 ?.toString();
@@ -442,15 +629,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'Clear first (default true).',
           ),
           'submit': JsonSchema.boolean(description: 'Press Enter.'),
-          'waitFor': JsonSchema.string(description: 'Key/text to await.'),
-          'failureKey': JsonSchema.string(description: 'Fast-fail key.'),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Wait timeout ms (5000).',
-          ),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
         },
         required: ['text'],
       ),
@@ -527,15 +709,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'shift, ctrl, alt, meta.',
           ),
           'count': JsonSchema.integer(description: 'Repeat count (1–20).'),
-          'waitFor': JsonSchema.string(description: 'Key/text to await.'),
-          'failureKey': JsonSchema.string(description: 'Fast-fail key.'),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Wait timeout ms (5000).',
-          ),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
         },
         required: ['key'],
       ),
@@ -633,48 +810,31 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     _tool(
       'gesture_widget',
       description:
-          'Drives widget with swipe, drag, pinch, focus or slide. Reports '
-          'screen and route changes; supports waitFor, failureKey, and anyOf.',
+          'Gesture result, '
+          'screen and route changes.',
       inputSchema: ToolInputSchema(
         properties: {
           'gesture': JsonSchema.string(
             enumValues: ['swipe', 'drag', 'pinch', 'focus', 'slide'],
-            description: 'swipe, drag, pinch, focus, or slide.',
           ),
           'key': JsonSchema.string(
             description: 'Key or selector. Omit for focus to unfocus.',
           ),
           'direction': JsonSchema.string(
             enumValues: ['up', 'down', 'left', 'right'],
-            description: 'Direction for swipe.',
           ),
-          'distance': JsonSchema.number(
-            description: 'Distance in logical pixels.',
-          ),
-          'fromKey': JsonSchema.string(
-            description: 'Drag source key/selector.',
-          ),
-          'toKey': JsonSchema.string(description: 'Drag target key/selector.'),
-          'scale': JsonSchema.number(
-            description: 'Pinch scale (>1 zoom in, <1 zoom out).',
-          ),
+          'distance': JsonSchema.number(description: 'Logical px.'),
+          'fromKey': JsonSchema.string(),
+          'toKey': JsonSchema.string(),
+          'scale': JsonSchema.number(description: 'Pinch factor.'),
           'identifier': JsonSchema.string(description: 'Semantics id.'),
-          'x': JsonSchema.number(description: 'Center x for pinch, with y.'),
-          'y': JsonSchema.number(description: 'Center y for pinch, with x.'),
-          'value': JsonSchema.number(description: 'Slider value for slide.'),
-          'waitFor': JsonSchema.string(
-            description: 'Widget key/selector to wait for.',
-          ),
-          'failureKey': JsonSchema.string(
-            description: 'Fast-fail key (e.g. error banner).',
-          ),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Candidate keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Timeout for waitFor (default 5000).',
-          ),
+          'x': JsonSchema.number(description: 'Pinch center x,y.'),
+          'y': JsonSchema.number(),
+          'value': JsonSchema.number(description: 'Slider value.'),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
         },
         required: ['gesture'],
       ),
@@ -809,15 +969,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'Jump to this share of the list: 0 top, 1 end.',
           ),
           'tap': JsonSchema.boolean(description: 'Tap once visible.'),
-          'waitFor': JsonSchema.string(description: 'Key/text to await.'),
-          'failureKey': JsonSchema.string(description: 'Fast-fail key.'),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Wait timeout ms (5000).',
-          ),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
         },
       ),
       callback: (p, e) async {
@@ -911,15 +1066,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'value': JsonSchema.boolean(
             description: 'Target state (no-op if already set).',
           ),
-          'waitFor': JsonSchema.string(description: 'Key/text to await.'),
-          'failureKey': JsonSchema.string(description: 'Fast-fail key.'),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Wait timeout ms (5000).',
-          ),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
         },
       ),
       callback: (p, e) async {
@@ -969,15 +1119,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'Button key/selector to tap after filling.',
           ),
           'submit': JsonSchema.boolean(description: 'Tap primary button.'),
-          'waitFor': JsonSchema.string(description: 'Key/text to await.'),
-          'failureKey': JsonSchema.string(description: 'Fast-fail key.'),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Wait timeout ms (5000).',
-          ),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
         },
         required: ['fields'],
       ),
@@ -1060,7 +1205,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final waitRes =
               await _callExtensionRaw('ext.flutterpilot.waitForCondition', {
                 if (waitFor != null && waitFor.isNotEmpty) 'selector': waitFor,
-                'anyOf': ?anyOfStr,
+                ...waitLabels(rawAnyOf, _activeContext?.sdkProtocol),
                 'failureKey': ?failureKey,
                 'timeoutMs': timeout,
                 'previousRoute': ?fromRoute,
@@ -1137,7 +1282,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'failureKey': JsonSchema.string(
             description: 'Fast-fail key that aborts wait if seen.',
           ),
-          'gone': JsonSchema.boolean(description: 'Until key is gone.'),
+          'gone': JsonSchema.boolean(),
+          'visibility': JsonSchema.string(
+            description: 'present, visible (default), actionable',
+          ),
           'route': JsonSchema.string(description: 'Target route.'),
           'animations': JsonSchema.boolean(description: 'Wait for animations.'),
           'state': JsonSchema.string(description: 'Provider or bloc name.'),
@@ -1217,17 +1365,18 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final res =
               await _callExtensionRaw('ext.flutterpilot.waitForCondition', {
                 if (selector != null) 'selector': selector.toString(),
-                'anyOf': ?anyOfStr,
+                ...waitLabels(rawAnyOf, _activeContext?.sdkProtocol),
                 'failureKey': ?failureKey,
                 'timeoutMs': ?timeout,
                 if (p['gone'] == true) 'gone': 'true',
+                'visibility': ?p['visibility']?.toString(),
               });
           if (res.isError) return unmet('key', t, res);
           final matched = res.data?['selector'] ?? selector ?? anyOfStr;
           return waited(
             p['gone'] == true
                 ? '"$matched" is gone (${res.data?['elapsedMs'] ?? 0}ms).'
-                : '"$matched" is on screen (${res.data?['elapsedMs'] ?? 0}ms).',
+                : '"$matched" is ${p['visibility'] ?? 'on screen'} (${res.data?['elapsedMs'] ?? 0}ms).',
             condition: 'key',
             met: true,
             timeoutMs: t,
@@ -1335,7 +1484,6 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           ),
           'category': JsonSchema.string(
             enumValues: ['all', 'overflow', 'a11y', 'contrast', 'tokens'],
-            description: 'Category filter (default all).',
           ),
           'query': JsonSchema.string(
             description: 'Filter by widget, key, file, or text.',
@@ -1353,6 +1501,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           ),
           'preview': JsonSchema.boolean(
             description: 'Screenshot here or at up to 4 sizes.',
+          ),
+          'breakpoints': JsonSchema.object(
+            description:
+                '±1 dp around {widths?,inset?,keys?,height?}. Omit widths to infer.',
           ),
           'viewports': JsonSchema.array(
             items: JsonSchema.string(),
@@ -1395,6 +1547,46 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             reason: message,
           ),
         );
+        BreakpointPlan? plan;
+        final observations = <Map<String, dynamic>>[];
+        if (p['breakpoints'] case final Map options) {
+          if (viewports.isNotEmpty ||
+              routes.isNotEmpty ||
+              keyboard ||
+              p['restore'] == false) {
+            return invalid(
+              'Use breakpoints alone on the current screen with restore enabled.',
+            );
+          }
+          try {
+            int? inset;
+            DesignReference? reference;
+            if (options['widths'] == null) {
+              final keys = BreakpointPlan.probeKeys(options);
+              final vm = (await _deviceContextForParameters(p))?.service;
+              final isolate = vm == null ? null : await _uiIsolateId(vm, null);
+              final root = isolate == null
+                  ? null
+                  : (await _appEntrypoint(vm!, isolate))?.root;
+              if (root != null) reference = DesignReference(root);
+              if (keys.isNotEmpty && options['inset'] == null) {
+                final inspect = await _callExtensionRaw(
+                  'ext.flutterpilot.inspectWidget',
+                  {'key': keys.first, 'layout': 'true'},
+                );
+                inset = DesignReference.innerInset(inspect.data?['layout']);
+              }
+            }
+            plan = BreakpointPlan(
+              options,
+              source: reference,
+              observedInset: inset,
+            );
+            viewports.addAll(plan.viewports);
+          } on FormatException catch (err) {
+            return invalid(err.message);
+          }
+        }
         if (preview &&
             (routes.isNotEmpty ||
                 keyboard ||
@@ -2148,6 +2340,41 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                     '$label requested, actual layout ${actual ?? 'unknown'}.',
                   );
                 }
+                if (plan != null) {
+                  final fields = <String, Map<String, num?>>{};
+                  for (final key in plan.keys) {
+                    final found = await _callExtensionRaw(
+                      'ext.flutterpilot.getWidgetProperties',
+                      {'key': key},
+                    );
+                    final bounds = found.data?['bounds'];
+                    if (found.isError || bounds is! Map) {
+                      gaps.add('$label: no bounds for $key.');
+                      continue;
+                    }
+                    final box = {
+                      for (final name in ['x', 'y', 'width', 'height'])
+                        name: num.tryParse('${bounds[name]}'),
+                    };
+                    if (box.values.any((v) => v == null || !v.isFinite)) {
+                      gaps.add('$label: invalid bounds for $key.');
+                      continue;
+                    }
+                    fields[key] = box;
+                  }
+                  observations.add({
+                    'requested': dim,
+                    'actual': ?actual,
+                    'exact': exact,
+                    'bounds': [
+                      for (final entry in fields.entries)
+                        {'key': entry.key, ...entry.value},
+                    ],
+                  });
+                  if (fields.isNotEmpty) {
+                    matrixBuffer.writeln('$label ${jsonEncode(fields)}');
+                  }
+                }
                 await addPreview(
                   exact ? label : '$label (actual ${actual ?? 'unknown'})',
                 );
@@ -2236,21 +2463,25 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               ),
               ...previewContent,
             ],
-            structuredContent: auditVerdict(
-              requested: routes.length,
-              visited: visited,
-              audited: audited,
-              failed: failed,
-              skipped: routes.length - matrixRoutes.length,
-              findings: totals,
-              restored: restored,
-              incomplete: incomplete,
-              loading: false,
-              reason: gaps.isEmpty ? null : gaps.join(' '),
-              status: incomplete
-                  ? (audited == 0 ? 'unavailable' : 'partial')
-                  : 'ok',
-            ),
+            structuredContent: {
+              if (plan != null)
+                'breakpoints': {'inset': plan.inset, 'samples': observations},
+              ...auditVerdict(
+                requested: routes.length,
+                visited: visited,
+                audited: audited,
+                failed: failed,
+                skipped: routes.length - matrixRoutes.length,
+                findings: totals,
+                restored: restored,
+                incomplete: incomplete,
+                loading: false,
+                reason: gaps.isEmpty ? null : gaps.join(' '),
+                status: incomplete
+                    ? (audited == 0 ? 'unavailable' : 'partial')
+                    : 'ok',
+              ),
+            },
           );
         }
 
@@ -2454,6 +2685,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'review': JsonSchema.boolean(
             description: 'Screenshot and design audit.',
           ),
+          'rows': JsonSchema.array(
+            items: JsonSchema.object(),
+            description: 'Repeat field edits + checks with {{column}} text.',
+          ),
           'exportAsTest': JsonSchema.boolean(
             description: 'Write executed flow as an integration test.',
           ),
@@ -2477,6 +2712,27 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             status: 'refused',
           ),
         );
+        if (p['rows'] case final List rows) {
+          if (p['exportAsTest'] == true) {
+            return error('Row plans write local evidence. Omit exportAsTest.');
+          }
+          try {
+            final matrix = ActionMatrix.prepare(
+              p['steps'] as List,
+              rows,
+              (raw) => preflightChain(
+                raw,
+                allowedTools: _chainStepTools,
+                isAvailable: _toolCallbacks.containsKey,
+                profileRefusal: stepProfileRefusal,
+                gate: (tool, args) => _toolArgGates[tool]!(args),
+              ),
+            );
+            return await _runMatrix(matrix, e);
+          } on FormatException catch (ex) {
+            return error(ex.message);
+          }
+        }
         // Every step is validated before any runs (task 02): a malformed step
         // N means nothing was tapped or typed, on every path.
         final preflight = preflightChain(

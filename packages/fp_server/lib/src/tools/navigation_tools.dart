@@ -15,15 +15,10 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
             description: 'Default "go" (push/replace use go_router).',
           ),
           'deepLink': JsonSchema.boolean(description: 'Open as OS deep link.'),
-          'waitFor': JsonSchema.string(description: 'Key/text to await.'),
-          'failureKey': JsonSchema.string(description: 'Fast-fail key.'),
-          'anyOf': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Keys to await.',
-          ),
-          'timeoutMs': JsonSchema.integer(
-            description: 'Wait timeout ms (5000).',
-          ),
+          'waitFor': JsonSchema.string(description: 'Await key/text.'),
+          'failureKey': JsonSchema.string(),
+          'anyOf': JsonSchema.array(items: JsonSchema.string()),
+          'timeoutMs': JsonSchema.integer(),
           'pathParams': JsonSchema.object(description: 'Path params map.'),
           'queryParams': JsonSchema.object(description: 'Query params map.'),
         },
@@ -157,7 +152,7 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
           final found =
               await _callExtensionRaw('ext.flutterpilot.waitForCondition', {
                 if (waitFor != null && waitFor.isNotEmpty) 'selector': waitFor,
-                'anyOf': ?anyOfStr,
+                ...waitLabels(rawAnyOf, _activeContext?.sdkProtocol),
                 'failureKey': ?failureKey,
                 'timeoutMs': '$timeoutMs',
               });

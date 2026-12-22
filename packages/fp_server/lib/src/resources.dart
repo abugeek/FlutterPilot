@@ -287,6 +287,34 @@ class _ResourcePin {
       _connection.generation == _generation;
 }
 
+/// One 2026-07-28 subscription. The request stays open until the client
+/// cancels it, the transport closes or FlutterPilot stops.
+class _ResourceStream {
+  final RequestHandlerExtra extra;
+  final SubscriptionFilter filter;
+  final done = Completer<void>();
+  late final Future<void> acknowledged;
+
+  _ResourceStream(this.extra, this.filter);
+
+  void close() {
+    if (!done.isCompleted) done.complete();
+  }
+
+  Future<void> send(JsonRpcNotification event) async {
+    if (!filter.allowsNotification(event)) return;
+    try {
+      await acknowledged;
+      if (!done.isCompleted && !extra.signal.aborted) {
+        await extra.sendSubscriptionNotification(event);
+      }
+    } catch (_) {
+      // A transport failure on one stream must not interrupt app events.
+      close();
+    }
+  }
+}
+
 /// Standard MCP resources (task 16): `resources/list` and `resources/read`,
 /// so an agent can attach live app context without invoking a tool.
 mixin _ResourcesMixin on _FlutterPilotServerBase {
@@ -970,6 +998,39 @@ mixin _ResourcesMixin on _FlutterPilotServerBase {
   /// A stdio server has one client, so a plain set is enough; a subscription
   /// lasts until the client unsubscribes (or the process ends).
   final Set<String> _subscribedResourceUris = {};
+  final Set<_ResourceStream> _streams = {};
+
+  @visibleForTesting
+  int get activeSubscriptionCount => _streams.length;
+
+  void _closeSubscriptions() {
+    for (final stream in _streams) {
+      stream.close();
+    }
+    _streams.clear();
+    _subscribedResourceUris.clear();
+  }
+
+  Future<void> _publish(JsonRpcNotification notification) =>
+      Future.wait([for (final s in _streams) s.send(notification)]);
+
+  @override
+  void _notifyResourceListChanged() {
+    if (server.server.getClientCapabilities() != null) {
+      server.sendResourceListChanged();
+    }
+    unawaited(_publish(const JsonRpcResourceListChangedNotification()));
+  }
+
+  void _notifyToolListChanged() {
+    if (server.server.getClientCapabilities() != null) {
+      server.sendToolListChanged();
+    }
+    unawaited(_publish(const JsonRpcToolListChangedNotification()));
+  }
+
+  @visibleForTesting
+  void notifyResourceListChangedForTest() => _notifyResourceListChanged();
 
   /// Registers `resources/subscribe` / `resources/unsubscribe`.
   ///
@@ -977,6 +1038,41 @@ mixin _ResourcesMixin on _FlutterPilotServerBase {
   /// accepts handlers for these methods; without one a client would get
   /// `-32601 Method not found`.
   void _registerSubscriptionHandlers() {
+    server.server.setRequestHandler<JsonRpcSubscriptionsListenRequest>(
+      Method.subscriptionsListen,
+      (request, extra) async {
+        final requested = request.listenParams.notifications;
+        if (_streams.length >= 32 ||
+            (requested.resourceSubscriptions?.length ?? 0) > 256) {
+          throw McpError(
+            ErrorCode.invalidParams.value,
+            'Use at most 32 active streams and 256 resource URIs per stream.',
+          );
+        }
+        final filter = requested.acknowledgedBy(
+          server.server.getCapabilities(),
+        );
+        final stream = _ResourceStream(extra, filter);
+        final abort = extra.signal.onAbort.listen((_) => stream.close());
+        try {
+          if (extra.signal.aborted) return const EmptyResult();
+          stream.acknowledged = extra.sendSubscriptionAcknowledged(filter);
+          _streams.add(stream);
+          await stream.acknowledged;
+          await stream.done.future;
+          return const EmptyResult();
+        } finally {
+          _streams.remove(stream);
+          await abort.cancel();
+        }
+      },
+      (id, params, meta) => JsonRpcSubscriptionsListenRequest(
+        id: id,
+        listenParams: SubscriptionsListenRequest.fromJson(params!),
+        meta: meta,
+      ),
+    );
+
     server.server.setRequestHandler<JsonRpcSubscribeRequest>(
       Method.resourcesSubscribe,
       (request, extra) async {
@@ -1017,10 +1113,11 @@ mixin _ResourcesMixin on _FlutterPilotServerBase {
   /// is the client's job: the notification only says "read me again".
   @override
   Future<void> notifyResourceUpdated(String uri) async {
-    if (!_subscribedResourceUris.contains(uri)) return;
-    await server.server.sendResourceUpdated(
-      ResourceUpdatedNotification(uri: uri),
-    );
+    final update = ResourceUpdatedNotification(uri: uri);
+    if (_subscribedResourceUris.contains(uri)) {
+      await server.server.sendResourceUpdated(update);
+    }
+    await _publish(JsonRpcResourceUpdatedNotification(updatedParams: update));
   }
 
   /// [notifyResourceUpdated], for tests: raises the same push an app event

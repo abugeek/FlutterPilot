@@ -251,6 +251,7 @@ class CriterionEvidence {
   /// Layout overflows and the like: shown, but not failing the criterion.
   final warnings = <String>[];
   String? screenshot;
+  Verdict? restored;
 
   /// Where the network and error lists stood when the criterion began.
   int requestsBefore = 0;
@@ -264,6 +265,7 @@ class CriterionEvidence {
     errors.clear();
     warnings.clear();
     screenshot = null;
+    restored = null;
   }
 
   Iterable<StepEvidence> get _checks => steps.where((s) => s.isCheck);
@@ -271,14 +273,19 @@ class CriterionEvidence {
   /// A pass needs a passing check and nothing against it: the agent's own
   /// say-so is not evidence.
   Verdict get verdict {
-    if (errors.isNotEmpty || _checks.any((s) => s.isError)) {
+    if (restored == Verdict.fail ||
+        errors.isNotEmpty ||
+        _checks.any((s) => s.isError)) {
       return Verdict.fail;
     }
-    if (_checks.isEmpty) return Verdict.unverified;
+    if (_checks.isEmpty) return restored ?? Verdict.unverified;
     return Verdict.pass;
   }
 
   String get reason {
+    if (restored == Verdict.fail || (restored != null && _checks.isEmpty)) {
+      return 'Recovered criterion verdict. Original evidence was not copied.';
+    }
     final failed = _checks.where((s) => s.isError).toList();
     if (failed.isNotEmpty) {
       final check = failed.first;
