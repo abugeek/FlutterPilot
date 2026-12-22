@@ -37,7 +37,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
 | Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
 | Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
-| Choose between independent UI repairs on a running app | [Compare repairs](docs/feature-workflow.md#compare-independent-repairs) and [Android trial](docs/android-field-trials.md#feature-checkpoints-and-repair-selection) |
+| Choose a UI repair that passes on every target device | [Compare repairs across devices](docs/feature-workflow.md#compare-repairs-across-devices) and [Android trial](docs/android-field-trials.md#joint-repair-comparison) |
 | Catch layout failures before leaving each screen in a flow | [Feature checkpoints](docs/feature-workflow.md#review-each-screen-in-a-flow) and [public app results](docs/feature-pilot-results.md#checkpoints-across-a-feature) |
 | Check alignment, spacing, type and colors in repeated label/value rows | [Summary rows](docs/feature-workflow.md#check-repeated-labels-and-values) |
 | Catch actions hidden by a keyboard or larger text | [Review multiple layouts in one feature run](docs/feature-workflow.md#check-the-keyboard-and-large-text) |

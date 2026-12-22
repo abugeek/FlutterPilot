@@ -164,10 +164,71 @@ candidates and a fresh check of the selected patch.
 We then ran the full conversion flow with J on each device. Both passed
 the selected rules with six samples. Spacing and palette advisories
 remained in the converter. The layouts display fewer categories at once,
-and the measurements cannot determine which design users prefer. This
-[comparison](feature-workflow.md#compare-independent-repairs) acts on one
+and the measurements cannot determine which design users prefer. That
+[comparison](feature-workflow.md#compare-independent-repairs) used one
 selected device at a time. A single small device would have missed the
 larger phone's failure. We restored the two edited app files byte for byte.
+
+### Joint repair comparison
+
+We repeated the [category grid plan](fixtures/category-repairs.json) using
+[two named writers](feature-workflow.md#compare-repairs-across-devices)
+from one ConverterNOW checkout. Each command checked both Android emulators
+concurrently. A local adapter returned the earlier K and J edits unchanged.
+No model calls were included. We reversed the primary session and proposal
+order together and ran both orders again after the interruption test.
+
+| Patch | Android 11 at 2× | Pixel 10a at 2× | Joint result |
+| --- | --- | --- | --- |
+| Original | One short text box | Two clipped labels and one short text box | Repair needed |
+| K | No findings | Three clipped elements and one isolated letter in “Temperature” | Rejected |
+| J | No findings | No findings | Selected |
+| J reapplied | No findings | No findings | Confirmed |
+
+All six runs selected J. Each run produced 16 measurements across four
+rounds, two devices and two text scales. At 1× there were no findings.
+The first pair took 11.168 s and 11.726 s. The second pair took 5.933 s
+and 6.086 s. We repeated both orders after tightening worker validation
+and relaunching the emulators. With package tests also running, the last
+pair took 21.544 s and 14.755 s. Each time we checked the selected files
+against J and restored both originals byte for byte. The two layouts
+trade density for legibility. A clean result
+covers only the selected checks.
+
+**Verification cost.** We also timed six paired checks of the original
+failing layout with warm sessions. We alternated the execution order.
+Each side of a pair measured four samples and wrote four local previews.
+The serial measurement sums two CLI invocations. The joint measurement
+uses one `feature run` with `--also`. Both include process startup and
+exclude building, starting sessions and generating proposals.
+
+| Invocation | Wall times in ms | Median | Median JSON stdout |
+| --- | --- | ---: | ---: |
+| Two sequential | 2011, 1461, 1470, 1424, 1391, 1414 | 1442.5 ms | 3224 bytes |
+| One joint | 901, 864, 1014, 954, 882, 1077 | 927.5 ms | 2301 bytes |
+
+Median time fell by 35.7% and output size by 28.6% on this host.
+After adding the check for omitted states and viewports, we repeated
+six pairs with the final CLI and the other test suites finished. This
+time we also counted each raw UTF-8 JSON response with tiktoken 0.14.0
+(`o200k_base`). We summed both response counts for the sequential runs.
+
+| Invocation | Wall times in ms | Median | Output tokens per pair | Median tokens |
+| --- | --- | ---: | --- | ---: |
+| Two sequential | 1319, 1044, 1070, 1047, 1032, 1161 | 1058.5 ms | 946, 952, 943, 951, 946, 949 | 947.5 |
+| One joint | 659, 657, 619, 591, 644, 797 | 650.5 ms | 654, 649, 652, 648, 655, 651 | 651.5 |
+
+The final six pairs used **38.5% less median wall time** and **31.2%
+fewer median output tokens**. Median byte counts were unchanged from the
+first set. These measurements cover CLI output only. They exclude image
+tokens, saved reports, tool schemas, agent prompts and model responses.
+
+**Interruption.** We stopped the Pixel writer after the baseline as the
+builder returned its first proposal. The run waited for Android 11, restored
+the source, reloaded Android 11 and skipped the lost writer. It returned
+`incomplete` with `needsInspection`. We reconnected the Pixel, checked
+both screens and the original files, and acknowledged the run without
+replaying any action.
 
 ### Reloads across different clocks
 

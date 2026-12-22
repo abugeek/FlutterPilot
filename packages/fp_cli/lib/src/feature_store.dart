@@ -219,6 +219,7 @@ class FeatureStore {
           'passed',
           'elapsedMs',
           'rollback',
+          'comparison',
           'reason',
         ])
           field: ?report[field],

@@ -28,6 +28,39 @@ List<FeatureJson> _shortCheckpoints(List checkpoints) => [
     },
 ];
 
+// Preview IDs are local to their session. Keep them grouped with the
+// relevant target instead of reporting a single device's measurements.
+FeatureJson _shortTargets(Map prepared, Map? measured) => {
+  for (final name in prepared.keys)
+    name: _shortTarget(prepared[name], measured?[name]),
+};
+
+FeatureJson _shortTarget(Map prepared, Map? evidence) {
+  final visual = evidence?['visual'];
+  final findings = visual?['findings'] as List? ?? const [];
+  return {
+    'device': ?prepared['device'],
+    'platform': ?prepared['app']?['platform'],
+    'ready': prepared['ready'],
+    'reason': ?evidence?['reason'] ?? prepared['reason'],
+    'passed': ?evidence?['passed'],
+    'incomplete': ?evidence?['incomplete'],
+    'casesPassed': ?evidence?['cases']?['completed'],
+    'totalCases': ?evidence?['cases']?['total'],
+    'failure': ?evidence?['failure'],
+    if (evidence?['errors'] case final List errors when errors.isNotEmpty)
+      'errors': FeatureCommand._shortErrors(errors),
+    if (visual?['checkpoints'] case final List checkpoints)
+      'checkpoints': _shortCheckpoints(checkpoints),
+    if (findings.isNotEmpty)
+      'findings': [
+        ...findings.where((e) => e['severity'] != 'advisory'),
+        ...findings.where((e) => e['severity'] == 'advisory'),
+      ].take(5).toList(),
+    'artifacts': ?visual?['artifacts'],
+  };
+}
+
 class FeatureCommand extends Command<void> {
   @override
   String get name => 'feature';
@@ -46,6 +79,12 @@ class FeatureCommand extends Command<void> {
         'name',
         defaultsTo: 'default',
         help: 'Existing fp session name for live checks.',
+      )
+      ..addMultiOption(
+        'also',
+        splitCommas: false,
+        help:
+            'Additional named writer session for checkpointed assertions. Repeat for each target.',
       )
       ..addOption(
         'out',
@@ -142,7 +181,7 @@ class FeatureCommand extends Command<void> {
 
   // Surface the actual blocker even if all visible controls passed. The
   // complete entries stay in the run report.
-  List<FeatureJson> _shortErrors(List errors) => [
+  static List<FeatureJson> _shortErrors(List errors) => [
     for (final row in errors.whereType<Map>().take(3))
       {
         for (final key in [
@@ -158,6 +197,15 @@ class FeatureCommand extends Command<void> {
 
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
+    final others = (args['also'] as List).cast<String>();
+    if (others.isNotEmpty &&
+        (args.rest.isEmpty ||
+            !{'preflight', 'run'}.contains(args.rest.first) ||
+            others.toSet().length != others.length)) {
+      usageException(
+        'Use distinct --also names with feature preflight or run.',
+      );
+    }
     if (args.rest case ['patterns']) {
       return {
         'patterns': designPatterns,
@@ -283,6 +331,28 @@ class FeatureCommand extends Command<void> {
           );
         }
         final session = SessionFiles(root.path, name, home);
+        final also = {
+          for (final other in others)
+            other: SessionFiles(root.path, other, home).request,
+        };
+        if (args.rest.first == 'preflight' && also.isNotEmpty) {
+          final prepared = await FeatureFleet(
+            name,
+            session.request,
+            also,
+          ).prepare(plan);
+          final ready = prepared['ready'] == true;
+          if (!ready) exitCode = 1;
+          return {
+            'ok': ready,
+            'feature': plan.id,
+            'phases': plan.phases.length,
+            'checkpoints': plan.checkpoints.keys.toList(),
+            'repeatable': plan.canRepeat,
+            'targets': prepared['targets'],
+            'reason': ?prepared['reason'],
+          };
+        }
         if (args.rest.first == 'preflight') {
           final reply = await session.request({
             'action': 'feature',
@@ -326,6 +396,8 @@ class FeatureCommand extends Command<void> {
         final runner = FeatureWorkflow(
           store,
           session.request,
+          sessionName: name,
+          also: also,
           team: team,
           repairMemory: args['repair-memory']
               ? RepairMemory(Directory(home))
@@ -351,6 +423,8 @@ class FeatureCommand extends Command<void> {
           'run': result['run'],
           'attempts': attempts.length,
           'comparison': ?result['comparison'],
+          if (result['targets'] case final Map targets)
+            'targets': _shortTargets(targets, evidence?['targets']),
           'elapsedMs': result['elapsedMs'],
           'files': result['files'],
           'report': result['report'],

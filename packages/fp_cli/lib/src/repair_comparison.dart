@@ -1,5 +1,12 @@
 part of 'feature_workflow.dart';
 
+// Single-session reports keep their original shape. Fleet names come from
+// the caller's explicit session list and never from the app or a proposal.
+Map<String, FeatureJson> _targetEvidence(FeatureJson evidence) =>
+    evidence['targets'] == null
+    ? {'': evidence}
+    : (evidence['targets'] as Map).cast<String, FeatureJson>();
+
 /// Compare measured layouts, never screenshots, code size or model scores.
 /// Edits stay in memory. A selected patch is reapplied to the original
 /// source and must pass a fresh verification before it can be kept.
@@ -8,21 +15,50 @@ class _RepairComparison {
   final FeaturePlan plan;
   final candidates = <FeatureJson>[];
   final summary = <String, dynamic>{};
-  late _RepairSample baseline;
-  _RepairSample? best;
+  final baseline = <String, _RepairSample>{};
+  Map<String, _RepairSample>? best;
   List? bestEdits;
   int? bestIndex;
 
+  static int _total(Map<String, _RepairSample> samples) =>
+      samples.values.fold(0, (n, sample) => n + sample.total);
+
   void start(FeatureJson evidence) {
-    final sample = _RepairSample.read(plan, evidence);
-    if (sample == null || evidence['visual']?['passed'] != false) {
+    final targets = _targetEvidence(evidence);
+    for (final MapEntry(:key, :value) in targets.entries) {
+      final sample = _RepairSample.read(plan, value);
+      if (sample == null) {
+        throw StateError(
+          '${key.isEmpty ? "" : "$key: "}Comparison needs passing assertions and complete checkpoint coverage. Check the session worker.',
+        );
+      }
+      baseline[key] = sample;
+    }
+    if (!targets.values.any((e) => e['visual']?['passed'] == false)) {
       throw StateError(
-        'Compare repairs on a measured visual failure with passing assertions. Check checkpoint coverage and update the session worker.',
+        'Compare repairs on a measured visual failure with passing assertions.',
       );
     }
-    baseline = sample;
-    summary.addAll({'baselineIssues': sample.total, 'candidates': candidates});
+    summary.addAll({
+      'baselineIssues': _total(baseline),
+      if (evidence.containsKey('targets'))
+        'baselineBySession': {
+          for (final entry in baseline.entries) entry.key: entry.value.total,
+        },
+      'candidates': candidates,
+    });
   }
+
+  static Set<String> _blockers(FeatureJson evidence) => {
+    if (evidence['cases']?['passed'] == false) 'assertion',
+    if (evidence['errors'] case final List errors when errors.isNotEmpty)
+      'runtime',
+    for (final finding in evidence['visual']?['findings'] as List? ?? const [])
+      if (finding is Map &&
+          finding['severity'] == 'error' &&
+          finding['kind'] is String)
+        finding['kind'],
+  };
 
   bool consider(
     int index,
@@ -37,30 +73,42 @@ class _RepairComparison {
       candidates.add(row);
     }
     final evidence = attempt['evidence'] as FeatureJson;
-    final sample = _RepairSample.read(plan, evidence);
-    if (sample != null) row['issues'] = sample.total;
-    final blockers = <String>{
-      if (evidence['cases']?['passed'] == false) 'assertion',
-      if (evidence['errors'] case final List errors when errors.isNotEmpty)
-        'runtime',
-      for (final finding
-          in evidence['visual']?['findings'] as List? ?? const [])
-        if (finding is Map &&
-            finding['severity'] == 'error' &&
-            finding['kind'] is String)
-          finding['kind'],
-      if (attempt['quality']?['passed'] == false) 'quality',
-      for (final entry in (attempt['reviews'] as Map).entries)
-        if (entry.value['passed'] != true) entry.key,
-    };
-    if (blockers.isNotEmpty) row['blocking'] = blockers.take(5).toList();
+    final targets = _targetEvidence(evidence);
     final reference = confirm ? best! : baseline;
-    final reason = attempt['passed'] != true
-        ? 'Required checks failed.'
-        : sample == null
-        ? 'Missing checkpoint evidence.'
-        : sample.regression(reference);
-    if (reason != null || sample == null) {
+    final samples = <String, _RepairSample>{};
+    final details = <String, FeatureJson>{};
+    final blockers = <String>{};
+    String? reason;
+    for (final entry in reference.entries) {
+      final name = entry.key;
+      final target = targets[name];
+      final sample = target == null ? null : _RepairSample.read(plan, target);
+      final failed = target == null ? <String>{} : _blockers(target);
+      blockers.addAll(failed);
+      if (sample != null) samples[name] = sample;
+      final regression = target?['passed'] == false
+          ? 'Required checks failed.'
+          : sample == null
+          ? 'Missing checkpoint evidence.'
+          : sample.regression(entry.value);
+      if (regression != null)
+        reason ??= name.isEmpty ? regression : '$name: $regression';
+      details[name] = {
+        'issues': ?sample?.total,
+        if (failed.isNotEmpty) 'blocking': failed.take(5).toList(),
+        'reason': ?regression,
+      };
+    }
+    if (targets.length != reference.length) reason ??= 'Session set changed.';
+    if (samples.length == reference.length) row['issues'] = _total(samples);
+    if (evidence.containsKey('targets')) row['targets'] = details;
+    if (attempt['quality']?['passed'] == false) blockers.add('quality');
+    for (final entry in (attempt['reviews'] as Map).entries) {
+      if (entry.value['passed'] != true) blockers.add(entry.key);
+    }
+    if (blockers.isNotEmpty) row['blocking'] = blockers.take(5).toList();
+    if (attempt['passed'] != true) reason ??= 'Required checks failed.';
+    if (reason != null) {
       row['reason'] = reason;
       row['eligible'] = false;
       return false;
@@ -68,8 +116,8 @@ class _RepairComparison {
     row['eligible'] = true;
     if (confirm) {
       summary['selected'] = bestIndex;
-    } else if (best == null || sample.total < best!.total) {
-      best = sample;
+    } else if (best == null || _total(samples) < _total(best!)) {
+      best = samples;
       bestEdits = edits;
       bestIndex = index;
     }
@@ -102,29 +150,19 @@ class _RepairSample {
           screen['incomplete'] != false)
         return null;
       final states = screen['states'];
-      if (states is! List || states.isEmpty) return null;
+      if (states is! List ||
+          !hasCheckpointCoverage(plan.checkpointSpec(phase), states)) {
+        return null;
+      }
       for (final state in states) {
         if (state is! Map ||
             state['restored'] != true ||
             state['incomplete'] != false)
           return null;
-        final name = state['name'],
-            samples = state['measurements'],
-            issues = state['issues'];
-        if (name is! String ||
-            samples is! List ||
-            samples.isEmpty ||
-            issues is! Map)
-          return null;
-        for (final m in samples) {
-          if (m is! Map ||
-              m['anchorVisible'] != true ||
-              m['name'] != name ||
-              m['viewport'] is! String ||
-              m['scale'] is! num ||
-              m['inset'] is! num ||
-              m['deviceInset'] is! num)
-            return null;
+        final name = state['name'] as String;
+        final issues = state['issues'];
+        if (issues is! Map) return null;
+        for (final m in state['measurements'] as List) {
           layouts.add([
             phase,
             name,

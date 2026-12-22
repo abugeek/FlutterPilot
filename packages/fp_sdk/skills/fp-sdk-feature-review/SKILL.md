@@ -101,9 +101,13 @@ hardware keyboard with no inset cannot verify that condition.
 On a reproducible visual failure, compare independent alternatives with
 `fp feature run plan.json --apply --team team.json --compare-repairs --repairs 2`.
 Use a trusted local team, checkpoint every case and use assertions only.
-The builder receives the original source for each proposal. Read
-`comparison.candidates` for regressions and `comparison.selected` for the
-rechecked choice. Then run the full behavior plan on the selected source.
+The builder receives the original source for each proposal. With the
+same screen open in distinct writer sessions for one checkout, add
+`--name small --also pixel` to preflight and run. Read `targets` by
+session and `comparison.candidates` for regressions. A regression on
+one device rules out that proposal. Use `comparison.selected` only
+after every session confirms it. Then run the full behavior plan
+on each device with the selected source.
 
 ## Review a screen without keys
 

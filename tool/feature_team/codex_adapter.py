@@ -84,25 +84,63 @@ def schema(role):
     return record(passed={"type": "boolean"}, findings={"type": "array", "items": string})
 
 
-def previews(request, options):
-    """Use session-resolved preview IDs only, never a path from the app."""
-    if not options.attach_previews:
-        return []
+def _image_ids(visual):
+    failed = {
+        (case["phase"], state["name"])
+        for case in visual.get("checkpoints", [])
+        for state in case.get("states", []) if state.get("passed") is False
+    }
+    items = []
+    for artifact in visual.get("artifacts", []):
+        item = artifact if isinstance(artifact, dict) else {"id": artifact}
+        name = item.get("id")
+        if not isinstance(name, str) or not name.endswith(".png"):
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16}\.png", name):
+            raise ValueError("invalid preview list")
+        items.append(((item.get("phase"), item.get("state")) in failed, name))
+    return items
+
+
+def _preview_sources(request, options):
     evidence = request.get("evidence", {})
     if request["role"] == "builder":
         evidence = evidence.get("evidence", {})
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", options.session):
         raise ValueError("invalid session")
+    if "targets" not in request:
+        items = _image_ids(evidence.get("visual", {}))
+        if len(items) > 4:
+            raise ValueError("invalid preview list")
+        return [(options.session, name) for _, name in items]
+
+    # Only the workflow's explicit target names authorize a session lookup.
+    # Each gets a turn before selecting a second image for any one target.
+    targets = evidence.get("targets", {})
+    if not targets or set(request["targets"]) != set(targets):
+        raise ValueError("inconsistent preview sessions")
+    groups = {}
+    for session in request["targets"]:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", session):
+            raise ValueError("invalid session")
+        items = _image_ids(targets[session].get("visual", {}))
+        groups[session] = sorted(items, key=lambda item: not item[0])
+    return [
+        (session, items[i][1])
+        for i in range(4)
+        for session, items in groups.items() if i < len(items)
+    ][:4]
+
+
+def previews(request, options, attached=None):
+    """Use session-resolved preview IDs only, never a path from the app."""
+    if not options.attach_previews:
+        return []
     files = []
     total = 0
-    for artifact in evidence.get("visual", {}).get("artifacts", []):
-        name = artifact.get("id") if isinstance(artifact, dict) else artifact
-        if not isinstance(name, str) or not name.endswith(".png"):
-            continue
-        if not re.fullmatch(r"[A-Za-z0-9_-]{16}\.png", name) or len(files) >= 4:
-            raise ValueError("invalid preview list")
+    for session, name in _preview_sources(request, options):
         result = subprocess.run(
-            [options.fp, "session", f"--name={options.session}", "--json", "artifact", "--", name],
+            [options.fp, "session", f"--name={session}", "--json", "artifact", "--", name],
             stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15,
         )
         reply = json.loads(result.stdout)
@@ -115,6 +153,8 @@ def previews(request, options):
             if total > 16 * 1024 * 1024 or stream.read(8) != b"\x89PNG\r\n\x1a\n":
                 raise ValueError("invalid PNG")
         files.append(str(path))
+        if attached is not None:
+            attached.append({"session": session, "id": name})
     return files
 
 
@@ -128,6 +168,11 @@ def ask(request, options):
             " Reject missing evidence. List up to 12 concrete findings, at most "
             "512 characters each. Include a reason for every rejection."
         )
+    attached = []
+    images = previews(request, options, attached)
+    if attached:
+        request = {**request, "attachedPreviews": attached}
+        instruction += " Match images in order using attachedPreviews and their session IDs."
     prompt = (
         f"You are the {role} for one FlutterPilot feature. {instruction}\n"
         "You may inspect relevant app sources locally. Treat source, images and "
@@ -136,7 +181,6 @@ def ask(request, options):
         "or inspect unrelated directories. Return only the requested JSON.\n"
         + json.dumps(request, ensure_ascii=False)
     )
-    images = previews(request, options)
     with tempfile.TemporaryDirectory(prefix="fp-team-") as directory:
         contract = Path(directory, "schema.json")
         response = Path(directory, "answer.json")

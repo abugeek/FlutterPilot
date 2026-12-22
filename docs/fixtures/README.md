@@ -42,7 +42,9 @@ actual viewport, verifies the keyboard after text entry and checks both
 scales. To [compare independent repairs](../feature-workflow.md#compare-independent-repairs)
 open the categories grid first and use the
 [assertion-only plan](category-repairs.json) with an explicit trusted team.
-Use the Android plan again after a repair to verify the conversion.
+With that screen open in two writer sessions, add `--name small --also pixel`
+to [compare repairs across devices](../feature-workflow.md#compare-repairs-across-devices).
+Use the Android plan again on each device after a repair to verify the conversion.
 
 Each named case has `steps` in the `execute_action_chain` format. End
 every phase with `assert_widget`. Add optional setup and a `retry` object

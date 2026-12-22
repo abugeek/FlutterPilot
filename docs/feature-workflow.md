@@ -681,6 +681,50 @@ fp feature run category-repairs.json --team /trusted/team.json --apply --compare
   with a separate full flow on each target. See the
   [two-emulator trial](android-field-trials.md#feature-checkpoints-and-repair-selection).
 
+### Compare repairs across devices
+
+Open the same screen on each device. Use debug builds from the same
+checkout and a separate [writer session](session-workflows.md#connect)
+for each app. In the app folder, substitute the VM service URIs printed
+by each `flutter run`. Keep those URIs private.
+
+```sh
+fp session start --server /path/to/fp_server --name small --uri "<small-vm-uri>"
+fp session start --server /path/to/fp_server --name pixel --uri "<pixel-vm-uri>"
+fp feature preflight category-repairs.json --name small --also pixel --json
+fp feature run category-repairs.json --name small --also pixel --json
+```
+
+Preflight checks readiness and distinct app identities. The last command
+runs the checks in parallel and leaves the source alone. Use it to see
+which layouts fail. To compare edits, pass the same session names again.
+
+```sh
+fp feature run category-repairs.json --name small --also pixel --team /trusted/team.json --apply --compare-repairs --repairs 2 --json
+```
+
+* Repeat `--also NAME` for more writers. Each case must consist of assertions
+  and have a visual checkpoint. Keep each session on its original device
+  throughout the run. Local device labels such as `default` can repeat.
+* The builder proposes one patch for the shared checkout. Each round waits
+  for all sessions before changing source again. Project tests, analysis and
+  each reviewer run once per round. Reviewers see evidence from every target.
+* Compare each session with its own baseline. An increase in any issue count
+  on one device disqualifies the proposal even if the combined total falls.
+  The lowest total among eligible proposals wins. All sessions must confirm it.
+* Read `targets`, `comparison.baselineBySession` and each candidate's `targets`
+  by session name. Resolve a preview in the session that produced it with
+  `fp session --name pixel --json artifact -- ID`. For detailed evidence,
+  inspect `attempts[].evidence.targets` in the report. Oversized reports
+  retain the comparison summary.
+* If a session disappears during a patch, FlutterPilot attempts to restore the
+  original files and reload only confirmed sessions. Inspect `rollback.targets`
+  and `needsInspection` before continuing. Follow [recovery](#recover-safely)
+  and run the complete behavior plan separately on each device.
+
+See the [joint ConverterNOW trial](android-field-trials.md#joint-repair-comparison)
+for a repair that failed only on the wider phone.
+
 ## Recover safely
 
 A nonzero exit means failed or incomplete verification. Check the report,

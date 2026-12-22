@@ -87,6 +87,27 @@ List<_Json>? _verifiedStates(
   return rows;
 }
 
+/// Check a worker's complete checkpoint against the caller's plan. An
+/// older worker might omit the same requested state on every attempt.
+bool hasCheckpointCoverage(_Json spec, List states) {
+  final order = _stateOrder(spec['states'] as List? ?? const []);
+  if (states.length != order.length) return false;
+  for (final (i, name) in order.indexed) {
+    final state = states[i];
+    if (state is! Map || state['name'] != name) return false;
+    final rows = _verifiedStates(
+      state['measurements'],
+      name,
+      spec['viewports'] as List?,
+      anchored: true,
+    );
+    if (rows == null || rows.any((m) => m['anchorVisible'] != true)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 Future<_Json> _reviewStates(
   _Json spec,
   _Call call,

@@ -69,6 +69,45 @@ class TeamTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 adapter.previews(request, options(True))
 
+    @patch("codex_adapter.subprocess.run")
+    def test_fleet_images_prioritize_failures_and_keep_their_session(self, run):
+        names = [f"{i:016}.png" for i in range(6)]
+        def visual(ids):
+            return {"visual": {
+                "artifacts": [
+                    {"id": name, "phase": "Grid", "state": str(i), "session": "untrusted"}
+                    for i, name in enumerate(ids)
+                ],
+                "checkpoints": [{"phase": "Grid", "states": [{"name": "2", "passed": False}]}],
+            }}
+        evidence = {"targets": {"pixel": visual(names[:3]), "small": visual(names[3:])}}
+        request = {"role": "design", "targets": {"small": {}, "pixel": {}}, "evidence": evidence}
+        with tempfile.TemporaryDirectory() as d:
+            def lookup(argv, **kwargs):
+                path = Path(d, argv[-1])
+                path.write_bytes(b"\x89PNG\r\n\x1a\n")
+                return subprocess.CompletedProcess(argv, 0,
+                    stdout=json.dumps({"ok": True, "path": str(path)}))
+            run.side_effect = lookup
+            labels = []
+            paths = adapter.previews(request, options(True), labels)
+            self.assertEqual([Path(f).name for f in paths], [names[i] for i in (5, 2, 3, 0)])
+            sessions = ["small", "pixel", "small", "pixel"]
+            self.assertEqual([c.args[0][2] for c in run.call_args_list], ["--name="+s for s in sessions])
+            self.assertEqual([label["session"] for label in labels], sessions)
+            self.assertEqual([label["id"] for label in labels], [Path(f).name for f in paths])
+            request.update(role="builder", evidence={"evidence": evidence})
+            self.assertEqual(adapter.previews(request, options(True)), paths)
+
+    @patch("codex_adapter.subprocess.run")
+    def test_fleet_sessions_must_agree_before_any_lookup(self, run):
+        for extra in ("other", "../outside"):
+            request = {"role":"testing","targets":{"small":{}},
+                       "evidence":{"targets":{"small":{},extra:{}}}}
+            with self.assertRaises(ValueError):
+                adapter.previews(request, options(True))
+        run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

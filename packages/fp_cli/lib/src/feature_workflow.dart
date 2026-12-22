@@ -9,6 +9,7 @@ import 'learned_design.dart';
 import 'project_intelligence.dart';
 import 'visual_review.dart';
 
+part 'feature_fleet.dart';
 part 'repair_comparison.dart';
 
 typedef FeatureRequest = Future<FeatureJson> Function(FeatureJson message);
@@ -20,6 +21,8 @@ class FeatureWorkflow {
     this.store,
     this.request, {
     this.team,
+    this.sessionName = 'default',
+    this.also = const {},
     this.repairMemory,
     this.implement = false,
     this.apply = false,
@@ -33,6 +36,8 @@ class FeatureWorkflow {
   });
   final FeatureStore store;
   final FeatureRequest request;
+  final String sessionName;
+  final Map<String, FeatureRequest> also;
   final FeatureTeam? team;
   final RepairMemory? repairMemory;
   final bool implement, apply, repeatCases, analyze, restart;
@@ -63,6 +68,17 @@ class FeatureWorkflow {
         'Use --compare-repairs with --apply, 2 or 3 repairs and an assertion-only plan with every case checkpointed. No implementation, replay, setup or restart.',
       );
     }
+    if (also.isNotEmpty &&
+        (apply && !compareRepairs ||
+            !plan.canRepeat ||
+            plan.checkpoints.length != plan.phases.length)) {
+      throw const FormatException(
+        'Use --also with checkpointed assertions only. Edits require --compare-repairs.',
+      );
+    }
+    final fleet = also.isEmpty
+        ? null
+        : FeatureFleet(sessionName, request, also);
     final comparison = compareRepairs ? _RepairComparison(plan) : null;
     if (plan.needsRestart != restart) {
       throw const FormatException(
@@ -146,10 +162,14 @@ class FeatureWorkflow {
         'restored': conflicts.isEmpty,
         'conflicts': conflicts,
       };
-      if (conflicts.isEmpty && !skipRollbackReload) {
+      if (conflicts.isEmpty && (!skipRollbackReload || fleet != null)) {
         try {
           if (!sameSources(initial, sourceRevision(root))) {
             throw StateError('New external changes will not be loaded.');
+          }
+          if (fleet != null) {
+            result.addAll(await fleet.reloadOriginal());
+            return result;
           }
           final reloaded = await request({
             'action': 'call',
@@ -176,7 +196,10 @@ class FeatureWorkflow {
           .take(8)
           .toList();
       stage('prepare');
-      final prepared = await probe(prepare: true);
+      final prepared = fleet == null
+          ? await probe(prepare: true)
+          : await fleet.prepare(plan, apply: apply, learning: learning);
+      if (fleet != null) output['targets'] = prepared['targets'];
       if (prepared['ready'] != true) {
         throw StateError(prepared['reason'] ?? 'Readiness check failed.');
       }
@@ -188,12 +211,12 @@ class FeatureWorkflow {
       }
       instance = prepared['instance'] as String?;
       device = prepared['device'] as String?;
-      if (instance == null || device == null) {
+      if (fleet == null && (instance == null || device == null)) {
         throw StateError(
           'Missing app identity. Rebuild the server and restart the session.',
         );
       }
-      final baseline = learning == 'off'
+      final baseline = fleet != null || learning == 'off'
           ? null
           : LearnedDesign(
               prepared['samples'],
@@ -207,7 +230,7 @@ class FeatureWorkflow {
           throw StateError(baseline.unavailable!);
         }
       }
-      output['app'] = prepared['app'];
+      if (fleet == null) output['app'] = prepared['app'];
       final patterns = selectedPatterns(plan.visual);
       if (patterns.isNotEmpty) output['designPatterns'] = patterns;
       final shared = repairMemory;
@@ -234,11 +257,14 @@ class FeatureWorkflow {
         'designBaseline': ?baseline?.summary,
         'repairHistory': ?output['repairHistory'],
         'performance': ?plan.data['performance'],
-        'app': prepared['app'],
-        'references': prepared['references'],
+        if (fleet == null) ...{
+          'app': prepared['app'],
+          'references': prepared['references'],
+        } else
+          'targets': prepared['targets'],
         'knowledge': notes,
       };
-      output['references'] = prepared['references'];
+      if (fleet == null) output['references'] = prepared['references'];
       final originalContext = intelligence;
       final max = apply ? repairs : 0;
       for (var index = 0; index <= max + (compareRepairs ? 1 : 0); index++) {
@@ -295,8 +321,12 @@ class FeatureWorkflow {
         stage('verify');
         // If the worker exits during an action, do not trigger a second one.
         skipRollbackReload = true;
-        final evidence = <String, dynamic>{...await probe(reload: change)};
-        if (evidence['instance'] != instance || evidence['device'] != device) {
+        final evidence = fleet == null
+            ? <String, dynamic>{...await probe(reload: change)}
+            : await fleet.verify(plan, reload: change);
+        if (fleet == null &&
+            (evidence['instance'] != instance ||
+                evidence['device'] != device)) {
           throw StateError(
             evidence['reason'] ?? 'The app changed during review.',
           );
@@ -427,12 +457,16 @@ class FeatureWorkflow {
         }
         if (shared != null && previous != null && proposalEdits != null) {
           try {
-            final signals = shared.outcomes(
-              previous['evidence'],
-              evidence,
-              proposalEdits,
-              passed: passed,
-            );
+            final prior = _targetEvidence(previous['evidence']);
+            final signals = <String>{
+              for (final target in _targetEvidence(evidence).entries)
+                ...shared.outcomes(
+                  prior[target.key]!,
+                  target.value,
+                  proposalEdits,
+                  passed: passed,
+                ),
+            };
             if (signals.isNotEmpty) {
               shared.save(signals, passed: passed);
               attempt['repairSignals'] = signals.toList();

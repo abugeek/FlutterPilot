@@ -26,8 +26,14 @@ for that command. Existing criteria are compiled locally without invoking
 the planner. Review generated actions before execution. The planner never
 runs as a reviewer. Remove unnecessary roles to save time and quota. Add `performance` for a
 profile verification with measured evidence. Use `--model` to choose the
-model and `--codex` or `--fp` to specify executables. For named sessions,
-pass the same `--session NAME` here as `--name NAME` on the feature run.
+model and `--codex` or `--fp` to specify executables. For a single named
+session, pass the same `--session NAME` here as `--name NAME` on the feature
+run. For [multiple writers](../../docs/feature-workflow.md#compare-repairs-across-devices),
+the workflow supplies the explicit session names. The adapter checks them
+against the evidence before looking up any image. It takes one preview
+per session in turn, prioritizing failed states within each session.
+`attachedPreviews` lists session names and image IDs in attachment order.
+With more than four writers some will have only textual evidence.
 
 Each role invocation can consume model quota and transmit app source and
 evidence. Review the project and use disposable data. Preview attachments
