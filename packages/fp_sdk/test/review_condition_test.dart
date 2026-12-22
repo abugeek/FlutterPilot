@@ -120,6 +120,72 @@ void main() {
     expect((await result)['condition']['verified'], isTrue);
   });
 
+  testWidgets(
+    'a checkpoint after mobile text entry waits through keyboard animation once',
+    (tester) async {
+      addTearDown(settings.reset);
+      addTearDown(tester.view.resetViewInsets);
+      final node = FocusNode();
+      addTearDown(node.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: TextField(focusNode: node)),
+        ),
+      );
+      ReviewCondition.noteFieldFocus(node);
+      node.requestFocus();
+      await tester.pump();
+      var calls = 0;
+      final result = ReviewCondition.run('current', () async {
+        calls++;
+        return {};
+      });
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(calls, 0);
+      for (final height in [60.0, 120.0, 210.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: height);
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(calls, 0);
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(
+        (await result)['condition']['deviceInset'],
+        210 / tester.view.devicePixelRatio,
+      );
+      expect(calls, 1);
+      tester.view.resetViewInsets();
+      await tester.pump();
+      final next = await ReviewCondition.run('current', () async => {});
+      expect(next['condition']['deviceInset'], 0);
+    },
+  );
+
+  testWidgets(
+    'a hardware keyboard permits a current review but never proves keyboardOpen',
+    (tester) async {
+      addTearDown(settings.reset);
+      final node = FocusNode();
+      addTearDown(node.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: TextField(focusNode: node)),
+        ),
+      );
+      ReviewCondition.noteFieldFocus(node);
+      node.requestFocus();
+      await tester.pump();
+      final current = ReviewCondition.run('current', () async => {});
+      await tester.pump(const Duration(seconds: 2));
+      expect((await current)['condition']['deviceInset'], 0);
+      final open = ReviewCondition.run(
+        'keyboardOpen',
+        () async => throw StateError('unexpected'),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect((await open)['condition']['verified'], isFalse);
+    },
+  );
+
   testWidgets('checks the device inset before AND after capture', (
     tester,
   ) async {

@@ -71,12 +71,24 @@ Split opening, editing, saving and returning into named cases with one
 asserted outcome each. With `visual.checkpoints: true`, end each case on
 a unique visible key or exact label at every requested size. For selected
 cases use `"checkpoints":{"Open editor":"titleField"}` inside `visual`.
-Keep the whole run within 12 samples including the final screen. Read
+Keep each attempt within 12 samples including the final screen. Read
 findings and previews by phase, state and viewport. An incomplete screen
 marker stops later actions. Inspect it before retrying a write.
 The final case owns reference pairs and explicit design rules.
 Use `visual.failOn` to make selected reported advisories block a run,
 for example `["textHeight","narrowText"]` for a caption layout.
+
+For Android text entry, omit `viewports` and set only the typing case
+to `{"anchor":"amount","states":["keyboardOpen","largeText"]}` inside
+`visual.checkpoints`. Confirm the same real inset on both samples. A
+hardware keyboard with no inset cannot verify that condition.
+
+On a reproducible visual failure, compare independent alternatives with
+`fp feature run plan.json --apply --team team.json --compare-repairs --repairs 2`.
+Use a trusted local team, checkpoint every case and use assertions only.
+The builder receives the original source for each proposal. Read
+`comparison.candidates` for regressions and `comparison.selected` for the
+rechecked choice. Then run the full behavior plan on the selected source.
 
 ## Review a screen without keys
 

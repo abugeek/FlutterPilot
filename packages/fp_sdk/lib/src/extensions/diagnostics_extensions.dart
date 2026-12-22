@@ -164,6 +164,7 @@ extension _DiagnosticsExtensions on FlutterPilot {
       return ServiceExtensionResponse.result(
         json.encode({
           'status': 'ok',
+          'errorCursor': ErrorInspector.cursor,
           'version': '0.0.1',
           // Native (idb) coordinates are points: physical pixels / this.
           'devicePixelRatio': WidgetsBinding

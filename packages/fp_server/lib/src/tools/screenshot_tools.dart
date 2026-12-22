@@ -382,6 +382,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     final errorSplit = errorsByReload(
       errors.whereType<Map<String, dynamic>>().toList(),
       _activeContext?.lastReload,
+      cursor: _activeContext?.reloadCursor,
     );
     summary.writeln(
       '• Uncaught Errors (${errorSplit.since.length}): ${errorSplit.since.isEmpty ? "None" : errorSplit.since.map((err) => err['exception']).join("; ")}',

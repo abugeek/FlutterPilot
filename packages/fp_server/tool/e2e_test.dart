@@ -286,7 +286,7 @@ Future<void> main(List<String> args) async {
     }
 
     /// Like [check], but passes only if the text contains none of [absent].
-    Future<void> checkAbsent(
+    Future<String> checkAbsent(
       String label,
       String tool,
       Map<String, dynamic> a,
@@ -311,6 +311,37 @@ Future<void> main(List<String> args) async {
         '${ok && !verbose ? '' : '\n   $text'}',
       );
       if (!ok) explain(from);
+      return text;
+    }
+
+    // A hardware keyboard need not take any screen space. When a soft
+    // keyboard is present, one Back must dismiss it without leaving the route.
+    Future<void> dismissKeyboard(String route, String anchor) async {
+      if (!isMobile) return;
+      final summary = await checkAbsent(
+        'check for a keyboard on $route',
+        'get_app_summary',
+        {},
+        ['s3cret-pin'],
+      );
+      if (!summary.contains('Keyboard covers the bottom')) return;
+      await check(
+        'the real keyboard is present during the $anchor checkpoint',
+        'audit_screen_health',
+        {'condition': 'keyboardOpen', 'anchor': anchor},
+        ['keyboardOpen verified', 'restored.'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['s3cret-pin'],
+      );
+      await check(
+        'back dismisses the keyboard on $route',
+        'press_key',
+        {'key': 'back'},
+        ['closed the on-screen keyboard', 'Route unchanged', route],
+      );
     }
 
     /// Polls get_app_summary until its "Viewport: WxH" has the orientation.
@@ -1565,6 +1596,19 @@ Future<void> main(List<String> args) async {
         {'target': 'PIN', 'text': 's3cret-pin'},
         ['s3cret-pin'],
       );
+      if (isMobile) {
+        await check(
+          'a checkpoint immediately after mobile text entry settles',
+          'audit_screen_health',
+          {'condition': 'current', 'anchor': 'PIN'},
+          ['current verified', 'restored.'],
+          false,
+          Duration.zero,
+          null,
+          false,
+          ['s3cret-pin'],
+        );
+      }
       // Security review: no read tool shows what is in a password field.
       for (final (tool, args) in [
         ('get_widget_tree', <String, dynamic>{}),
@@ -1583,6 +1627,7 @@ Future<void> main(List<String> args) async {
           ['s3cret-pin'],
         );
       }
+      await dismissKeyboard('DetailsPage', 'PIN');
       // Back waits for the pop transition and reports the new screen.
       await check(
         'back',
@@ -1720,6 +1765,9 @@ Future<void> main(List<String> args) async {
         ['Pulled to refresh', 'Refreshed 1'],
       );
       await check('back from the list', 'press_key', {'key': 'back'}, ['Send']);
+      // Popping the list can restore focus to Name and reopen the keyboard.
+      // A no-op tap only reports a quiet period with the keyboard closed.
+      await dismissKeyboard('/', 'taskStatus');
       await check(
         'a tap that does nothing says so',
         'tap_widget',
@@ -1824,7 +1872,9 @@ Future<void> main(List<String> args) async {
           main.writeAsStringSync(
             working.replaceFirst(
               "const Text('Version B')",
-              'const SizedBox(height: 100000)',
+              // Make a new overflowing RenderFlex on screen. A 100,000 dp
+              // box can exceed a mobile renderer's texture limits.
+              'const SizedBox(width: 36, height: 20, child: Row(children: [SizedBox(width: 92, height: 12)]))',
             ),
           );
           await check(
@@ -2722,7 +2772,9 @@ class _HomeState extends State<Home> {
         ),
         child: const Text('Details'),
       ),
-      Wrap(children: [
+      // Keep the action list reachable above an Android keyboard. The
+      // fixed content above still exercises the injected overflow.
+      Flexible(child: SingleChildScrollView(child: Wrap(children: [
         // Navigates after a short "request": the tap's response should
         // still show the page it led to.
         TextButton(
@@ -2793,7 +2845,7 @@ class _HomeState extends State<Home> {
         Text('Key: $_lastKey x${_keyDowns[_lastKey] ?? 0}'),
         if (_squeeze)
           const SizedBox(width: 40, child: Row(children: [SizedBox(key: ValueKey('squeezed'), width: 90, height: 8)])),
-      ]),
+      ]))),
     ]),
   );
 

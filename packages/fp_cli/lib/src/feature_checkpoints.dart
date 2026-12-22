@@ -25,9 +25,18 @@ Map<String, String> _checkpointAnchors(FeaturePlan plan) {
     names.add(name);
     if (setting is Map && !setting.containsKey(name)) continue;
     final end = phase['steps'].last['arguments'] as Map;
-    final anchor = setting is Map
+    final entry = setting is Map
         ? setting[name]
         : end['key'] ?? end['target'] ?? end['text'];
+    if (entry is Map &&
+        (entry.length != 2 ||
+            !entry.containsKey('anchor') ||
+            !entry.containsKey('states'))) {
+      throw FormatException(
+        'Checkpoint "$name" needs a key or an object with anchor and states.',
+      );
+    }
+    final anchor = entry is Map ? entry['anchor'] : entry;
     if (anchor is! String ||
         anchor.trim().isEmpty ||
         anchor.length > 200 ||
@@ -43,12 +52,16 @@ Map<String, String> _checkpointAnchors(FeaturePlan plan) {
       'Every visual.checkpoints entry must name a case or its "(retry)" phase.',
     );
   }
-  final states = plan.visual['states'] as List? ?? const [];
-  final samples =
-      (states.length + (states.contains('keyboardOpen') ? 0 : 1)) *
-      ((plan.visual['viewports'] as List?)?.length ?? 1);
-  final screens = anchors.length + (anchors.containsKey(names.last) ? 0 : 1);
-  if (samples * screens > 12) {
+  var samples = 0;
+  for (final name in {...anchors.keys, names.last}) {
+    final spec = plan.checkpointSpec(name);
+    validateVisualReview(spec);
+    final states = spec['states'] as List? ?? const [];
+    samples +=
+        (states.length + (states.contains('keyboardOpen') ? 0 : 1)) *
+        ((spec['viewports'] as List?)?.length ?? 1);
+  }
+  if (samples > 12) {
     throw const FormatException(
       'Limit checkpoints and the final review to 12 combined screens, states and viewports.',
     );
@@ -72,21 +85,23 @@ class _Checkpoints {
     final anchor = plan.checkpoints[name];
     if (anchor == null) return true;
     final last = plan.lastPhaseName == name;
-    // The final screen owns the reference pairs, composition rules and
-    // convention sample. Earlier screens may contain entirely different UI.
-    final spec = last
-        ? plan.reviewSpec
-        : <String, dynamic>{
-            for (final field in ['viewports', 'states', 'preview', 'failOn'])
-              if (plan.visual.containsKey(field)) field: plan.visual[field],
-          };
     final review = await visualReview(
-      spec,
+      plan.checkpointSpec(name),
       call,
       learn: last && learn,
       anchor: anchor,
     );
-    if (last) finalReview = review;
+    if (last) {
+      // Counts belong to the checkpoint record. Avoid duplicating them
+      // in the final state list returned in compact CLI output.
+      finalReview = {
+        ...review,
+        'states': [
+          for (final state in review['states'])
+            {...state as FeatureJson}..remove('issues'),
+        ],
+      };
+    }
     final unique = _appendImages(name, review, _ids, _images, _findings);
     final gap = review['incomplete'] != false || !unique;
     _findings.addAll([

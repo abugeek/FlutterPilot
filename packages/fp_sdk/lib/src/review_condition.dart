@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'app_settings_override.dart';
@@ -35,19 +36,41 @@ class ReviewCondition {
     }
   }
 
-  // Focus and text entry can finish before Android presents the IME. Only
-  // wait on an explicit request, never refocus or type to force it open.
-  static Future<void> _waitForKeyboard() async {
-    final focus = FocusManager.instance.primaryFocus;
-    if (SoftKeyboard.isVisible ||
-        focus?.context?.findAncestorWidgetOfExactType<EditableText>() == null) {
+  // A first mobile edit may finish before the IME sends any metrics.
+  // Track only a new focus request, without retaining the field. Consume it
+  // on the first review so ordinary typing and later audits stay fast.
+  static final _opening = Expando<Stopwatch>();
+
+  static void noteFieldFocus(FocusNode node) {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS) ||
+        node.hasPrimaryFocus ||
+        SoftKeyboard.isVisible) {
       return;
     }
+    _opening[node] = Stopwatch()..start();
+  }
+
+  static Future<void> _waitForKeyboard({required bool requiredOpen}) async {
+    final focus = FocusManager.instance.primaryFocus;
     final view = primaryView;
-    if (view == null) return;
-    var prior = 0.0;
+    if (focus == null || view == null) return;
+    final pending = _opening[focus];
+    _opening[focus] = null;
+    final recent = pending != null && pending.elapsedMilliseconds < 1600;
+    if (!recent &&
+        (!requiredOpen ||
+            view.viewInsets.bottom > 0 ||
+            focus.context?.findAncestorWidgetOfExactType<EditableText>() ==
+                null)) {
+      return;
+    }
+    // The first positive inset can itself be an animation frame. Observe
+    // three unchanged intervals without changing focus or requesting input.
+    var prior = view.viewInsets.bottom;
     var stable = 0;
-    for (var i = 0; i < 40 && focus!.hasFocus; i++) {
+    for (var i = 0; i < 40 && focus.hasPrimaryFocus; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 40));
       final inset = view.viewInsets.bottom;
       stable = inset > 0 && inset == prior ? stable + 1 : 0;
@@ -61,8 +84,8 @@ class ReviewCondition {
     Future<Map<String, dynamic>> Function() measure,
   ) async {
     final settings = AppSettingsOverride.instance;
-    if (name == 'keyboardOpen' && settings.keyboardInset == null) {
-      await _waitForKeyboard();
+    if (settings.keyboardInset == null) {
+      await _waitForKeyboard(requiredOpen: name == 'keyboardOpen');
     }
     final originalScale = settings.textScale;
     final originalInset = settings.keyboardInset;

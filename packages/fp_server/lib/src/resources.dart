@@ -596,7 +596,11 @@ mixin _ResourcesMixin on _FlutterPilotServerBase {
     } else {
       raw = [...?context?.zeroCodeErrors];
     }
-    return errorsByReload(raw, context?.lastReload);
+    return errorsByReload(
+      raw,
+      context?.lastReload,
+      cursor: data.errors == null ? null : context?.reloadCursor,
+    );
   }
 
   String _sdkMode(_ResourceData data) {

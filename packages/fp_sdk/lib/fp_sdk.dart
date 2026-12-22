@@ -443,7 +443,9 @@ class FlutterPilot {
         if (frameProfile['diagnosis'] != null)
           'diagnosis': frameProfile['diagnosis'],
       },
-      'recentErrors': recentErrors.take(5).toList(),
+      'recentErrors': recentErrors.length > 5
+          ? recentErrors.sublist(recentErrors.length - 5)
+          : recentErrors,
       'errorCount': ErrorInspector.capturedCount,
       'lastError': ?recentErrors.lastOrNull?['exception'],
       'health': () {
@@ -512,11 +514,8 @@ class FlutterPilot {
       );
     }
     final interactive = PilotWidgetInspector.getInteractiveElements();
-    final errors = ErrorInspector.errors.length;
-    final newErrors = errors >= _errorsReported
-        ? errors - _errorsReported
-        : errors;
-    _errorsReported = errors;
+    final newErrors = ErrorInspector.countSince(_errorsReported);
+    _errorsReported = ErrorInspector.capturedCount;
 
     final health = () {
       try {

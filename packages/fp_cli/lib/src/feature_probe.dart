@@ -120,6 +120,23 @@ class FeaturePlan {
 
   late final Map<String, String> checkpoints;
   FeatureJson get reviewSpec => {...visual}..remove('checkpoints');
+
+  // Explicit design rules, style samples and reference pairs belong to
+  // the final screen. A local state list replaces the default, e.g. a
+  // real keyboard is required only on the step that enters text.
+  FeatureJson checkpointSpec(String name) {
+    final map = visual['checkpoints'];
+    final entry = map is Map ? map[name] : null;
+    return {
+      if (name == lastPhaseName)
+        ...reviewSpec
+      else
+        for (final field in ['viewports', 'states', 'preview', 'failOn'])
+          if (visual.containsKey(field)) field: visual[field],
+      if (entry is Map) 'states': entry['states'],
+    };
+  }
+
   String get lastPhaseName {
     final phase = data['cases'].last as Map;
     return phase.containsKey('retry')
@@ -157,7 +174,9 @@ class FeaturePlan {
     final selected = {
       for (final c in cases.whereType<Map>())
         if (checkpoints.containsKey(c['name']))
-          c['name']: checkpoints[c['name']],
+          c['name']: visual['checkpoints'] is Map
+              ? visual['checkpoints'][c['name']]
+              : checkpoints[c['name']],
     };
     return FeaturePlan({
       'id': id,

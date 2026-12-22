@@ -4,6 +4,7 @@ import 'package:vm_service/vm_service.dart';
 
 import 'build_mode.dart';
 import 'code_freshness.dart';
+import 'error_freshness.dart';
 import 'interactive_elements.dart';
 import 'operation_scheduler.dart';
 import 'screen_memory.dart';
@@ -96,6 +97,7 @@ class DeviceRuntimeContext {
   /// When the last hot reload or restart succeeded: files edited since are
   /// what a failed one is about.
   DateTime? lastReload;
+  ErrorCursor? reloadCursor;
 
   /// The app's last reported `AppLifecycleState` name (SDK apps only).
   String? lifecycle;
@@ -129,6 +131,7 @@ class DeviceRuntimeContext {
     pausedIsolateId = null;
     lifecycle = null;
     lastReload = null;
+    reloadCursor = null;
     await service?.dispose();
     service = null;
     cachedMainIsolateId = null;

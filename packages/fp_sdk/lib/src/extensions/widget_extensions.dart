@@ -590,6 +590,7 @@ extension _WidgetExtensions on FlutterPilot {
         FlutterPilot._routesSettled();
     if (!ready) {
       trace?.stage('dispatch');
+      ReviewCondition.noteFieldFocus(state.widget.focusNode);
       state.widget.focusNode.requestFocus();
       trace?.stage('settle');
       await InteractionManager.pumpAndSettleAdaptive();

@@ -87,6 +87,12 @@ class FeatureCommand extends Command<void> {
         negatable: false,
         help: 'Build before the first verification. Requires --apply.',
       )
+      ..addFlag(
+        'compare-repairs',
+        negatable: false,
+        help:
+            'Compare 2 or 3 independent repairs against original checkpointed assertions. Requires --apply.',
+      )
       ..addOption('repairs', allowed: ['0', '1', '2', '3'], defaultsTo: '1')
       ..addFlag(
         'restart',
@@ -329,6 +335,7 @@ class FeatureCommand extends Command<void> {
           apply: args['apply'],
           implement: args['implement'],
           repairs: int.parse(args['repairs']),
+          compareRepairs: args['compare-repairs'],
           repeatCases: args['repeat-cases'],
           restart: args['restart'],
           timeout: Duration(seconds: seconds),
@@ -343,6 +350,7 @@ class FeatureCommand extends Command<void> {
           'status': result['status'],
           'run': result['run'],
           'attempts': attempts.length,
+          'comparison': ?result['comparison'],
           'elapsedMs': result['elapsedMs'],
           'files': result['files'],
           'report': result['report'],

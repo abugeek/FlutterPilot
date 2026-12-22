@@ -107,6 +107,250 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  group('independent repair comparison', () {
+    final spec = FeaturePlan({
+      ...plan().data,
+      'visual': {'checkpoints': true},
+    });
+    const original = 'void main() {}';
+    late List<String> seen;
+    late List<int> proposals;
+    setUp(() {
+      seen = [];
+      proposals = [];
+    });
+
+    Future<FeatureJson> compare({
+      List<Map<String, int>> issues = const [{}, {}, {}],
+      int? reject,
+      int? incomplete,
+      int? drift,
+      int? missing,
+      int? conflict,
+      bool failRestore = false,
+      bool clean = false,
+      FeaturePlan? target,
+      int budget = 2,
+      bool implement = false,
+    }) {
+      final team = FakeTeam((role, request) {
+        expect(role, 'builder');
+        expect(source.readAsStringSync(), original);
+        expect(request['evidence']['number'], 1);
+        final id = request['candidate'] as int;
+        expect(request['priorCandidates'], hasLength(id - 1));
+        proposals.add(id);
+        return {
+          'edits': [edit(original, 'void main() { /* repair $id */ }')],
+        };
+      });
+      Future<FeatureJson> request(FeatureJson body) async {
+        final response = await app.request(body);
+        if (body['prepare'] == true) return response;
+        if (body['action'] == 'call') {
+          expect(body['tool'], 'hot_reload');
+          expect(source.readAsStringSync(), original);
+          return {'ok': !failRestore};
+        }
+        final index = seen.length;
+        seen.add(source.readAsStringSync());
+        if (index == conflict) source.writeAsStringSync('external');
+        final ok = (index != 0 || clean) && index != reject;
+        final data = response['result'];
+        data['passed'] = ok;
+        data['incomplete'] = index == incomplete;
+        data['cases'] = {'passed': true};
+        data['visual'] = {
+          'incomplete': false,
+          'passed': ok,
+          'checkpoints': [
+            {
+              'phase': 'save',
+              'incomplete': false,
+              'passed': ok,
+              'states': [
+                {
+                  'name': 'current',
+                  'incomplete': false,
+                  'restored': true,
+                  if (index != missing)
+                    'issues': index == 0
+                        ? {'overflows': 1, 'offGridSpacing': 2}
+                        : issues[index - 1],
+                  'measurements': [
+                    {
+                      'name': 'current',
+                      'viewport': '390x810',
+                      'scale': 1,
+                      'inset': 0,
+                      'deviceInset': index == drift ? 201 : 0,
+                      'anchorVisible': true,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        };
+        return response;
+      }
+
+      return FeatureWorkflow(
+        store,
+        request,
+        team: team,
+        apply: true,
+        repairs: budget,
+        compareRepairs: true,
+        implement: implement,
+      ).run(target ?? spec);
+    }
+
+    test(
+      'runs against original sources, selects fewer issues and rechecks the exact winning patch',
+      () async {
+        final result = await compare(
+          issues: [
+            {'offGridSpacing': 1},
+            {},
+            {},
+          ],
+        );
+        expect(result['passed'], true, reason: jsonEncode(result));
+        expect(proposals, [1, 2]);
+        expect(seen, [
+          original,
+          contains('repair 1'),
+          contains('repair 2'),
+          contains('repair 2'),
+        ]);
+        expect(source.readAsStringSync(), seen.last);
+        expect(result['comparison']['selected'], 2);
+        expect(result['comparison']['baselineIssues'], 3);
+        expect(result['comparison']['confirmation']['eligible'], true);
+        expect(
+          jsonEncode(store.readRun(result['run'])),
+          isNot(contains('void main')),
+        );
+      },
+    );
+    test(
+      'tie goes to the first candidate, a new finding cannot offset fewer others',
+      () async {
+        final result = await compare(
+          issues: [
+            {'offGridSpacing': 2},
+            {'narrowText': 1},
+            {'offGridSpacing': 2},
+            {'offGridSpacing': 2},
+          ],
+          budget: 3,
+        );
+        expect(result['passed'], true);
+        expect(result['comparison']['selected'], 1);
+        expect(
+          result['comparison']['candidates'][1]['reason'],
+          contains('narrowText'),
+        );
+        expect(source.readAsStringSync(), contains('repair 1'));
+      },
+    );
+    test('failed checks exclude a cleaner-looking candidate', () async {
+      final result = await compare(
+        reject: 1,
+        issues: [
+          {},
+          {'offGridSpacing': 1},
+          {'offGridSpacing': 1},
+        ],
+      );
+      expect(result['status'], 'passed');
+      expect(result['comparison']['selected'], 2);
+      expect(result['comparison']['candidates'][0]['eligible'], false);
+      expect(source.readAsStringSync(), contains('repair 2'));
+    });
+    test('unmatched measurements and missing counts cannot win', () async {
+      final result = await compare(drift: 1, missing: 2);
+      expect(result['status'], 'failed');
+      expect(result['comparison']['selected'], isNull);
+      expect(result['rollback']['reloaded'], true);
+      expect(source.readAsStringSync(), original);
+      expect(seen, hasLength(3));
+    });
+    test(
+      'a regression on confirmation rolls back even if all ordinary checks pass',
+      () async {
+        final result = await compare(
+          issues: [
+            {},
+            {},
+            {'offGridSpacing': 1},
+          ],
+        );
+        expect(result['status'], 'failed');
+        expect(result['comparison']['selected'], isNull);
+        expect(
+          result['comparison']['confirmation']['reason'],
+          contains('offGridSpacing'),
+        );
+        expect(source.readAsStringSync(), original);
+      },
+    );
+    test('no edits or builder calls on a passing baseline', () async {
+      expect((await compare(clean: true))['status'], 'passed');
+      expect(proposals, isEmpty);
+      expect(seen, [original]);
+    });
+    test(
+      'requires all checkpoints, two proposals and read-only cases before connecting',
+      () async {
+        await expectLater(compare(target: plan()), throwsFormatException);
+        await expectLater(
+          compare(
+            target: FeaturePlan({
+              ...plan(typing: true).data,
+              'visual': {'checkpoints': true},
+            }),
+          ),
+          throwsFormatException,
+        );
+        await expectLater(compare(budget: 1), throwsFormatException);
+        await expectLater(compare(implement: true), throwsFormatException);
+        expect(app.log, isEmpty);
+      },
+    );
+    test(
+      'stops on an incomplete sample and does not reload over a lost session',
+      () async {
+        final result = await compare(incomplete: 1);
+        expect(result['status'], 'incomplete');
+        expect(proposals, [1]);
+        expect(result['needsInspection'], true);
+        expect(source.readAsStringSync(), original);
+        expect(app.log.where((e) => e['action'] == 'call'), isEmpty);
+      },
+    );
+    test(
+      'a failed restore stops comparison before any further proposal',
+      () async {
+        final result = await compare(failRestore: true);
+        expect(result['status'], 'incomplete');
+        expect(result['needsInspection'], true);
+        expect(proposals, [1]);
+        expect(source.readAsStringSync(), original);
+        expect(result['rollback']['reloaded'], false);
+      },
+    );
+    test('an external source write is never rolled back', () async {
+      final result = await compare(conflict: 1);
+      expect(result['status'], 'incomplete');
+      expect(result['needsInspection'], true);
+      expect(source.readAsStringSync(), 'external');
+      expect(proposals, [1]);
+      expect(result['rollback']['conflicts'], ['lib/main.dart']);
+    });
+  });
+
   test(
     'only requested design guidance reaches the builder before the first edit',
     () async {

@@ -36,6 +36,14 @@ successful functional cases and a failing visual review on the pinned app.
 At doubled text size the grid cuts off the second line of some captions.
 See [checkpoint behavior](../feature-workflow.md#review-each-screen-in-a-flow).
 
+On Android with the software keyboard enabled, try the
+[Android plan](category-android.json) from the same project. It uses the
+actual viewport, verifies the keyboard after text entry and checks both
+scales. To [compare independent repairs](../feature-workflow.md#compare-independent-repairs)
+open the categories grid first and use the
+[assertion-only plan](category-repairs.json) with an explicit trusted team.
+Use the Android plan again after a repair to verify the conversion.
+
 Each named case has `steps` in the `execute_action_chain` format. End
 every phase with `assert_widget`. Add optional setup and a `retry` object
 with its own setup and steps. A retry runs once, after the first phase's

@@ -535,6 +535,7 @@ class _Review {
   final summary = <String, dynamic>{};
   bool restored = false;
   List? samples;
+  _Json? issues;
   _Review(this.call);
 
   _Json result() => {
@@ -690,6 +691,14 @@ class _Review {
         'Design or accessibility counts are missing or invalid. Check the SDK and rerun the audit.',
       );
       return;
+    }
+    // Keep uncapped counts for comparisons even when the human-facing
+    // list of advisory examples is shortened.
+    if (anchor != null) {
+      issues = {
+        for (final item in counts.entries)
+          if (item.value != 0) item.key: item.value,
+      };
     }
     final rules = spec['designSpec']?['composition'];
     if (rules is List) {

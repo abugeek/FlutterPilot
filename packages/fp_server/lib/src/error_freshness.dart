@@ -1,3 +1,16 @@
+/// A per-isolate counter captured by the ordinary pre-reload liveness ping.
+typedef ErrorCursor = ({int stream, int count});
+
+ErrorCursor? parseErrorCursor(Object? raw) {
+  if (raw case {
+    'stream': final int stream,
+    'count': final int count,
+  } when stream > 0 && count >= 0) {
+    return (stream: stream, count: count);
+  }
+  return null;
+}
+
 /// Splits uncaught exceptions by the last hot reload (or restart) of their
 /// device, for the two tools that answer "is the app healthy now?" (field
 /// test #334).
@@ -13,11 +26,29 @@
 /// "before" it: no claim is made about entries the server cannot date. An
 /// entry that cannot be dated itself counts as [since] for the same reason.
 ({List<Map<String, dynamic>> since, List<Map<String, dynamic>> before})
-errorsByReload(List<Map<String, dynamic>> errors, DateTime? lastReload) {
+errorsByReload(
+  List<Map<String, dynamic>> errors,
+  DateTime? lastReload, {
+  ErrorCursor? cursor,
+}) {
   if (lastReload == null) return (since: errors, before: const []);
   final since = <Map<String, dynamic>>[];
   final before = <Map<String, dynamic>>[];
   for (final error in errors) {
+    // A phone can be seconds behind the host. If a counter is available,
+    // only a positive sequence from that same stream proves an old error.
+    // New isolates and missing entries stay visible. Older SDKs and
+    // zero-code targets retain timestamp-based classification.
+    if (cursor != null) {
+      final at = parseErrorCursor(error['errorCursor']);
+      final old =
+          at != null &&
+          at.stream == cursor.stream &&
+          at.count > 0 &&
+          at.count <= cursor.count;
+      (old ? before : since).add(error);
+      continue;
+    }
     final at = DateTime.tryParse('${error['timestamp']}');
     (at != null && at.isBefore(lastReload) ? before : since).add(error);
   }

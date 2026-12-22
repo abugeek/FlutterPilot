@@ -9,6 +9,8 @@ import 'learned_design.dart';
 import 'project_intelligence.dart';
 import 'visual_review.dart';
 
+part 'repair_comparison.dart';
+
 typedef FeatureRequest = Future<FeatureJson> Function(FeatureJson message);
 
 /// No actions are automatically replayed after an incomplete observation.
@@ -24,6 +26,7 @@ class FeatureWorkflow {
     this.repeatCases = false,
     this.restart = false,
     this.repairs = 1,
+    this.compareRepairs = false,
     this.tests = 'none',
     this.analyze = false,
     this.timeout = const Duration(minutes: 3),
@@ -34,6 +37,7 @@ class FeatureWorkflow {
   final RepairMemory? repairMemory;
   final bool implement, apply, repeatCases, analyze, restart;
   final int repairs;
+  final bool compareRepairs;
   final String tests;
   final Duration timeout;
 
@@ -49,6 +53,17 @@ class FeatureWorkflow {
         'Use --apply with a builder team. --implement requires --apply. Allow 0–3 repairs.',
       );
     }
+    if (compareRepairs &&
+        (!apply ||
+            implement ||
+            repairs < 2 ||
+            !plan.canRepeat ||
+            plan.checkpoints.length != plan.phases.length)) {
+      throw const FormatException(
+        'Use --compare-repairs with --apply, 2 or 3 repairs and an assertion-only plan with every case checkpointed. No implementation, replay, setup or restart.',
+      );
+    }
+    final comparison = compareRepairs ? _RepairComparison(plan) : null;
     if (plan.needsRestart != restart) {
       throw const FormatException(
         'Use --restart only with an afterRestart plan. This stops and rebuilds the current app once.',
@@ -70,13 +85,14 @@ class FeatureWorkflow {
     final run = store.startId();
     final timer = Stopwatch()..start();
     final attempts = <FeatureJson>[];
-    final edits = FeatureEdits(root);
+    var edits = FeatureEdits(root);
     final signatures = <String>{};
     final output = <String, dynamic>{
       'run': run,
       'feature': plan.id,
       'status': 'incomplete',
       'attempts': attempts,
+      'comparison': ?comparison?.summary,
       'started': DateTime.now().toUtc().toIso8601String(),
     };
     void stage(String name) {
@@ -124,6 +140,32 @@ class FeatureWorkflow {
     }
 
     var skipRollbackReload = false;
+    Future<FeatureJson> restore() async {
+      final conflicts = edits.rollback();
+      final result = <String, dynamic>{
+        'restored': conflicts.isEmpty,
+        'conflicts': conflicts,
+      };
+      if (conflicts.isEmpty && !skipRollbackReload) {
+        try {
+          if (!sameSources(initial, sourceRevision(root))) {
+            throw StateError('New external changes will not be loaded.');
+          }
+          final reloaded = await request({
+            'action': 'call',
+            'expectedInstance': instance,
+            'expectedDevice': device,
+            'tool': 'hot_reload',
+            'arguments': <String, dynamic>{},
+          });
+          result['reloaded'] = reloaded['ok'] == true;
+        } on Object {
+          result['reloaded'] = false;
+        }
+      }
+      return result;
+    }
+
     store.begin(run);
     try {
       stage('context');
@@ -171,7 +213,9 @@ class FeatureWorkflow {
       final shared = repairMemory;
       if (shared != null) {
         try {
-          final history = shared.recall(plan.visual);
+          final history = shared.recall(
+            plan.checkpointSpec(plan.lastPhaseName),
+          );
           if (history.isNotEmpty) output['repairHistory'] = history;
         } on Object {
           output['repairHistoryUnavailable'] = true;
@@ -195,26 +239,45 @@ class FeatureWorkflow {
         'knowledge': notes,
       };
       output['references'] = prepared['references'];
+      final originalContext = intelligence;
       final max = apply ? repairs : 0;
-      for (var index = 0; index <= max; index++) {
+      for (var index = 0; index <= max + (compareRepairs ? 1 : 0); index++) {
+        final confirm = index > max;
         verifySources();
         final change = index > 0 || implement;
         final attempt = <String, dynamic>{'number': index + 1, 'passed': false};
-        final previous = attempts.lastOrNull;
+        final previous = compareRepairs
+            ? attempts.firstOrNull
+            : attempts.lastOrNull;
         List? proposalEdits;
         attempts.add(attempt);
         if (change) {
-          stage(index == 0 ? 'implement' : 'repair');
-          final proposal = await team!.ask(root, 'builder', {
-            ...roleInput,
-            'context': intelligence,
-            'attempt': index + 1,
-            'phase': index == 0 ? 'implement' : 'repair',
-            'evidence': ?previous,
-          }, timeout);
-          final files = edits.apply(proposal['edits'], current);
-          attempt['edited'] = files;
-          proposalEdits = proposal['edits'];
+          stage(
+            confirm
+                ? 'confirm'
+                : index == 0
+                ? 'implement'
+                : 'repair',
+          );
+          if (confirm) {
+            attempt['confirming'] = comparison!.bestIndex;
+            proposalEdits = comparison.bestEdits!;
+          } else {
+            final proposal = await team!.ask(root, 'builder', {
+              ...roleInput,
+              'context': intelligence,
+              'attempt': index + 1,
+              'phase': index == 0 ? 'implement' : 'repair',
+              'evidence': ?previous,
+              if (comparison != null) ...{
+                'candidate': index,
+                'candidateCount': max,
+                'priorCandidates': [...comparison.candidates],
+              },
+            }, timeout);
+            proposalEdits = proposal['edits'];
+          }
+          attempt['edited'] = edits.apply(proposalEdits, current);
           current = sourceRevision(root);
           intelligence = await projectIntelligence(
             root,
@@ -321,6 +384,47 @@ class FeatureWorkflow {
             commands['passed'] == true &&
             reviews.values.every((r) => r['passed'] == true);
         attempt['passed'] = passed;
+        if (comparison != null && (index != 0 || !passed)) {
+          if (index == 0) {
+            comparison.start(evidence);
+            continue;
+          }
+          final eligible = comparison.consider(
+            index,
+            attempt,
+            proposalEdits!,
+            confirm: confirm,
+          );
+          if (confirm && !eligible) {
+            output['status'] = 'failed';
+            output['reason'] =
+                'Selected repair did not pass fresh verification.';
+            break;
+          }
+          if (!confirm) {
+            if (index == max && comparison.bestIndex == null) {
+              output['status'] = 'failed';
+              output['reason'] =
+                  'No repair passed all checks without increasing measured issues.';
+              break;
+            }
+            // Never stack proposals. Restore both disk and the same live
+            // app before another builder call or the final verification.
+            stage('restore');
+            final restored = await restore();
+            attempt['rollback'] = restored;
+            edits = FeatureEdits(root);
+            if (restored['reloaded'] != true) {
+              output['rollback'] = restored;
+              output['reason'] =
+                  'Could not restore the original app between repairs.';
+              break;
+            }
+            current = initial;
+            intelligence = originalContext;
+            continue;
+          }
+        }
         if (shared != null && previous != null && proposalEdits != null) {
           try {
             final signals = shared.outcomes(
@@ -393,28 +497,7 @@ class FeatureWorkflow {
           'The operation could not be confirmed. Check session status, adapter and app state.';
     } finally {
       if (output['status'] != 'passed' && edits.files.isNotEmpty) {
-        final conflicts = edits.rollback();
-        output['rollback'] = {
-          'restored': conflicts.isEmpty,
-          'conflicts': conflicts,
-        };
-        if (conflicts.isEmpty && !skipRollbackReload) {
-          try {
-            if (!sameSources(initial, sourceRevision(root))) {
-              throw StateError('New external changes will not be loaded.');
-            }
-            final reloaded = await request({
-              'action': 'call',
-              'expectedInstance': instance,
-              'expectedDevice': device,
-              'tool': 'hot_reload',
-              'arguments': <String, dynamic>{},
-            });
-            output['rollback']['reloaded'] = reloaded['ok'] == true;
-          } on Object {
-            output['rollback']['reloaded'] = false;
-          }
-        }
+        output['rollback'] = await restore();
         if (output['rollback']['reloaded'] != true) {
           output['status'] = 'incomplete';
         }

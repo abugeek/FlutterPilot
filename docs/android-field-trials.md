@@ -103,3 +103,94 @@ a check. For asynchronous effects, wait for the actual result explicitly.
   `--no-enable-impeller --enable-software-rendering`. The cause of the
   emulator crashes remains unresolved. ConverterNOW timings used the original
   rendering configuration.
+
+## Feature checkpoints and repair selection
+
+On December 22, 2026 we used the same ConverterNOW revision on fresh,
+read-only Android 11 and Pixel 10a emulator boots. Both used SwiftShader,
+software rendering and a visible Android keyboard. We launched the debug APK
+using `flutter run` and connected a compiled FlutterPilot writer session to
+each VM. These are interactive debug timings from a Windows host.
+
+### The keyboard race
+
+On both emulators the original three-step plan confirmed exactly 1.5 km
+after entering 1500 meters. Its first layout sample saw a zero keyboard
+inset. Android opened the keyboard during the 2× measurement, which
+invalidated the comparison. Both attempts stopped with five previews and
+incomplete evidence. Checking again on the settled screen proved that the
+keyboard was now open and the conversion was still correct.
+
+The SDK now remembers a new mobile focus request from `enter_text`. The
+first layout review observes the inset for up to 40 intervals of 40 ms,
+ending early after three unchanged intervals with a positive inset. It
+does not type again or reopen the keyboard. A regular check can proceed
+with a zero inset, while `keyboardOpen` requires an actual positive device
+inset. The original plan subsequently collected all six samples on both
+devices, including the final two with matching insets.
+
+The [Android plan](fixtures/category-android.json) explicitly requires
+`keyboardOpen` for the last case only. We ran it four times per emulator
+after hot restarts. Each run verified the grid, empty Length screen and
+exact conversion result. Across all eight runs we collected **48 of 48
+samples**. Every run still failed the selected visual rule for cropped grid
+captions. The table reports the elapsed CLI command including six previews
+per run, excluding restarts and setup.
+
+| Target | Flutter viewport | Keyboard inset at both scales | Wall time, ms | Median |
+| --- | --- | ---: | --- | ---: |
+| Android 11 | 360 × 752 | 205 dp | 5262, 3989, 4131, 4261 | 4196 ms |
+| Pixel 10a | 411 × 923 | 336.38 dp | 4650, 5051, 5739, 4971 | 5011 ms |
+
+The previews contain Flutter's surface. Android draws the keyboard
+separately. Verification uses the device inset and the app's layout.
+Floating keyboards and physical phones were outside this trial.
+
+### Which repair survived?
+
+We opened the grid and ran an [assertion-only comparison](fixtures/category-repairs.json)
+with two earlier independent builder submissions. A local adapter returned
+each patch against the original files. No new model calls were required.
+At 390 dp and 2× the earlier [desktop trial](feature-pilot-results.md#checkpoints-across-a-feature)
+showed two columns for K and one for J. Both adapt to available width.
+We ran both orders on each emulator. Each run included the baseline, two
+candidates and a fresh check of the selected patch.
+
+| Target | K then J | J then K | Observed results |
+| --- | --- | --- | --- |
+| Android 11 | K in 6.217 s | J in 5.676 s | Both used one column at 2×, with zero issues reported. Ties favored the earlier candidate. |
+| Pixel 10a | J in 7.189 s | J in 7.451 s | K had three clipped elements and an isolated final letter in “Temperature” at 2×. J passed with zero reported grid issues. |
+
+We then ran the full conversion flow with J on each device. Both passed
+the selected rules with six samples. Spacing and palette advisories
+remained in the converter. The layouts display fewer categories at once,
+and the measurements cannot determine which design users prefer. This
+[comparison](feature-workflow.md#compare-independent-repairs) acts on one
+selected device at a time. A single small device would have missed the
+larger phone's failure. We restored the two edited app files byte for byte.
+
+### Reloads across different clocks
+
+The Android fixture exposed a false clean result on the first frame after
+hot reload. The Android 11 emulator's clock was about 350 ms behind the
+host. One missed reload took 331 ms. An exception from the new code could
+therefore have a timestamp earlier than the host's reload start.
+
+The existing pre-reload liveness check now reads the SDK's per-isolate
+error counter. The server treats an error as old only when its counter
+belongs to that isolate and falls at or below the captured value. A new
+isolate or an unknown counter leaves the error visible. The app summary,
+error list, resource reads and reload result use the same boundary. Older
+SDKs and zero-code apps retain the timestamp fallback.
+
+The Android end-to-end test now checks that the first Back dismisses a
+visible keyboard before a second Back leaves the page. The fixture keeps
+its lower actions scrollable and deliberately introduces an overflowing
+row on reload. The first reload detected the overflow and the next one
+cleared it with the host and emulator clocks still out of sync.
+
+For long sessions, summaries now show the newest five error entries.
+Action feedback counts arrivals even after the ten-entry error buffer
+fills. Clearing the buffer discards unread entries without resetting the
+counter. A regression test covers 13 errors, another error after eviction,
+an explicit clear and a fresh error.

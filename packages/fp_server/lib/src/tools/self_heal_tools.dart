@@ -107,7 +107,8 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       // A hot restart of an app stuck in a loop made flutter_tools wait its
       // full two minutes, then blamed a compile error. Ask the UI isolate
       // something first: no answer means it cannot take a reload now.
-      if (!await _uiAnswers(vmService)) {
+      final ping = await _uiAnswers(vmService);
+      if (!ping.ready) {
         return CallToolResult(
           isError: true,
           content: [
@@ -129,6 +130,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
           .timeout(const Duration(minutes: 2));
       _selfHealManager.reset();
       context.lastReload = reloadStarted;
+      context.reloadCursor = ping.cursor;
       final waitFor = p['waitFor']?.toString();
       final verifySettled =
           hadSdk &&
@@ -183,6 +185,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
               .whereType<Map<String, dynamic>>()
               .toList(),
           context.lastReload,
+          cursor: context.reloadCursor,
         );
         final stackRes = await _callExtensionRaw(
           'ext.flutterpilot.getNavigationStack',
@@ -374,24 +377,34 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
 
   /// Whether the Flutter UI isolate answers a service extension within 5 s.
   /// True when there is nothing to ask yet (an app still starting).
-  static Future<bool> _uiAnswers(VmService vm) async {
+  static Future<({bool ready, ErrorCursor? cursor})> _uiAnswers(
+    VmService vm,
+  ) async {
     try {
       for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
         final rpcs = (await vm.getIsolate(ref.id!)).extensionRPCs ?? const [];
-        if (!rpcs.contains('ext.flutter.didSendFirstFrameEvent')) continue;
-        await vm
+        final sdk = rpcs.contains('ext.flutterpilot.ping');
+        if (!sdk && !rpcs.contains('ext.flutter.didSendFirstFrameEvent')) {
+          continue;
+        }
+        final pong = await vm
             .callServiceExtension(
-              'ext.flutter.didSendFirstFrameEvent',
+              sdk
+                  ? 'ext.flutterpilot.ping'
+                  : 'ext.flutter.didSendFirstFrameEvent',
               isolateId: ref.id,
             )
             .timeout(const Duration(seconds: 5));
-        return true;
+        return (
+          ready: true,
+          cursor: parseErrorCursor(pong.json?['errorCursor']),
+        );
       }
-      return true;
+      return (ready: true, cursor: null);
     } on TimeoutException {
-      return false;
+      return (ready: false, cursor: null);
     } catch (_) {
-      return true;
+      return (ready: true, cursor: null);
     }
   }
 

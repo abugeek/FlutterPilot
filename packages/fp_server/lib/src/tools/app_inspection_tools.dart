@@ -666,7 +666,11 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
                 culprit.contains(query);
           }).toList();
         }
-        final split = errorsByReload(rawErrors, _activeContext?.lastReload);
+        final split = errorsByReload(
+          rawErrors,
+          _activeContext?.lastReload,
+          cursor: _activeContext?.reloadCursor,
+        );
         final sinceText = split.since.isEmpty && split.before.isNotEmpty
             ? 'No uncaught exceptions since the last reload.'
             : formatErrors({'errors': split.since, 'sdkMode': data['sdkMode']});

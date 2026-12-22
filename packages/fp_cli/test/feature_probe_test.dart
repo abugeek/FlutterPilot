@@ -274,6 +274,7 @@ void main() {
       bool? anchor = true,
       int overflows = 0,
       int cropped = 0,
+      int inset = 0,
       bool partial = false,
     }) => _ok(
       {
@@ -289,8 +290,8 @@ void main() {
             'name': args['condition'],
             'viewport': '390x810',
             'scale': args['condition'] == 'largeText' ? 2 : 1,
-            'inset': 0,
-            'deviceInset': 0,
+            'inset': inset,
+            'deviceInset': inset,
             'anchorVisible': ?anchor,
           },
         ],
@@ -491,6 +492,54 @@ void main() {
         },
       );
     }
+    test('require a real keyboard only on the typing checkpoint', () async {
+      final spec = plan({
+        'Edit': {
+          'anchor': 'amount',
+          'states': ['keyboardOpen', 'largeText'],
+        },
+        'List': 'home',
+      });
+      final app = _Probe()
+        ..replace = (tool, args) => tool == 'audit_screen_health'
+            ? audit(args, inset: args['anchor'] == 'amount' ? 249 : 0)
+            : null;
+      final answer = await app.run(plan: spec);
+      expect(answer['passed'], isTrue);
+      expect(
+        app.log
+            .where((e) => e.tool == 'audit_screen_health')
+            .map((e) => e.args['condition']),
+        ['keyboardOpen', 'largeText', 'current', 'largeText'],
+      );
+      app.replace = (tool, args) =>
+          tool == 'audit_screen_health' ? audit(args) : null;
+      _incomplete(await app.run(plan: spec));
+      expect(app.log.last.args, {'theme': 'light'});
+      spec['visual']['viewports'] = ['phone'];
+      expect(() => _plan(spec), throwsFormatException);
+    });
+    test('local state lists count toward the total sample budget', () {
+      final spec = plan(<String, dynamic>{
+        for (var i = 0; i < 5; i++)
+          'step $i': {
+            'anchor': 'result',
+            'states': ['largeText', 'simulatedKeyboard'],
+          },
+      });
+      spec['visual'].remove('states');
+      spec['cases'] = [
+        for (var i = 0; i < 5; i++)
+          {
+            'name': 'step $i',
+            'steps': [_check],
+          },
+      ];
+      expect(() => _plan(spec), throwsFormatException);
+      spec['visual']['checkpoints']['step 0'] = 'result';
+      spec['visual']['checkpoints']['step 1'] = 'result';
+      expect(_plan(spec).checkpoints, hasLength(5));
+    });
     test('reject invalid checkpoint coverage before any app calls', () async {
       final app = _Probe();
       for (final value in [
@@ -501,6 +550,25 @@ void main() {
         {'Missing': 'title'},
         {'List': ' '},
         {'List': 3},
+        {
+          'List': {'anchor': 'a'},
+        },
+        {
+          'List': {'anchor': 'a', 'states': null},
+        },
+        {
+          'List': {
+            'anchor': 'a',
+            'states': ['current'],
+          },
+        },
+        {
+          'List': {
+            'anchor': 'a',
+            'states': ['keyboardOpen'],
+            'other': 1,
+          },
+        },
       ]) {
         await expectLater(
           Future.sync(() => app.run(plan: plan(value))),

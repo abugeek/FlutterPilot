@@ -8,6 +8,44 @@ Map<String, dynamic> error(String timestamp, {String exception = 'Boom'}) => {
 
 void main() {
   group('errorsByReload', () {
+    test('an SDK cursor supersedes host timestamps in both directions', () {
+      final at = DateTime.utc(2026, 12, 22);
+      final prior = {
+        ...error('2027-01-01T00:00:00Z'),
+        'errorCursor': {'stream': 42, 'count': 18},
+      };
+      final first = {
+        ...error('2025-01-01T00:00:00Z'),
+        'errorCursor': {'stream': 42, 'count': 19},
+      };
+      final split = errorsByReload(
+        [prior, first],
+        at,
+        cursor: parseErrorCursor({'stream': 42, 'count': 18}),
+      );
+      expect(split.before, [prior]);
+      expect(split.since, [first]);
+    });
+    test('a new isolate, missing or malformed cursor cannot hide errors', () {
+      final entries = <Map<String, dynamic>>[
+        for (final cursor in [
+          null,
+          {'stream': 45, 'count': 1},
+          {'stream': 42, 'count': 0},
+          {'stream': 42, 'count': -2},
+          {'stream': 42, 'count': '1'},
+        ])
+          {...error('2025-01-01T00:00:00Z'), 'errorCursor': cursor},
+      ];
+      final split = errorsByReload(
+        entries,
+        DateTime.utc(2026, 12, 22),
+        cursor: (stream: 42, count: 18),
+      );
+      expect(split.since, entries);
+      expect(split.before, isEmpty);
+      expect(parseErrorCursor({'stream': 42, 'count': -1}), isNull);
+    });
     test('splits the list at the reload', () {
       final split = errorsByReload([
         error('2026-10-14T15:00:00.000Z'),

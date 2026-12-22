@@ -198,11 +198,32 @@ not recheck the value at every size.
   `"checkpoints":{"Open editor":"titleField"}` checks this intermediate
   case and keeps the normal final review. A retry phase is named with
   the suffix ` (retry)`. A restart checks the matching readback cases.
+* To check a different set of layouts for one case, use an object with
+  `anchor` and `states` in place of its marker string. The list replaces
+  the common states for that case, including on restart readback. A case
+  that needs a real keyboard cannot also request resized viewports.
+  The [Android plan](fixtures/category-android.json) uses this form so
+  only the text entry step requires a real keyboard.
+
+  ```json
+  {
+    "checkpoints": {
+      "Categories": "gridtile-0",
+      "Length": "LENGTH.meters",
+      "Convert 1500 meters": {
+        "anchor": "LENGTH.kilometers",
+        "states": ["keyboardOpen", "largeText"]
+      }
+    },
+    "states": ["largeText"]
+  }
+  ```
+
 * A selected case runs before its setup is undone. The final case owns
   visual pairs, explicit design rules and the learned style comparison.
   Selecting it performs that review once, before cleanup. A plan without
   checkpoints keeps the original behavior.
-* Limit the run to 12 total samples per process, including the final
+* Limit each attempt to 12 total samples per process, including the final
   review, and at most four per screen. Profile performance separately.
   With no `states`, the checkpoint checks the current layout. For less
   output set `preview` to false.
@@ -619,6 +640,46 @@ Use only trusted programs and an isolated app checkout. The optional
   previous content of a new file in an existing lib directory. Link traversal,
   paths outside lib, .g.dart and .freezed.dart files are rejected. Hot reload
   cannot apply native, asset or startup changes. Rebuild those separately.
+
+## Compare independent repairs
+
+When the behavior already works but a layout check fails, let a trusted
+builder propose alternatives for the **same original source**. Open the
+screen in a debug app with an active writer session. Use a plan that
+only asserts the existing UI and checkpoints every case. See the
+[ConverterNOW grid example](fixtures/category-repairs.json).
+
+```sh
+fp feature run category-repairs.json --team /trusted/team.json --apply --compare-repairs --repairs 2 --json
+```
+
+* A passing baseline finishes immediately. A comparison needs passing
+  behavioral assertions and a measured visual failure. Choose two or
+  three proposals. Navigation, taps, text entry, setup, implementation
+  and restarts are excluded. `--repeat-cases` cannot authorize them here.
+* Each builder request adds `candidate` (starting at 1), `candidateCount`
+  and `priorCandidates` to the baseline evidence. The adapter still returns
+  one ordinary `edits` array. FlutterPilot restores the original files and
+  hot reloads the same app between proposals. Use edits that can take
+  effect through hot reload. This does not restore app data or reset
+  in-memory state.
+* The same assertions, reviews, analysis and tests requested for the
+  run apply to each candidate. The measured phase, state, viewport,
+  text scale and keyboard insets must match. An increased issue count
+  in **any** category for a phase and state rules out a candidate, even
+  when other counts fell. Counts combine all viewports in that state.
+  A changed location or severity within one count can escape detection.
+  Review the previews, especially when a fix changes information density.
+* Among eligible patches the smallest total number of reported issues
+  wins. A tie keeps the earlier proposal. FlutterPilot reapplies the exact
+  winner and checks it again, including the selected reviews and tests.
+  If confirmation fails or no patch qualifies, it attempts rollback.
+  Incomplete observations stop the run. Inspect `comparison.candidates`,
+  `comparison.confirmation`, `comparison.selected` and any rollback result.
+* Two proposals can cost four verifications including baseline and
+  confirmation. Compare one screen first, then verify the selected edit
+  with a separate full flow on each target. See the
+  [two-emulator trial](android-field-trials.md#feature-checkpoints-and-repair-selection).
 
 ## Recover safely
 

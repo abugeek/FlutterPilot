@@ -165,6 +165,7 @@ Future<_Json> _reviewStates(
       'incomplete': result['incomplete'],
       'restored': review.restored,
       'measurements': ?samples,
+      'issues': ?review.issues,
       'compositionChecked': ?review.summary['compositionChecked'],
     });
     for (final finding in review.findings) {

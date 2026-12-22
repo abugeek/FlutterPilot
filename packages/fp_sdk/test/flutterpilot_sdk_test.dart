@@ -83,6 +83,41 @@ void main() {
       expect(snapshot.containsKey('recentLogs'), isTrue);
     });
 
+    test(
+      'error cursors survive buffer eviction and explicit clearing',
+      () async {
+        FlutterPilot.initialize();
+        ErrorInspector.clear();
+        addTearDown(ErrorInspector.clear);
+        final start = ErrorInspector.cursor;
+        await FlutterPilot.getPostActionState();
+        for (var i = 0; i < 13; i++) {
+          ErrorInspector.recordError('failure $i', null);
+        }
+        final snapshot = FlutterPilot.getAppSnapshot();
+        expect((snapshot['recentErrors'] as List).map((e) => e['exception']), [
+          for (var i = 8; i < 13; i++) 'failure $i',
+        ]);
+        expect(
+          ErrorInspector.errors.last['errorCursor'],
+          ErrorInspector.cursor,
+        );
+        expect(ErrorInspector.cursor['stream'], start['stream']);
+        expect(ErrorInspector.cursor['count'], start['count']! + 13);
+        expect((await FlutterPilot.getPostActionState())['newErrorCount'], 13);
+        ErrorInspector.recordError('latest', null);
+        final after = await FlutterPilot.getPostActionState();
+        expect(after['newErrorCount'], 1);
+        expect(after['lastError'], 'latest');
+        ErrorInspector.recordError('cleared', null);
+        ErrorInspector.clear();
+        expect((await FlutterPilot.getPostActionState())['newErrorCount'], 0);
+        ErrorInspector.recordError('again', null);
+        expect(ErrorInspector.cursor['count'], start['count']! + 16);
+        expect((await FlutterPilot.getPostActionState())['newErrorCount'], 1);
+      },
+    );
+
     test('getPostActionState returns concise post-action summary', () async {
       FlutterPilot.initialize();
       final state = await FlutterPilot.getPostActionState(
