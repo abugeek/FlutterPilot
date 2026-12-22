@@ -17,6 +17,10 @@ Start with the user task and an observable outcome. Inspect a related screen wit
 `audit_screen_health(designQuality: true, preview: true)`. Reuse the app's theme
 and components. Plan spacing, hierarchy, color and the primary action.
 Check approved scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+Use `designSpec.composition` for required relationships between visible keys,
+e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope a rule with
+`at` when it only applies to one requested viewport. Review suggested gaps
+and heading roles against the app before changing them.
 Use `hot_reload(review: true)` after edits or add `review: true` to
 `execute_action_chain` for a screenshot and audit. Inspect narrow widths,
 large text and failure states. Assert the outcome, fix and repeat. Use
@@ -48,6 +52,18 @@ implementation, surrounding padding, text style and fill. On older servers
 use `inspect_widget(key: "Edit profile", style: true)`. Trace those values to
 the shared component, theme or spacing tokens before adding a new style.
 Include the app's disabled, loading and error behavior where applicable.
+
+## Check the layout while the viewport is active
+
+Use `visual.designSpec.composition` for up to eight checks in the same audit.
+For example, with `"viewports":["phone","desktop"]`, use
+`{"check":"start","keys":["city","country"],"at":"phone"}` when the fields
+stack on phones and `{"check":"top","keys":["city","country"],"at":"desktop"}`
+when they sit side by side. Use `gapX` or `gapY` with `dp` in reading order.
+Use `maxWidth` with one key and `dp` for a constrained form. For `hierarchy`,
+put keys directly on two plain Text widgets, heading first. Without `at` the
+rule applies at every audited size. Use exact visible ValueKey strings.
+Fix the measured difference at the reported source and recheck all sizes.
 
 ## Prove the result
 

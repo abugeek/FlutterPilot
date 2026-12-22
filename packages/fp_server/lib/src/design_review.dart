@@ -1,3 +1,62 @@
+// Keep this validation in sync with fp_cli visual_review.dart. Both entry points must
+// reject invalid rules before a tool changes the app's viewport.
+void _validateComposition(Object? rules) {
+  if (rules is! List || rules.isEmpty || rules.length > 8) {
+    throw const FormatException('Specify 1–8 designSpec.composition rules.');
+  }
+  for (final rule in rules) {
+    if (rule is! Map ||
+        !rule.keys.every(const {'keys', 'check', 'dp', 'at'}.contains) ||
+        !const {
+          'start',
+          'top',
+          'gapX',
+          'gapY',
+          'maxWidth',
+          'hierarchy',
+        }.contains(rule['check'])) {
+      throw const FormatException(
+        'Use keys and a check of start, top, gapX, gapY, maxWidth or hierarchy.',
+      );
+    }
+    if (rule.containsKey('at') &&
+        (rule['at'] is! String || (rule['at'] as String).isEmpty)) {
+      throw const FormatException('Use an exact viewports entry for at.');
+    }
+    final keys = rule['keys'];
+    final check = rule['check'];
+    final count = check == 'maxWidth' ? 1 : 2;
+    if (keys is! List ||
+        keys.length != count ||
+        keys.toSet().length != count ||
+        keys.any(
+          (k) =>
+              k is! String ||
+              k.trim() != k ||
+              k.isEmpty ||
+              k.length > 160 ||
+              RegExp(r'[\x00-\x1f]').hasMatch(k),
+        )) {
+      throw FormatException(
+        '$check needs $count distinct explicit widget key(s).',
+      );
+    }
+    final dp = rule['dp'];
+    if (const {'gapX', 'gapY', 'maxWidth'}.contains(check)) {
+      if (dp is! num ||
+          !dp.isFinite ||
+          dp < 0 ||
+          (check == 'maxWidth' && dp == 0)) {
+        throw FormatException(
+          'Supply a finite nonnegative dp for $check and a positive maximum width.',
+        );
+      }
+    } else if (rule.containsKey('dp')) {
+      throw FormatException('$check does not take dp.');
+    }
+  }
+}
+
 /// Validate before any navigation or resize. Only explicit project rules
 /// are requirements. The Material/grid comparisons are review suggestions.
 Map<String, List<Object>> parseDesignSpec(Map spec) {
@@ -8,9 +67,14 @@ Map<String, List<Object>> parseDesignSpec(Map spec) {
   for (final entry in spec.entries) {
     final key = entry.key;
     final values = entry.value;
+    if (key == 'composition') {
+      _validateComposition(values);
+      normalized['composition'] = (values as List).cast<Object>();
+      continue;
+    }
     if (!const {'spacing', 'fontSizes', 'radii', 'colors'}.contains(key)) {
       throw FormatException(
-        'Unknown designSpec field "$key". Use spacing, fontSizes, radii or colors.',
+        'Unknown designSpec field "$key". Use spacing, fontSizes, radii, colors or composition.',
       );
     }
     if (values is! List || values.isEmpty || values.length > 128) {
@@ -40,7 +104,7 @@ Map<String, List<Object>> parseDesignSpec(Map spec) {
 }
 
 /// Missing measurements cannot establish agreement with a project rule.
-String? designCoverageIssue(Map data, Map? spec) {
+String? designCoverageIssue(Map data, Map? spec, {String? viewport}) {
   if (data['unavailable'] != null) return '${data['unavailable']}';
   final design = data['design'];
   if (design is! Map) {
@@ -52,14 +116,47 @@ String? designCoverageIssue(Map data, Map? spec) {
   if (spec != null) {
     final checked = (design['specChecked'] as List?) ?? const [];
     final values = (design['values'] as Map?) ?? const {};
+    final rules = spec['composition'];
+    if (rules is List) {
+      final rows = data['composition'];
+      if (rows is! List || rows.length != rules.length) {
+        return 'Missing composition measurements. Update fp_sdk and relaunch in debug mode.';
+      }
+      for (final (i, row) in rows.indexed) {
+        final at = rules[i]['at'];
+        if (at != null && at != viewport) continue;
+        if (row is! Map ||
+            row['rule'] != i + 1 ||
+            row['check'] != rules[i]['check'] ||
+            row['passed'] is! bool ||
+            row['actual'] is! String ||
+            row['expected'] is! String ||
+            row['reason'] != null) {
+          final reason = row is Map ? row['reason'] : null;
+          return 'Composition rule ${i + 1} incomplete. ${reason ?? "No valid measurement."}';
+        }
+      }
+    }
     final missing = spec.keys.where(
-      (k) => !checked.contains(k) || values[k] == null,
+      (k) => !checked.contains(k) || (k != 'composition' && values[k] == null),
     );
     if (missing.isNotEmpty) {
       return 'No measurements verified for ${missing.join(", ")}.';
     }
   }
   return null;
+}
+
+/// Preserve original rule numbers across layouts. A desktop-only control
+/// can legitimately be missing on a phone.
+Iterable<Map> compositionRows(Map data, Map? spec, String? viewport) sync* {
+  final rules = spec?['composition'];
+  final rows = data['composition'];
+  if (rules is! List || rows is! List) return;
+  for (final (i, rule) in rules.indexed) {
+    if (rule['at'] != null && rule['at'] != viewport) continue;
+    if (i < rows.length && rows[i] is Map) yield rows[i] as Map;
+  }
 }
 
 String designInventory(Map data) {

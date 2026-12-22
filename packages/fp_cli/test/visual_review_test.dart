@@ -104,6 +104,159 @@ class _Screen {
 }
 
 void main() {
+  const layoutPlan = <String, dynamic>{
+    'viewports': ['phone', '1180x800'],
+    'designSpec': {
+      'composition': [
+        {
+          'check': 'start',
+          'keys': ['meters', 'km'],
+          'at': 'phone',
+        },
+        {
+          'check': 'maxWidth',
+          'keys': ['km'],
+          'dp': 500,
+        },
+      ],
+    },
+  };
+  const width = {
+    'rule': 2,
+    'check': 'maxWidth',
+    'actual': '432dp',
+    'expected': '≤500dp',
+    'passed': true,
+  };
+  const rows = [
+    {
+      'viewport': '390x844',
+      'rule': 1,
+      'check': 'start',
+      'actual': '20dp',
+      'expected': '0dp',
+      'source': 'lib/fields.dart:18:2',
+      'passed': false,
+    },
+    {'viewport': '390x844', ...width},
+    {'viewport': '1180x800', ...width},
+  ];
+
+  test('a phone-only regression is actionable in one tool call', () async {
+    final screen = _Screen()
+      ..audit = _audit(
+        audited: 2,
+        counts: {'compositionErrors': 1, 'weakHierarchy': 1, 'unevenGaps': 2},
+        facts: {'composition': rows},
+      );
+    final review = await visualReview(layoutPlan, screen.call);
+    expect(screen.calls, ['audit_screen_health']);
+    expect(screen.arguments.single['designSpec'], layoutPlan['designSpec']);
+    expect(review['passed'], isFalse);
+    expect(review['incomplete'], isFalse);
+    expect(review['audit']['compositionChecked'], 3);
+    final issues = review['findings'] as List;
+    expect(issues.map((i) => i['severity']), ['error', 'advisory', 'advisory']);
+    expect(issues.first['location'], 'lib/fields.dart:18:2');
+    expect(issues.first['target'], 'km');
+    expect(issues.first['viewport'], '390x844');
+    expect(issues.first['actual'], '20dp');
+    expect(issues.first['expected'], '0dp');
+    screen.audit = _audit(
+      audited: 2,
+      counts: {'compositionErrors': 0, 'weakHierarchy': 1, 'unevenGaps': 2},
+      facts: {
+        'composition': [
+          {...rows.first, 'actual': '0dp', 'passed': true},
+          ...rows.skip(1),
+        ],
+      },
+    );
+    expect((await visualReview(layoutPlan, screen.call))['passed'], isTrue);
+  });
+
+  test(
+    'rejects missing, duplicate, wrong-width and inconsistent evidence',
+    () async {
+      for (final samples in [
+        null,
+        [rows.first, rows[1], rows[1]],
+        [
+          {...rows.first, 'viewport': '1180x800'},
+          ...rows.skip(1),
+        ],
+        [
+          {...rows.first, 'reason': 'missing'},
+          ...rows.skip(1),
+        ],
+        rows, // the structured count says zero
+      ]) {
+        final screen = _Screen()
+          ..audit = _audit(
+            audited: 2,
+            counts: {'compositionErrors': 0},
+            facts: {'composition': samples},
+          );
+        final review = await visualReview(layoutPlan, screen.call);
+        expect(review['incomplete'], isTrue);
+        expect(review['passed'], isFalse);
+      }
+    },
+  );
+
+  test(
+    'checks composition rules before an audit can resize anything',
+    () async {
+      final screen = _Screen();
+      for (final rule in [
+        {
+          'check': 'start',
+          'keys': ['a', 'a'],
+        },
+        {
+          'check': 'gapY',
+          'keys': ['a', 'b'],
+        },
+        {
+          'check': 'gapX',
+          'keys': ['a', 'b'],
+          'dp': -1,
+        },
+        {
+          'check': 'start',
+          'keys': ['a', 'b'],
+          'at': 'desktop',
+        },
+        {
+          'check': 'maxWidth',
+          'keys': ['a'],
+          'dp': 0,
+        },
+        {
+          'check': 'hierarchy',
+          'keys': ['a', 'b'],
+          'dp': 2,
+        },
+        {
+          'check': 'top',
+          'keys': ['a', 'b'],
+          'extra': 0,
+        },
+      ]) {
+        await expectLater(
+          visualReview({
+            'viewports': ['phone'],
+            'designSpec': {
+              'composition': [rule],
+            },
+          }, screen.call),
+          throwsFormatException,
+        );
+      }
+      expect(screen.calls, isEmpty);
+    },
+  );
+
   test('finds nearby approved values without mutating the input scale', () async {
     final screen = _Screen()
       ..audit = {

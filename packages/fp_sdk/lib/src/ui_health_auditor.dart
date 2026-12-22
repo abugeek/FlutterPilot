@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import 'design_token_auditor.dart';
 import 'error_inspector.dart';
+import 'hit_test_utils.dart';
 import 'navigation_tracker.dart';
 import 'source_locator.dart';
 import 'widget_inspector.dart';
@@ -50,6 +51,7 @@ class UiHealthAuditor {
     final seenParagraphs = <RenderParagraph>{};
 
     void visit(Element element) {
+      if (HitTestUtils.isRouteBelowTop(element.widget)) return;
       final ro = element.renderObject;
       // Row, DefaultTextStyle, etc. can share one RenderFlex; report it once,
       // named after the Flex widget that owns it.

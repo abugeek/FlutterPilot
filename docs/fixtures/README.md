@@ -21,6 +21,13 @@ uses the repository's [end-to-end fixture app](../../packages/fp_server/tool/e2e
 with the Dio plugin. Both files accept edits to match your own app.
 `fp session fixture -` reads JSON from stdin.
 
+For the responsive Length grid, open the same page in a resizable desktop
+build and run `fp feature run /path/to/FlutterPilot/docs/fixtures/length-composition.json --json`
+from the app directory with a writer session. This [feature plan](length-composition.json)
+checks alignment on phones and field widths on desktop. See the
+[layout checks](../feature-workflow.md#check-relationships-across-layouts)
+for how to adapt it.
+
 Each named case has `steps` in the `execute_action_chain` format. End
 every phase with `assert_widget`. Add optional setup and a `retry` object
 with its own setup and steps. A retry runs once, after the first phase's

@@ -163,6 +163,61 @@ render. For phone widths on Windows, resize a desktop app that permits them.
   Run reports live under `.dart_tool/flutterpilot/features/`. They can include
   app text, errors, source locations and reviewer feedback. Keep them private.
 
+### Check relationships across layouts
+
+When two fields stack on a phone and sit side by side on a desktop, test
+their leading edges on the phone and their top edges on the desktop. Add
+the following `visual` object to a feature plan, or send its contents to
+`audit_screen_health`. Each rule runs inside the existing layout audit, before
+the original window is restored.
+
+```json
+{
+  "visual": {
+    "viewports": ["phone", "desktop"],
+    "designSpec": {
+      "composition": [
+        {"check":"start", "keys":["city","country"], "at":"phone"},
+        {"check":"gapY", "keys":["city","country"], "dp":12, "at":"phone"},
+        {"check":"top", "keys":["city","country"], "at":"desktop"},
+        {"check":"gapX", "keys":["city","country"], "dp":16, "at":"desktop"},
+        {"check":"maxWidth", "keys":["addressForm"], "dp":720},
+        {"check":"hierarchy", "keys":["formTitle","instructions"]}
+      ]
+    }
+  }
+}
+```
+
+Supply 1–8 rules. Use visible, unique `ValueKey<String>` values on widgets
+created in the app. `at` must match an entry in `viewports` exactly. Omit
+it to check every audited size, including the current size on a phone.
+Choose keys available at the end of the cases and again after any requested
+restart. See the [ConverterNOW example](fixtures/length-composition.json).
+
+| Check | Measurement |
+| --- | --- |
+| `start`, `top` | Signed difference between box edges. Start uses the right edge in RTL. |
+| `gapX`, `gapY` | Space between the boxes in reading order or from top to bottom. A negative gap indicates overlap along that axis. |
+| `maxWidth` | Upper bound for one rendered box. |
+| `hierarchy` | Two plain Text widgets, heading first. Require a larger scaled font or equal scaled size with heavier weight. |
+
+Geometry uses global logical coordinates and allows half a dp of rounding.
+Measure the widget whose **box** matters. A full-width Text box can contain
+centered glyphs. Text emphasis uses Flutter text scaling and the resolved
+weight. Custom painting and visual effects can change perceived emphasis.
+
+The structured report supplies `compositionErrors` in `findings` and up to
+32 measurements in `composition`. A missing, duplicate or hidden target, an
+unmeasurable style or an SDK without rule support makes the review incomplete.
+A measured violation blocks the feature and gives the builder its rule,
+keys, viewport, source when available, actual value and expectation.
+
+Without explicit rules, design review still flags a semantic header that
+has no more type emphasis than the next aligned paragraph. It also looks for
+one small gap outlier among at least five repeated siblings. Both suggestions
+are advisory. Check grouping, color and the local theme before applying them.
+
 ## Reuse project knowledge
 
 ```sh

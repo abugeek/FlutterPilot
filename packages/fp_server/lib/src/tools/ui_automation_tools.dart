@@ -1497,6 +1497,30 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               for (final name in ['spacing', 'fontSizes', 'radii'])
                 name: JsonSchema.array(items: JsonSchema.number()),
               'colors': JsonSchema.array(items: JsonSchema.string()),
+              'composition': JsonSchema.array(
+                description:
+                    'Two keys in reading order. hierarchy takes heading then body. Supply dp for gaps or maxWidth (one key).',
+                items: JsonSchema.object(
+                  properties: {
+                    'check': JsonSchema.string(
+                      enumValues: [
+                        'start',
+                        'top',
+                        'hierarchy',
+                        'gapX',
+                        'gapY',
+                        'maxWidth',
+                      ],
+                    ),
+                    'keys': JsonSchema.array(items: JsonSchema.string()),
+                    'dp': JsonSchema.number(),
+                    'at': JsonSchema.string(
+                      description: 'Only at this viewports entry.',
+                    ),
+                  },
+                  required: ['check', 'keys'],
+                ),
+              ),
             },
           ),
           'preview': JsonSchema.boolean(
@@ -1547,6 +1571,26 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             reason: message,
           ),
         );
+        Map<String, List<Object>>? spec;
+        try {
+          if (p.containsKey('designSpec')) {
+            if (p['designSpec'] is! Map) {
+              return invalid('Use a designSpec object.');
+            }
+            spec = parseDesignSpec(p['designSpec'] as Map);
+            for (final rule
+                in spec['composition']?.whereType<Map>() ?? const <Map>[]) {
+              if (rule['at'] != null && !viewports.contains(rule['at'])) {
+                return invalid(
+                  'Composition at must match a requested viewport.',
+                );
+              }
+            }
+          }
+        } on FormatException catch (err) {
+          return invalid(err.message);
+        }
+        final composition = <Map<String, dynamic>>[];
         BreakpointPlan? plan;
         final observations = <Map<String, dynamic>>[];
         if (p['breakpoints'] case final Map options) {
@@ -1607,14 +1651,6 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           return invalid(
             'Run keyboardInset or category tokens separately on the current screen.',
           );
-        }
-        Map<String, List<Object>>? spec;
-        try {
-          if (p['designSpec'] is Map) {
-            spec = parseDesignSpec(p['designSpec'] as Map);
-          }
-        } on FormatException catch (err) {
-          return invalid(err.message);
         }
         final auditParams = {
           if (designQuality) 'designQuality': 'true',
@@ -1722,7 +1758,11 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
         // One screen's findings; a sweep shows fewer per kind and leaves
         // out the reading order.
-        String report(Map<String, dynamic> data, {required bool sweep}) {
+        String report(
+          Map<String, dynamic> data, {
+          required bool sweep,
+          String? at,
+        }) {
           final max = sweep ? 5 : 12;
 
           List<dynamic> list(String key) =>
@@ -1827,7 +1867,40 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 (c) =>
                     "Text ${c['source'] ?? ''} intersects FloatingActionButton ${c['target'] ?? ''} by ${c['details']}",
               );
-              final issue = designCoverageIssue(data, spec);
+              if (spec?['composition'] != null) {
+                final rows = compositionRows(data, spec, at);
+                final viewport = (data['window'] ?? 'unknown')
+                    .toString()
+                    .split(' ')
+                    .first;
+                for (final row in rows.take(8)) {
+                  if (row['rule'] is! int || row['check'] is! String) continue;
+                  if (composition.length < 32) {
+                    composition.add({
+                      'viewport': viewport,
+                      'rule': row['rule'],
+                      'check': row['check'],
+                      if (row['passed'] is bool) 'passed': row['passed'],
+                      for (final field in [
+                        'source',
+                        'reference',
+                        'actual',
+                        'expected',
+                        'reason',
+                      ])
+                        if (row[field] is String)
+                          field: Redaction.text(row[field]),
+                    });
+                  }
+                }
+                section(
+                  'Composition violations',
+                  rows.where((row) => row['passed'] == false).toList(),
+                  (row) =>
+                      "Rule ${row['rule']} ${row['check']} ${row['source'] ?? ''} measured ${row['actual']}, expected ${row['expected']}",
+                );
+              }
+              final issue = designCoverageIssue(data, spec, viewport: at);
               if (issue != null) {
                 gaps.add(issue);
                 buffer.writeln('Design review incomplete. $issue');
@@ -1854,6 +1927,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 design?['mismatches'] as List? ?? const [],
                 design?['mismatchCount'] as int? ?? 0,
               );
+              for (final entry in const {
+                'weakHierarchy': 'Weak heading emphasis (review)',
+                'unevenGaps': 'Uneven gaps between peers (review)',
+              }.entries) {
+                final rows = data[entry.key] as List? ?? const [];
+                designRows(entry.value, rows, rows.length);
+              }
               designRows(
                 'Spacing off the 4dp grid (review)',
                 data['spacingGridIssues'] as List? ?? const [],
@@ -1923,7 +2003,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
         // The counts the structured result carries: one screen's findings by
         // category, and the same read across a sweep.
-        Map<String, int> screenFindings(Map<String, dynamic> data) {
+        Map<String, int> screenFindings(
+          Map<String, dynamic> data, {
+          String? at,
+        }) {
           int n(String key) => ((data[key] as List?) ?? const []).length;
           return {
             'overflows': n('overflows'),
@@ -1936,8 +2019,16 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'clippedElements',
               'clippedText',
               'coveredText',
+              'unevenGaps',
+              'weakHierarchy',
             ])
               if (data.containsKey(key)) key: n(key),
+            if (data['composition'] is List)
+              'compositionErrors': compositionRows(
+                data,
+                spec,
+                at,
+              ).where((row) => row['passed'] == false).length,
             if (data.containsKey('spacingGridIssues'))
               'offGridSpacing':
                   data['spacingGridIssueCount'] ?? n('spacingGridIssues'),
@@ -2331,7 +2422,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 }
                 audited++;
                 final data = res.data ?? const <String, dynamic>{};
-                addFindings(totals, screenFindings(data));
+                addFindings(totals, screenFindings(data, at: vp));
                 final ov = (data['overflows'] as List?) ?? const [];
                 final actual = data['window']?.toString().split(' ').first;
                 final exact = actual == dim && !osResized.failed;
@@ -2380,7 +2471,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 );
                 // Every finding, not just overflows: the matrix used to count
                 // low contrast or small targets and still print "PASS".
-                final findings = report(data, sweep: true);
+                final findings = report(data, sweep: true, at: vp);
                 final clean = findings.startsWith('No ') && exact;
                 matrixBuffer.writeln(
                   clean
@@ -2476,6 +2567,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 restored: restored,
                 incomplete: incomplete,
                 loading: false,
+                composition: composition,
                 reason: gaps.isEmpty ? null : gaps.join(' '),
                 status: incomplete
                     ? (audited == 0 ? 'unavailable' : 'partial')
@@ -2531,6 +2623,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               restored: true,
               incomplete: gaps.isNotEmpty,
               loading: false,
+              composition: composition,
               status: gaps.isNotEmpty ? 'partial' : 'ok',
               reason: gaps.isEmpty ? null : gaps.join(' '),
             ),
@@ -2662,6 +2755,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             audited: audited,
             failed: failed,
             skipped: totalSkipped,
+            composition: composition,
             findings: totals,
             restored: restored,
             incomplete: incomplete,

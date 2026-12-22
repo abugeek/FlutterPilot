@@ -5,6 +5,50 @@ import 'package:mcp_dart/mcp_dart.dart' show TextContent;
 import 'package:test/test.dart';
 
 void main() {
+  test('scope applies to both evidence and missing-key checks', () {
+    final spec = parseDesignSpec({
+      'composition': [
+        {
+          'check': 'top',
+          'keys': ['a', 'b'],
+          'at': 'desktop',
+        },
+        {
+          'check': 'maxWidth',
+          'keys': ['c'],
+          'dp': 300,
+        },
+      ],
+    });
+    final data = {
+      'design': {
+        'widgets': 3,
+        'specChecked': ['composition'],
+      },
+      'composition': [
+        {'rule': 1, 'check': 'top', 'reason': 'no visible match'},
+        {
+          'rule': 2,
+          'check': 'maxWidth',
+          'actual': '296dp',
+          'expected': '≤300dp',
+          'passed': true,
+        },
+      ],
+    };
+    expect(designCoverageIssue(data, spec, viewport: 'phone'), isNull);
+    expect(compositionRows(data, spec, 'phone').single['rule'], 2);
+    expect(
+      designCoverageIssue(data, spec, viewport: 'desktop'),
+      contains('no visible match'),
+    );
+    expect(compositionRows(data, spec, 'desktop'), hasLength(2));
+    expect(
+      designCoverageIssue({'design': data['design']}, spec),
+      contains('Update fp_sdk'),
+    );
+  });
+
   test('normalizes RGB, ARGB, fractional sizes and duplicate tokens', () {
     expect(
       parseDesignSpec({
@@ -39,6 +83,50 @@ void main() {
       },
       {
         'spacing': [double.nan],
+      },
+      {'composition': []},
+      {
+        'composition': [
+          {
+            'check': 'start',
+            'keys': ['a', 'a'],
+          },
+        ],
+      },
+      {
+        'composition': [
+          {
+            'check': 'gapX',
+            'keys': ['a', 'b'],
+          },
+        ],
+      },
+      {
+        'composition': [
+          {
+            'check': 'gapY',
+            'keys': ['a', 'b'],
+            'dp': -1,
+          },
+        ],
+      },
+      {
+        'composition': [
+          {
+            'check': 'hierarchy',
+            'keys': ['a', 'b'],
+            'dp': 0,
+          },
+        ],
+      },
+      {
+        'composition': [
+          {
+            'check': 'maxWidth',
+            'keys': ['a'],
+            'dp': 0,
+          },
+        ],
       },
       {'radii': []},
       {'radii': 'all'},
@@ -109,6 +197,9 @@ void main() {
       'crampedScrollables': 6,
       'coveredText': 7,
       'designMismatches': 8,
+      'compositionErrors': 9,
+      'weakHierarchy': 10,
+      'unevenGaps': 11,
     };
     final result = auditVerdict(
       requested: 0,
@@ -117,6 +208,16 @@ void main() {
       failed: 0,
       skipped: 0,
       findings: counts,
+      composition: [
+        {
+          'rule': 1,
+          'check': 'gapY',
+          'viewport': '390x810',
+          'passed': false,
+          'actual': '4dp',
+          'expected': '8dp',
+        },
+      ],
       restored: true,
       incomplete: false,
       loading: false,
@@ -145,6 +246,18 @@ void main() {
         'routes': ['/'],
       },
       {'designQuality': true, 'keyboardInset': 280},
+      {
+        'viewports': ['phone'],
+        'designSpec': {
+          'composition': [
+            {
+              'check': 'top',
+              'keys': ['a', 'b'],
+              'at': 'desktop',
+            },
+          ],
+        },
+      },
       {
         'designSpec': {
           'spacing': [-1],

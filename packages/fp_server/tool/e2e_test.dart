@@ -730,12 +730,21 @@ Future<void> main(List<String> args) async {
         {
           'designSpec': {
             'spacing': [6, 18],
+            'composition': [
+              {
+                'check': 'maxWidth',
+                'keys': ['taskRow'],
+                'dp': 1,
+              },
+            ],
           },
           'preview': true,
         },
         [
           'Outside designSpec',
           'padding 12',
+          'Composition violations',
+          'Rule 1 maxWidth',
           'lib/main.dart:',
           'Type sp/weight',
         ],

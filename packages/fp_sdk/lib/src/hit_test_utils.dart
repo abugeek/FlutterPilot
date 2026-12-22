@@ -2,9 +2,24 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'soft_keyboard.dart';
+import 'type_names.dart';
 
 /// Utilities for verifying widget hittability and occlusion.
 class HitTestUtils {
+  /// The marker every route puts around its page; `isCurrent` is false
+  /// once another route (a dialog, a sheet, a pushed page) is on top.
+  static bool isRouteBelowTop(Widget widget) {
+    if (widget is! InheritedWidget ||
+        typeNameOf(widget) != '_ModalScopeStatus') {
+      return false;
+    }
+    try {
+      return (widget as dynamic).isCurrent == false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static bool _hidden(RenderObject node) =>
       (node is RenderOpacity && node.opacity == 0) ||
       (node is RenderAnimatedOpacity && node.opacity.value == 0) ||

@@ -38,6 +38,18 @@ use `inspect_widget(key: "Edit profile", style: true)`. Trace those values to
 the shared component, theme or spacing tokens before adding a new style.
 Include the app's disabled, loading and error behavior where applicable.
 
+## Check the layout while the viewport is active
+
+Use `visual.designSpec.composition` for up to eight checks in the same audit.
+For example, with `"viewports":["phone","desktop"]`, use
+`{"check":"start","keys":["city","country"],"at":"phone"}` when the fields
+stack on phones and `{"check":"top","keys":["city","country"],"at":"desktop"}`
+when they sit side by side. Use `gapX` or `gapY` with `dp` in reading order.
+Use `maxWidth` with one key and `dp` for a constrained form. For `hierarchy`,
+put keys directly on two plain Text widgets, heading first. Without `at` the
+rule applies at every audited size. Use exact visible ValueKey strings.
+Fix the measured difference at the reported source and recheck all sizes.
+
 ## Prove the result
 
 For example, to check that a change survives reopening a form, start

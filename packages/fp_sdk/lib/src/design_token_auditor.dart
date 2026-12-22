@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter/rendering.dart';
 
+import 'composition_auditor.dart';
 import 'hit_test_utils.dart';
 import 'source_locator.dart';
 
@@ -11,6 +12,9 @@ class DesignTokenAuditor {
   DesignTokenAuditor({this.spec = const {}});
 
   final Map<String, dynamic> spec;
+  late final _composition = CompositionAuditor(
+    spec['composition'] as List? ?? const [],
+  );
   final _colors = <Map<String, dynamic>>[];
   final _radii = <Map<String, dynamic>>[];
   final _spacing = <String, Map<String, dynamic>>{};
@@ -28,6 +32,7 @@ class DesignTokenAuditor {
   static Map<String, dynamic> audit() {
     final auditor = DesignTokenAuditor();
     void visit(Element element) {
+      if (HitTestUtils.isRouteBelowTop(element.widget)) return;
       auditor.observe(element);
       element.debugVisitOnstageChildren(visit);
     }
@@ -44,6 +49,7 @@ class DesignTokenAuditor {
     final widget = element.widget;
     if (!debugIsWidgetLocalCreation(widget)) return;
     _appWidgets++;
+    _composition.observe(element);
     final type = widget.runtimeType.toString();
     String? source;
     String? at() => source ??= SourceLocator.locationOf(element);
@@ -300,6 +306,7 @@ class DesignTokenAuditor {
     }
 
     return {
+      ..._composition.result(),
       'checked': _checked,
       'coveredText': _coveredText(),
       'unthemedColors': _colors,

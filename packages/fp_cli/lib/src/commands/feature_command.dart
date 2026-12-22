@@ -304,7 +304,10 @@ class FeatureCommand extends Command<void> {
               'artifacts': ?fresh['visual']?['artifacts'],
             },
           if (evidence?['visual']?['findings'] case final List findings)
-            'findings': findings.take(5).toList(),
+            'findings': [
+              ...findings.where((e) => e['severity'] != 'advisory'),
+              ...findings.where((e) => e['severity'] == 'advisory'),
+            ].take(5).toList(),
           'artifacts': ?evidence?['visual']?['artifacts'],
           'performance': ?evidence?['performance'],
           'quality': ?last?['quality'],

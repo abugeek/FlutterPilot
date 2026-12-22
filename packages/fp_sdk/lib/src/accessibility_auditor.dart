@@ -10,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'ai_overlay_manager.dart';
+import 'hit_test_utils.dart';
 import 'screen_capture.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
@@ -256,7 +257,7 @@ class AccessibilityAuditor {
       if (_isDisabledControl(element.widget)) return;
       // A page under a dialog or sheet is dimmed by the barrier on purpose
       // and cannot be read or used until that closes.
-      if (_isRouteBelowTop(element.widget)) return;
+      if (HitTestUtils.isRouteBelowTop(element.widget)) return;
       final ro = element.renderObject;
       if (element is RenderObjectElement &&
           ro is RenderParagraph &&
@@ -362,17 +363,6 @@ class AccessibilityAuditor {
 
     WidgetsBinding.instance.rootElement?.debugVisitOnstageChildren(visit);
     return corners;
-  }
-
-  /// The marker every route puts around its page; `isCurrent` is false
-  /// once another route (a dialog, a sheet, a pushed page) is on top.
-  static bool _isRouteBelowTop(Widget widget) {
-    if (typeNameOf(widget) != '_ModalScopeStatus') return false;
-    try {
-      return (widget as dynamic).isCurrent == false;
-    } catch (_) {
-      return false;
-    }
   }
 
   static bool _isDisabledControl(Widget widget) {

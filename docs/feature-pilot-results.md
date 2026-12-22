@@ -120,6 +120,44 @@ when present allowed 14 consecutive preflight checks to agree. A competing
 client was denied the writer. See [session ownership](session-workflows.md)
 when upgrading a running session.
 
+## Responsive design checks on the diagnostic build
+
+On December 22 we tested the [length layout plan](fixtures/length-composition.json)
+on the same instrumented Windows app. Start on Length in English at default
+text scale with the original unit order. The plan checks 1500 m → 1.5 km,
+then runs six geometry checks across three real window sizes. The fields
+stack at 390×810 and 520×810. At 1180×800 the grid places them in different
+columns, so leading-edge alignment applies only at the smaller sizes.
+The 500 dp width cap is a test constraint for this run.
+
+A local scripted builder inserted 20 dp before the kilometers field only
+below 450 dp. The first run isolated the violation at 390×810 and reported
+`lib/utils/utils_widgets.dart:106:20`. The adapter required the correct
+width, source, target and 20 dp versus 0 dp evidence before undoing its
+edit. Verification passed on the second attempt. Both passes took 7.548 s
+together, with three previews per pass. The original file digest and window
+size matched afterwards. This tests evidence delivery and replay. It does
+not measure a model's ability to choose a fix.
+
+In the Android 11 emulator (2 GB AVD, 360×752 logical pixels), saving
+7830 m showed 7.83 km in the history dialog. The result text measured
+16 dp at weight 500, the input 16 dp at 400, the gap between the two boxes
+including the arrow 38 dp and the restore row 268 dp wide. Reversing the
+hierarchy and requiring a 36 dp gap produced two violations. Checking the
+meters field on the covered page exposed a visibility bug. After the fix,
+that request reported incomplete coverage and the visible row passed again.
+
+| Warm Android audit | Median | p95 | Median compact shell response |
+| --- | ---: | ---: | ---: |
+| Design review | 59 ms | 65 ms | 1,893 bytes |
+| Same review plus three composition rules | 61 ms | 70 ms | 2,590 bytes |
+
+These are observed session timings in a debug build without previews.
+We alternated the order, discarded two warm-up pairs and kept 30 pairs.
+The nearest-rank p95 is sample 29 of 30. Response bytes are UTF-8 after
+compact JSON serialization in PowerShell. They are not model token counts.
+Neither the emulator nor this short run establishes release performance.
+
 ## Other live checks
 
 * In a separate test with **scripted** local adapters on ConverterNOW, the
@@ -134,6 +172,13 @@ when upgrading a running session.
 * On [Notive](https://github.com/crindalwalt/project_notive/tree/8423e8d7c877bbca374ff9f0a36dc65b3859f95f)
   the document title check passed. The audit reported two overflow observations,
   including a header extending 79 px to the right, and five missing names.
+
+We repeated both checks with the new heading and gap suggestions enabled on
+Windows at 390×810 and 1100×800. Notive starts in the sidebar, so the
+initial title assertion failed until we opened the saved Apollo draft.
+Both behavioral checks then passed. All finding counts matched the previous
+reports, including the 79 px Notive overflow. Neither screen triggered the
+two new suggestions. These samples cover only those two screens.
 
 The last two checks used instrumented lab builds. Counts can include the same
 issue at more than one width. Streak and Notive ran on Windows. Profile

@@ -30,6 +30,65 @@ void _require(bool condition, String message) {
   if (!condition) throw FormatException(message);
 }
 
+// Keep this validation in sync with fp_server design_review.dart. Both entry points must
+// reject invalid rules before a tool changes the app's viewport.
+void _validateComposition(Object? rules) {
+  if (rules is! List || rules.isEmpty || rules.length > 8) {
+    throw const FormatException('Specify 1–8 designSpec.composition rules.');
+  }
+  for (final rule in rules) {
+    if (rule is! Map ||
+        !rule.keys.every(const {'keys', 'check', 'dp', 'at'}.contains) ||
+        !const {
+          'start',
+          'top',
+          'gapX',
+          'gapY',
+          'maxWidth',
+          'hierarchy',
+        }.contains(rule['check'])) {
+      throw const FormatException(
+        'Use keys and a check of start, top, gapX, gapY, maxWidth or hierarchy.',
+      );
+    }
+    if (rule.containsKey('at') &&
+        (rule['at'] is! String || (rule['at'] as String).isEmpty)) {
+      throw const FormatException('Use an exact viewports entry for at.');
+    }
+    final keys = rule['keys'];
+    final check = rule['check'];
+    final count = check == 'maxWidth' ? 1 : 2;
+    if (keys is! List ||
+        keys.length != count ||
+        keys.toSet().length != count ||
+        keys.any(
+          (k) =>
+              k is! String ||
+              k.trim() != k ||
+              k.isEmpty ||
+              k.length > 160 ||
+              RegExp(r'[\x00-\x1f]').hasMatch(k),
+        )) {
+      throw FormatException(
+        '$check needs $count distinct explicit widget key(s).',
+      );
+    }
+    final dp = rule['dp'];
+    if (const {'gapX', 'gapY', 'maxWidth'}.contains(check)) {
+      if (dp is! num ||
+          !dp.isFinite ||
+          dp < 0 ||
+          (check == 'maxWidth' && dp == 0)) {
+        throw FormatException(
+          'Supply a finite nonnegative dp for $check and a positive maximum width.',
+        );
+      }
+    } else if (rule.containsKey('dp')) {
+      throw FormatException('$check does not take dp.');
+    }
+  }
+}
+
 /// Validate the entire review before a tool can resize the running application.
 void validateVisualReview(_Json spec) {
   _require(
@@ -65,9 +124,21 @@ void validateVisualReview(_Json spec) {
       throw const FormatException('designSpec must contain approved values.');
     }
     for (final MapEntry(:key, :value) in rules.entries) {
+      if (key == 'composition') {
+        _validateComposition(value);
+        for (final rule in value as List) {
+          if (rule['at'] != null &&
+              (spec['viewports'] as List?)?.contains(rule['at']) != true) {
+            throw const FormatException(
+              'Composition at must match a requested viewport.',
+            );
+          }
+        }
+        continue;
+      }
       _require(
         const {'spacing', 'fontSizes', 'radii', 'colors'}.contains(key),
-        'Use spacing, fontSizes, radii or colors in designSpec.',
+        'Use spacing, fontSizes, radii, colors or composition in designSpec.',
       );
       _require(
         value is List &&
@@ -147,6 +218,18 @@ const _auditHints = {
     'Controls without a label',
     'Add a localized tooltip or semantic label describing the action.',
   ),
+  'compositionErrors': (
+    'Composition violations',
+    'Compare the measured layout with the requested composition rules.',
+  ),
+  'weakHierarchy': (
+    'Weak heading emphasis',
+    'Compare the header with the app’s other section titles. Check whether color or whitespace already distinguishes it.',
+  ),
+  'unevenGaps': (
+    'Uneven gaps between peers',
+    'Check for an intentional group boundary before matching the neighboring gap.',
+  ),
   'designMismatches': (
     'Outside designSpec',
     'Choose the nearest approved token for this role in designSpec.',
@@ -176,7 +259,23 @@ const _auditHints = {
     'Check whether the color is a deliberate brand exception.',
   ),
 };
+const _compositionAdvice = {
+  'start':
+      'Match the directional padding of the reference. Check the nearest constrained parent.',
+  'top':
+      'Align the top edges. Check Row crossAxisAlignment and vertical padding.',
+  'gapX':
+      'Measure the horizontal space in reading order. Check padding on both children and Row.spacing.',
+  'gapY':
+      'Check both vertical insets and Column.spacing. Avoid stacking duplicate padding.',
+  'maxWidth':
+      'Use the project content width constraint and allow the child to shrink on phones.',
+  'hierarchy':
+      'Reuse the app’s heading TextTheme role. Check inherited styles and text scaling.',
+};
 const _advisory = {
+  'weakHierarchy',
+  'unevenGaps',
   'readingOrderJumps',
   'clippedText',
   'coveredText',
@@ -453,9 +552,18 @@ class _Review {
       );
       return;
     }
+    final rules = spec['designSpec']?['composition'];
+    if (rules is List) {
+      checkComposition(
+        rules,
+        spec['viewports'] as List?,
+        facts['composition'],
+        counts['compositionErrors'],
+      );
+    }
     final examples = _examples(reply['text'] is String ? reply['text'] : '');
     for (final MapEntry(:key, :value) in counts.entries) {
-      if (value == 0) continue;
+      if (value == 0 || (key == 'compositionErrors' && rules != null)) continue;
       final example = examples[key];
       findings.add({
         'severity': _advisory.contains(key) ? 'advisory' : 'error',
@@ -466,6 +574,77 @@ class _Review {
         ..._details(key, example, spec['designSpec']),
         'advice': _auditHints[key]!.$2,
       });
+    }
+  }
+
+  // A server that ignored a new rule, skipped a viewport, or sent duplicate
+  // samples cannot certify a clean layout, even if other counts are zero.
+  void checkComposition(List rules, List? views, dynamic rows, dynamic errors) {
+    final expected = rules.fold<int>(
+      0,
+      (n, rule) => n + (rule['at'] != null ? 1 : views?.length ?? 1),
+    );
+    final sizes = views == null
+        ? null
+        : {for (final v in views) _presets[v] ?? v};
+    final seen = <(String, int)>{};
+    var failed = 0;
+    if (rows is List && rows.length == expected) {
+      for (final row in rows) {
+        if (row is! Map) continue;
+        final index = row['rule'];
+        final view = row['viewport'];
+        if (index is! int ||
+            index < 1 ||
+            index > rules.length ||
+            view is! String ||
+            !_dimensions.hasMatch(view) ||
+            (sizes != null && !sizes.contains(view)))
+          continue;
+        final rule = rules[index - 1];
+        final check = rule['check'];
+        final at = rule['at'];
+        if ((at != null && (_presets[at] ?? at) != view) ||
+            row['check'] != check ||
+            row['passed'] is! bool ||
+            row['reason'] != null ||
+            !['actual', 'expected'].every(
+              (key) =>
+                  row[key] is String &&
+                  (row[key] as String).trim().isNotEmpty &&
+                  (row[key] as String).length <= 160,
+            ) ||
+            !seen.add((view, index)))
+          continue;
+        if (row['passed'] == true) continue;
+        failed++;
+        final keys = rule['keys'] as List;
+        final heading = check == 'hierarchy';
+        findings.add({
+          'severity': 'error',
+          'kind': check,
+          'viewport': view,
+          'rule': index,
+          'target': heading ? keys.first : keys.last,
+          if (keys.length == 2) 'reference': heading ? keys.last : keys.first,
+          for (final pair in [
+            ('location', heading ? 'reference' : 'source'),
+            ('referenceLocation', heading ? 'source' : 'reference'),
+          ])
+            if (row[pair.$2] is String) pair.$1: _short(row[pair.$2]),
+          'actual': row['actual'],
+          'expected': row['expected'],
+          'advice': _compositionAdvice[check],
+        });
+      }
+    }
+    summary['compositionChecked'] = seen.length;
+    if (seen.length != expected || errors != failed) {
+      missing(
+        'composition',
+        'Check exact visible keys and SDK versions. Each rule needs one result per applicable viewport.',
+        {'measured': seen.length, 'expected': expected},
+      );
     }
   }
 
