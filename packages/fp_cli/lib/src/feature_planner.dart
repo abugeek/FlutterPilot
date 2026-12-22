@@ -135,7 +135,11 @@ Future<FeaturePlan> generatePlan(
   });
   final focus = brief['focus'] as String?;
   final before = sourceRevision(store.root);
-  final intelligence = await projectIntelligence(store.root, focus: focus);
+  final intelligence = await projectIntelligence(
+    store.root,
+    focus: focus,
+    designSpec: brief['visual']?['designSpec'],
+  );
   final design = !useDesignMemory
       ? ProjectDesign(focus)
       : DesignMemory(

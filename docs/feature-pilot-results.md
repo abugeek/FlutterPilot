@@ -980,3 +980,96 @@ JSON object without a trailing newline.
 The one new warning cost 274 bytes. The check adds no model call or
 MCP tool. Any savings from avoiding a failed build or a repair turn
 remain unmeasured.
+
+## Learning from nearby screens
+
+[Local design examples](feature-workflow.md#find-local-design-examples)
+use the same lexical scan as `fp feature context`. We compared the CLI
+at `bf8037a` with the updated build. We used the same four public
+checkouts as the draft controls above.
+
+### A new section in Notive
+
+In `lib/widgets/dialogs/create_folder_dialog.dart`, three columns began
+with the same explicit label typography (14 sp, weight 500) followed by
+8 dp of vertical space. The CLI cited lines 214 and 220. On a Pixel 10a
+API 37 debug emulator we inspected Folder Name, Choose Icon and Choose
+Color. All three had the expected size and weight. The name field began
+8 dp below its label. The original dialog overflowed with the keyboard open.
+
+We used a scripted builder, with zero repair calls, to add a Location
+label and an All folders value. It parsed the two entries in
+`context.design.conventions` from its actual builder request.
+
+* The first proposal used the original form with a scrollable body. Both
+  text assertions passed. The visual review found 40 undersized targets
+  and two contrast failures. The workflow restored the files. The original
+  dialog still overflowed, so we checked the restored sources and running
+  app before acknowledging the incomplete run.
+* The second proposal included the previously recorded dialog and editor
+  repairs along with the new section. It passed the same checks in
+  2.903 s. `inspect_widget` measured Location at 14 sp, weight 500,
+  y = 210 and height 20. All folders started at y = 238, leaving 8 dp.
+  There were no new exceptions. The review still flagged colors outside
+  the scheme and the lighter value text (400 versus 500) as advisories.
+
+Both runs used the same visible-text assertions, default visual gates and
+`visual.learn: "off"` for runtime style learning. We restored the original
+files, restarted and verified the app was back at its starting screen.
+This tests delivery of source evidence and the rendered result. It does
+not measure a model's ability to choose or implement a design.
+
+### Holding out an entire file
+
+To simulate a new page, we copied each app's manifest and Dart sources
+to a temporary directory, omitting `.g.dart` and `.freezed.dart`. For
+each direct Dart file in the selected directory we removed that file from
+the copy and ran `fp feature context --focus FILE --changed FILE --json`.
+We verified that no suggestion cited the missing file, restored it and
+repeated for the next file. For scoring, a separate Dart analyzer AST
+walk of the originals compared direct, readable role values with the
+suggestions. We counted occurrences, including multiple uses on a page.
+Missing roles and expressions we couldn't compare have no score.
+
+Of 54 held-out files, 30 were OpenDev views, 14 were Streak habit pages,
+nine were ConverterNOW pages and one was the Notive dialog. Only OpenDev
+had comparable matches in this sample. Streak got gap suggestions for
+11 files without an equivalent readable gap in the hidden file. The two
+other apps had no suggestions after hiding the source.
+
+| OpenDev role | Matched | Comparable |
+| --- | ---: | ---: |
+| First text style in a row | 23 | 27 |
+| Toggle button radius | 6 | 6 |
+| Container margin | 6 | 7 |
+| Gap after the first label in a column | 4 | 5 |
+| Input border radius | 0 | 3 |
+| **Total** | **39** | **48** |
+
+For example, the 8 dp input border suggestion conflicted with all three
+explicit outlines in the UUID view (12, 4 and 12 dp). A first text in a
+row could also be body text rather than a heading. These differences
+explain why the rules are suggestions. The sample cannot establish
+accuracy across apps.
+
+### Context cost
+
+We ran `fp feature context --focus FILE --changed FILE --json` on Windows
+with the original files present. Each CLI build had two warm-ups and 21
+measured process launches per app, alternating order. The table gives
+median wall time and compact reply bytes without a final newline. Package
+tests ran in the background. Explicit `--changed` avoids timing Git.
+
+| App and focus | Before | After | Bytes before | Bytes after |
+| --- | ---: | ---: | ---: | ---: |
+| Notive · `lib/widgets/dialogs/create_folder_dialog.dart` | 79.50 ms | 82.04 ms | 7,861 | 8,477 |
+| ConverterNOW · `lib/pages/initial_page.dart` | 70.41 ms | 71.10 ms | 8,701 | 8,801 |
+| Streak · `lib/features/habits/pages/habit_form_page.dart` | 328.03 ms | 336.60 ms | 8,087 | 8,402 |
+| OpenDev · `lib/views/base64_view.dart` | 77.97 ms | 80.87 ms | 3,734 | 4,410 |
+
+For Streak the six returned components included three used on the form
+before and six after. The new list included `MinimalTitle`,
+`ExpressHeadline` and `AppTextField` with local examples. ConverterNOW
+received locally ranked components without a style rule. No new MCP tool,
+model request or persistent index was added. Reply sizes exclude any
+adapter instructions and do not measure model token usage.

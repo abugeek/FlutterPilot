@@ -21,6 +21,57 @@ SDK, run `fp init` and rebuild. The session can also start the app with
 The [working ConverterNOW plan](fixtures/length-feature.json) starts on the
 English Length page. Adapt the selectors and expected values to your app.
 
+## Find local design examples
+
+Run `fp feature context --focus lib/views/new_view.dart --json` before
+building a screen. An existing file, an unambiguous declaration or the
+intended path for a new file can guide the search. A proposed path can
+supply a folder even when the impact analysis cannot find the new file.
+This runs offline as part of the normal source index.
+
+Read `design.components` for existing widgets to reuse. Components used
+in the focus file come first, then those used in its directory, then
+project-wide choices. Their examples follow the same order. Counts still
+cover the project. Check the example and declaration before importing.
+
+`design.conventions` shows up to five repeated choices for specific
+widget roles. For example, the following entries describe section labels
+and the gap below them in Notive.
+
+```json
+[
+  {"role":"Column.firstText","value":"14sp w500","scope":"file","matches":3,"observed":3,"files":1,"at":"lib/widgets/dialogs/create_folder_dialog.dart:214"},
+  {"role":"Column.afterFirstText","value":"8dp","scope":"file","matches":3,"observed":3,"files":1,"at":"lib/widgets/dialogs/create_folder_dialog.dart:220"}
+]
+```
+
+`firstText` means a styled `Text` as the first direct child of a literal
+list. `afterFirstText` measures the next empty `SizedBox` on the main
+axis. Other examples include title and subtitle typography, named
+`colorScheme` roles, icon sizes, insets in left/top/right/bottom order,
+spacing and corner radii. A text size and weight describe only those
+properties. Check the actual theme for the remaining style.
+
+* The closest useful scope wins. A value needs at least three observations
+  and 75% agreement. Folder examples must match in at least two files,
+  and app examples in at least three. A conflicting local observation
+  prevents borrowing the broader rule. With a focus, an app-wide example
+  must also have evidence in that directory.
+* Counts cover recognized explicit slots. Unsupported values at a sampled
+  slot count against agreement. Missing slots, custom builders, inherited
+  styles and dynamic child lists may be invisible. This is a lexical
+  survey. It cannot resolve every import or tell whether two labels
+  perform the same job. If there is too little evidence, the field is
+  omitted.
+* Planner, builder and review requests get the examples in
+  `context.design.conventions`. The workflow keeps the pre-edit examples
+  and locations through repairs. Explicit `visual.designSpec` categories
+  suppress corresponding suggestions. The brief and measured references
+  take priority. A mismatch alone never rejects a change.
+
+Use the [held-out results](feature-pilot-results.md#learning-from-nearby-screens)
+to see where this worked and where another screen made a different choice.
+
 ## Generate a plan
 
 Use a short criteria file to describe what a user does and what should appear.

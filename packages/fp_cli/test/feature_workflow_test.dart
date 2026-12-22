@@ -107,6 +107,40 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  test(
+    'builder and reviewers see the same pre-edit source conventions',
+    () async {
+      const row = 'Row(spacing:8,children:[])';
+      final rows = List.filled(3, row).join(',');
+      source.writeAsStringSync(
+        "import 'package:flutter/material.dart';\nWidget f()=>Column(children:[$rows]);",
+      );
+      final roles = <String>{};
+      final team = FakeTeam((role, request) {
+        roles.add(role);
+        final rules = request['context']['design']['conventions'];
+        expect(rules.single['value'], '8dp');
+        if (role == 'builder')
+          return {
+            'edits': [edit(rows, rows.replaceAll('spacing:8', 'spacing:12'))],
+          };
+        return {'passed': true, 'findings': []};
+      }, review: true);
+      app.ok = true;
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        implement: true,
+        repairs: 0,
+      ).run(FeaturePlan({...plan().data, 'focus': 'lib/main.dart'}));
+      expect(result['passed'], isTrue, reason: jsonEncode(result));
+      expect(roles, {'builder', 'design', 'testing'});
+      expect(source.readAsStringSync(), contains('spacing:12'));
+    },
+  );
+
   test('passes plan-based hints to both reviewers without failing a run', () async {
     source.writeAsStringSync(
       "import 'package:flutter/material.dart';\nWidget build() => const SizedBox();",

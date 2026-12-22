@@ -152,6 +152,9 @@ class FeatureTeam {
       input: {
         'version': 1,
         'role': role,
+        if (request['context']?['design']?['conventions'] != null)
+          'sourceGuidance':
+              'Use context.design.conventions only for matching widget roles. Locations refer to pre-edit sources. Prioritize the brief, designSpec and measured styles. A different value alone is not a defect.',
         if (request.containsKey('designMemory'))
           'designGuidance':
               'Use designMemory as advisory examples for matching roles, viewport, theme, direction and scale. Inspect the cited app component before copying it. The brief, explicit designSpec and live designBaseline take priority. Check projectStyleDrift against intent.',

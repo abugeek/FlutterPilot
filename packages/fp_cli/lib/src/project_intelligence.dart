@@ -5,6 +5,8 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+part 'source_conventions.dart';
+
 /// A local, bounded source survey. All locations are relative to the app.
 /// This is a lexical index, not a resolved Dart analysis or a runtime trace.
 /// It records structural facts only, never source snippets or arbitrary strings.
@@ -12,11 +14,13 @@ Future<Map<String, dynamic>> projectIntelligence(
   Directory root, {
   List<String>? changes,
   String? focus,
+  Map? designSpec,
+  List? initialConventions,
 }) async {
-  final index = _Index();
+  final index = _Index(initialConventions == null);
   final pending = changes == null ? _gitChanges(root) : Future.value(changes);
   await index.scan(root);
-  return index.report(await pending, focus);
+  return index.report(await pending, focus, designSpec, initialConventions);
 }
 
 const _roots = ['lib', 'test', 'integration_test'];
@@ -103,6 +107,7 @@ class _Source {
   final imports = <String>{};
   final symbols = <String>{};
   final screens = <String>{};
+  bool hasFlutterUi = false;
   bool get isApp => path.startsWith('lib/');
   bool get isTest => !isApp && path.endsWith('_test.dart');
 }
@@ -112,18 +117,33 @@ typedef _Route = ({String path, String file, String at, String? screen});
 
 class _Uses {
   int count = 0;
-  final files = <String>{};
-  final locations = <String>[];
+  final sites = <String, String>{};
   void add(String file, String at) {
     count++;
-    if (files.add(file) && locations.length < 2) locations.add(at);
+    sites.putIfAbsent(file, () => at);
   }
 
-  _Json summary() => {
-    'uses': count,
-    'files': files.length,
-    'examples': locations,
-  };
+  _Json summary({String? focus}) {
+    final folder = focus == null ? null : p.posix.dirname(focus);
+    final here = sites[focus];
+    final nearby = folder == null
+        ? null
+        : sites.entries
+              .where((s) => s.key != focus && p.posix.dirname(s.key) == folder)
+              .firstOrNull
+              ?.value;
+    return {
+      'uses': count,
+      'files': sites.length,
+      'examples': <String>{
+        ?here,
+        ?nearby,
+        ...sites.values.take(2),
+      }.take(2).toList(),
+      if (here != null || nearby != null)
+        'scope': here != null ? 'file' : 'folder',
+    };
+  }
 }
 
 final _screen = RegExp(r'(?:Page|Screen|View|Shell)$');
@@ -162,6 +182,9 @@ const _navigationPackages = {
 };
 
 class _Index {
+  _Index(this.learn);
+  final bool learn;
+  final conventions = _Conventions();
   final sources = <String, _Source>{};
   final state = <String, _Uses>{},
       navigation = <String, _Uses>{},
@@ -300,6 +323,11 @@ class _Index {
     int weight(_Json item) =>
         (item['files'] as int? ?? 0) * 10 + (item['uses'] as int? ?? 0);
     candidates.sort((a, b) {
+      const locality = ['file', 'folder', null];
+      final byScope = locality
+          .indexOf(a['scope'])
+          .compareTo(locality.indexOf(b['scope']));
+      if (byScope != 0) return byScope;
       final order = weight(b).compareTo(weight(a));
       return order == 0 ? '${a['name']}'.compareTo('${b['name']}') : order;
     });
@@ -311,8 +339,28 @@ class _Index {
       {'name': entry.key, ...entry.value.summary()},
   ], 5);
 
-  _Json report(List<String>? changes, String? focus) {
+  _Json report(List<String>? changes, String? focus, Map? spec, List? initial) {
     final impact = _impact(this, changes, focus);
+    final selected = impact['focus'] as List?;
+    // An upcoming screen can still have siblings. Keep the impact report
+    // explicit about the missing file and don't follow an untrusted path.
+    final proposed = focus == null ? null : _relative(focus);
+    final target = selected?.length == 1
+        ? selected!.single as String
+        : proposed != null &&
+              proposed.startsWith('lib/') &&
+              proposed.endsWith('.dart') &&
+              proposed == focus?.replaceAll('\\', '/') &&
+              !_generated.hasMatch(proposed)
+        ? proposed
+        : null;
+    final rules =
+        initial ??
+        (focus != null && target == null
+            ? const []
+            : conventions.select(target, spec));
+    if (conventions.truncated)
+      warnings.add('Style sample limit reached. Conventions omitted.');
     final dirs = <String, int>{};
     final features = <String, int>{};
     for (final file in sources.keys.where((s) => s.startsWith('lib/'))) {
@@ -366,10 +414,12 @@ class _Index {
       },
       'design': {
         'themes': summary(themes),
+        if (rules.isNotEmpty) 'conventions': rules,
         if (uiLibraries.isNotEmpty) 'libraries': summary(uiLibraries),
         'components': ranked([
           for (final w in widgets.where((w) => !ambiguous.contains(w['name'])))
-            if (calls[w['name']] case final use?) {...w, ...use.summary()},
+            if (calls[w['name']] case final use?)
+              {...w, ...use.summary(focus: target)},
         ], 6),
         'tokens': ranked([
           for (final t in tokens) {...t, 'uses': names[t['name']] ?? 0},
@@ -529,7 +579,10 @@ class _FileIndex {
   int depth = 0;
 
   void build() {
+    var valid = true;
+    final localTypes = <String>{};
     void unmatched(int i) {
+      valid = false;
       index.unmatched ??= at(i);
       index.incomplete('Unmatched Dart delimiter at ${index.unmatched}.');
     }
@@ -538,6 +591,7 @@ class _FileIndex {
     for (var i = 0; i < words.length; i++) {
       final text = w(i);
       if (text == '(' || text == '{' || text == '[') stack.add(i);
+      if (text == 'class' || text == 'typedef') localTypes.add(w(i + 1));
       if (text == ')' || text == '}' || text == ']') {
         if (stack.isEmpty) {
           unmatched(i);
@@ -678,6 +732,11 @@ class _FileIndex {
           name != owner &&
           (w(i + 1) == '(' || w(i + 1) == '.' && w(i + 3) == '(')) {
         index.hit(index.calls, name, path, at(i));
+        if (index.learn &&
+            valid &&
+            _roleWidgets.contains(name) &&
+            !localTypes.contains(name))
+          observe(i, name);
       }
     }
   }
@@ -692,6 +751,14 @@ class _FileIndex {
       if (uri == null || !uri.endsWith('.dart')) continue;
       if (uri.startsWith('package:')) {
         final name = uri.substring(8).split('/').first;
+        if (w(start) == 'import' &&
+            const {
+              'package:flutter/material.dart',
+              'package:flutter/widgets.dart',
+              'package:flutter/cupertino.dart',
+              'package:material_ui/material_ui.dart',
+            }.contains(uri))
+          unit.hasFlutterUi = true;
         if (unit.isApp &&
             w(start) == 'import' &&
             const {

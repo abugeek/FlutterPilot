@@ -37,6 +37,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
 | Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
 | Find spare grid space, misaligned icons and weak list headings | [Visual checks](docs/feature-workflow.md#check-grid-spacing-and-alignment) and [Android results](docs/android-field-trials.md#choosing-between-grid-repairs) |
+| Match a new feature to nearby screens before editing | [Find local components and style examples](docs/feature-workflow.md#find-local-design-examples) · [Held-out views and Android measurements](docs/feature-pilot-results.md#learning-from-nearby-screens) |
 | Reuse measured project styles across screens and agent sessions | [Save and recall design references](docs/feature-workflow.md#reuse-design-references-across-sessions) |
 | Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
 | Check a proposed edit before touching the app | [Check syntax and constraints](docs/feature-workflow.md#check-a-proposal-before-writing), [predict overflow and check design values](docs/feature-workflow.md#predict-layout-before-writing) · [Android results](docs/feature-pilot-results.md#predicting-overflow-in-notive) |

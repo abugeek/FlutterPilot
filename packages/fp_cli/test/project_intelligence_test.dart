@@ -21,6 +21,218 @@ void main() {
     write('pubspec.yaml', 'name: "fixture"\n');
   });
 
+  group('source conventions', () {
+    const header = "import 'package:flutter/material.dart';\n";
+    const file = 'lib/forms/name.dart';
+    String screen(List<String> items) =>
+        header +
+        'Widget view() => Column(children:[\n' +
+        items.join(',\n') +
+        '\n]);';
+    String label([String size = '14', String gap = '8']) =>
+        "Column(children: const <Widget>[Text('private label',style:TextStyle(fontSize:$size,fontWeight: FontWeight.w500)),SizedBox(height:$gap), TextField()])";
+    Future<List> styles({String? focus = file, Map? spec}) async {
+      final r = await projectIntelligence(
+        root,
+        changes: [],
+        focus: focus,
+        designSpec: spec,
+      );
+      return r['design']['conventions'] ?? [];
+    }
+
+    Map values(List rows) => {
+      for (final row in rows) row['role']: row['value'],
+    };
+
+    test(
+      'separates section labels from their following gaps and normalizes numbers',
+      () async {
+        write(file, screen([label(), label('14.0', '8.0'), label()]));
+        final found = await styles();
+        expect(values(found), {
+          'Column.firstText': '14sp w500',
+          'Column.afterFirstText': '8dp',
+        });
+        for (final row in found) {
+          expect(row['matches'], 3);
+          expect(row['observed'], 3);
+          expect(row['files'], 1);
+          expect(row['scope'], 'file');
+          expect(row['at'], '$file:3');
+        }
+        expect(jsonEncode(found), isNot(contains('private label')));
+        expect(
+          values(
+            await styles(
+              spec: {
+                'fontSizes': [16],
+              },
+            ),
+          ),
+          {'Column.afterFirstText': '8dp'},
+        );
+        expect(
+          await styles(
+            spec: {
+              'fontSizes': [16],
+              'spacing': [16],
+            },
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'borrows from distinct sibling files for a new screen without claiming test coverage',
+      () async {
+        const tile =
+            "Row(children:[Text('private',style:Theme.of(context).textTheme.headlineSmall),Spacer()])";
+        write('lib/forms/a.dart', screen([tile, tile, tile]));
+        expect(await styles(), isEmpty);
+        write('lib/forms/b.dart', screen([tile]));
+        final r = await projectIntelligence(root, changes: [], focus: file);
+        final found = r['design']['conventions'].single;
+        expect(found['scope'], 'folder');
+        expect(found['value'], 'textTheme.headlineSmall');
+        expect(found['files'], 2);
+        expect(found['matches'], 4);
+        expect(r['impact']['unknown'], isTrue);
+        expect(await styles(focus: 'OtherSymbol'), isEmpty);
+        expect(await styles(focus: '../forms/name.dart'), isEmpty);
+      },
+    );
+
+    test(
+      'dynamic values count against agreement and sparse local disagreements veto broader advice',
+      () async {
+        const gap = 'Row(spacing:8,children:[])';
+        const custom = 'Row(spacing:width < 10 ? 8 : 16,children:[])';
+        for (final name in ['a', 'b', 'c']) {
+          write('lib/forms/$name.dart', screen([gap, gap, gap]));
+        }
+        expect((await styles(focus: null)).single['scope'], 'app');
+        write(file, screen([custom]));
+        expect(await styles(), isEmpty);
+        write(file, screen([gap, gap, custom]));
+        expect(await styles(), isEmpty);
+        write(file, screen([gap, gap, gap, custom]));
+        final found = (await styles()).single;
+        expect(found['matches'], 3);
+        expect(found['observed'], 4);
+        expect(found['scope'], 'file');
+      },
+    );
+
+    test(
+      'extracts direct roles only, including theme colors and inset order',
+      () async {
+        const field = """TextField(decoration: InputDecoration(
+        contentPadding: const EdgeInsets.symmetric(vertical:12,horizontal:16),
+        fillColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),
+        style: textTheme.bodyMedium)""";
+        write(file, screen(List.filled(3, field)));
+        expect(values(await styles()), {
+          'InputDecoration.contentPaddingLTRB': '[16,12,16,12]',
+          'InputDecoration.fillColor': 'colorScheme.surfaceContainerHigh',
+          'InputDecoration.border.radius': '8dp',
+          'TextField.style': 'textTheme.bodyMedium',
+        });
+        expect(
+          values(
+            await styles(
+              spec: {
+                'colors': ['#123456'],
+                'radii': [4],
+              },
+            ),
+          ).keys,
+          unorderedEquals([
+            'InputDecoration.contentPaddingLTRB',
+            'TextField.style',
+          ]),
+        );
+      },
+    );
+
+    test(
+      'ignores nested content, dynamic values, shadowing and generated or malformed inputs',
+      () async {
+        const cases = [
+          "Row(children:[Text('v',style: textTheme.password), SizedBox(width:8,child:i)])",
+          "ListTile(title:build(style:TextStyle(fontSize:14)))",
+          "Icon(i,color:colorScheme.accessToken)",
+          "Padding(padding:EdgeInsets.all(8+offset),child:t)",
+          "Wrap(spacing: computed)",
+          "Text('Icon(size:24)') /* Row(spacing:8) */",
+        ];
+        write(file, screen([...cases, ...cases, ...cases]));
+        expect(await styles(), isEmpty);
+        final repeated = screen(List.filled(3, 'Row(spacing:8)'));
+        write(file, '$repeated\nclass Row {}');
+        expect(await styles(), isEmpty);
+        write(file, '$repeated\n(');
+        expect(await styles(), isEmpty);
+        write(file, repeated.replaceAll(header, ''));
+        expect(await styles(), isEmpty);
+        write('lib/forms/m.g.dart', repeated);
+        write('lib/forms/n.freezed.dart', repeated);
+        expect(await styles(), isEmpty);
+      },
+    );
+
+    test('keeps location and payload bounded and deterministic', () async {
+      const widget =
+          """ListTile(title:Text('a',style:textTheme.labelSmall),subtitle:Text('b',style:textTheme.bodySmall),
+          contentPadding:EdgeInsets.all(16),leading:Icon(i,size:16,color:colorScheme.primary),
+          trailing:Container(padding:EdgeInsets.only(left:4),decoration:BoxDecoration(borderRadius:BorderRadius.circular(12))))""";
+      write(file, screen(List.filled(3, widget)));
+      final rules = await styles();
+      expect(rules, hasLength(5));
+      expect(jsonEncode(rules).length, lessThanOrEqualTo(851));
+      expect(await styles(), rules);
+    });
+
+    test(
+      'ranks nearby components and their examples ahead of unrelated high counts',
+      () async {
+        const names = ['BadgeTile', 'ChartTile', 'FormTile'];
+        write(
+          'lib/widgets.dart',
+          names
+              .map((name) => 'class $name extends StatelessWidget {}')
+              .join('\n'),
+        );
+        write(
+          'lib/charts/chart.dart',
+          screen([
+            ...List.filled(18, 'ChartTile()'),
+            'BadgeTile()',
+            'FormTile()',
+          ]),
+        );
+        write('lib/forms/other.dart', screen(['BadgeTile()']));
+        write(file, screen(['FormTile()']));
+        final global = await projectIntelligence(root, changes: []);
+        expect(global['design']['components'].first['name'], 'ChartTile');
+        final local = await projectIntelligence(root, changes: [], focus: file);
+        final tiles = local['design']['components'] as List;
+        expect(tiles.map((e) => e['name']), [
+          'FormTile',
+          'BadgeTile',
+          'ChartTile',
+        ]);
+        expect(tiles.first['examples'].first, '$file:3');
+        expect(tiles.first['scope'], 'file');
+        expect(tiles[1]['scope'], 'folder');
+        expect(tiles[1]['examples'].first, 'lib/forms/other.dart:3');
+        expect(tiles.last['uses'], 18);
+      },
+    );
+  });
+
   test(
     'distinguishes app UI library imports from tests and comments',
     () async {

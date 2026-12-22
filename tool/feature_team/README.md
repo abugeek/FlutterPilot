@@ -80,6 +80,14 @@ restricts proposals at file granularity. It cannot restrict what the model
 can read or enforce method-level instructions. Send only reviewed source.
 With no `--source` option, the model can inspect the project as before.
 
+## Reuse existing components
+
+Before drafting a screen, read `context.design.components` and
+[`context.design.conventions`](../../docs/feature-workflow.md#find-local-design-examples).
+Inspect the cited app code for a matching role. Respect explicit design
+rules and measured styles. The source examples refer to the original
+revision throughout repairs, so line numbers may have shifted.
+
 ## Handle a rejected draft
 
 A builder may receive `rejectedProposal` with issues and instructions.

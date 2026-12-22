@@ -265,7 +265,11 @@ class FeatureWorkflow {
     store.begin(run);
     try {
       stage('context');
-      var intelligence = await projectIntelligence(root, focus: plan.focus);
+      var intelligence = await projectIntelligence(
+        root,
+        focus: plan.focus,
+        designSpec: plan.visual['designSpec'],
+      );
       final memory = store.memory(focus: plan.focus);
       final notes = (memory['notes'] as List)
           .where((n) => n['stale'] == false)
@@ -436,6 +440,9 @@ class FeatureWorkflow {
             root,
             focus: plan.focus,
             changes: edits.files,
+            // A proposal cannot establish its own design conventions.
+            initialConventions:
+                originalContext['design']['conventions'] ?? const [],
           );
         }
         verifySources();
