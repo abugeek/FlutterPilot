@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 
 import 'feature_agents.dart';
+import 'feature_checks.dart';
 import 'feature_probe.dart';
 import 'feature_store.dart';
 import 'learned_design.dart';
@@ -159,7 +160,8 @@ class FeatureWorkflow {
           ...stats.report,
           if (implement &&
               attempts.isNotEmpty &&
-              attempts.first.containsKey('reviews'))
+              (attempts.first.containsKey('reviews') ||
+                  attempts.first.containsKey('rejected')))
             'firstPass': attempts.first['passed'] == true,
         };
       }
@@ -327,14 +329,14 @@ class FeatureWorkflow {
       if (fleet == null) output['references'] = prepared['references'];
       final originalContext = intelligence;
       final max = apply ? repairs : 0;
+      FeatureJson? measured;
+      List<FeatureJson>? rejected;
       for (var index = 0; index <= max + (compareRepairs ? 1 : 0); index++) {
         final confirm = index > max;
         verifySources();
         final change = index > 0 || implement;
         final attempt = <String, dynamic>{'number': index + 1, 'passed': false};
-        final previous = compareRepairs
-            ? attempts.firstOrNull
-            : attempts.lastOrNull;
+        final previous = compareRepairs ? attempts.firstOrNull : measured;
         List? proposalEdits;
         attempts.add(attempt);
         if (change) {
@@ -355,6 +357,12 @@ class FeatureWorkflow {
               'attempt': index + 1,
               'phase': index == 0 ? 'implement' : 'repair',
               'evidence': ?previous,
+              if (rejected != null)
+                'rejectedProposal': {
+                  'issues': rejected,
+                  'instructions':
+                      'The last proposal was rejected before writing. Return a complete replacement against the current files. Locations refer to the rejected draft. Any live evidence is from the last applied version.',
+                },
               if (comparison != null) ...{
                 'candidate': index,
                 'candidateCount': max,
@@ -363,7 +371,36 @@ class FeatureWorkflow {
             }, timeout);
             proposalEdits = proposal['edits'];
           }
-          attempt['edited'] = edits.apply(proposalEdits, current);
+          try {
+            attempt['edited'] = edits.apply(proposalEdits, current);
+            if (edits.reloadHints.isNotEmpty)
+              attempt['reloadHints'] = edits.reloadHints;
+            rejected = null;
+          } on ProposalRejected catch (error) {
+            verifySources();
+            rejected = error.issues;
+            attempt['rejected'] = rejected;
+            output['rejectedProposals'] = attempts
+                .where((a) => a.containsKey('rejected'))
+                .length;
+            // No writes, reloads, action replays or reviews for this proposal.
+            // Each replacement still consumes one authorized builder slot.
+            if (comparison != null && !confirm) {
+              comparison.candidates.add({
+                'candidate': index,
+                'eligible': false,
+                'reason': error.reason,
+                'blocking': [error.issues.first['kind']],
+              });
+              if (index < max || comparison.bestIndex != null) continue;
+            } else if (index < max) {
+              final signature = jsonEncode(error.issues);
+              if (signatures.add(signature)) continue;
+            }
+            output['reason'] = error.reason;
+            output['status'] = 'failed';
+            break;
+          }
           current = sourceRevision(root);
           intelligence = await projectIntelligence(
             root,
@@ -476,6 +513,7 @@ class FeatureWorkflow {
           verifySources();
         }
         attempt['reviews'] = reviews;
+        measured = attempt;
         final passed =
             evidence['passed'] == true &&
             commands['passed'] == true &&

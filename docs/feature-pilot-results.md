@@ -707,3 +707,100 @@ folder. Both request current-screen checkpoints and a final large-text
 sample, disable design learning and make `textHeight` blocking alongside
 the default checks. A pass covers only these checks. Inspect the remaining
 advisories and screenshots separately.
+
+## Checking proposals before hot reload
+
+On December 22, 2026 we tested [proposal checks](feature-workflow.md#check-a-proposal-before-writing)
+on the same Windows workstation and the API 37 Pixel 10a. We used a
+reconstruction of the earlier Notive failure. The original failed repair
+was not retained.
+
+### What reached the phone
+
+We wrapped the existing content of Notive's Create New Folder dialog in
+a `LayoutBuilder`. The guard rejected that proposal at
+`lib/widgets/dialogs/create_folder_dialog.dart:166:18`. With zero repairs
+the run ended after 243 ms, including the local adapter. Neither source
+file changed. With one repair slot, a scripted adapter verified the
+rejection and returned the previously successful two-file patch. Only
+the replacement reached hot reload. The three cases passed in 4.961 s
+for the whole workflow. This proves the recovery path with recorded code.
+The first setup used a nonresident Flutter process, so we restored the
+sources and repeated with a resident debug session.
+
+A separate fresh Codex builder consumed **28,754 tokens** (25,594 input,
+3,160 output). The proposal passed static checks. The first case passed,
+then Create stayed disabled with “Weekend” in the field. We omitted
+`--repeat-cases`, so the workflow stopped after this first live failure
+and restored both files. Rollback could not confirm a clean reload. We
+verified the file bytes, hot-restarted and checked for zero new errors.
+The 76.325 s run preceded the new lifecycle hints. This is still an
+unresolved first-attempt failure.
+
+### A working change can look broken on an open screen
+
+In a controlled variation of the previously working Notive patch we
+moved the field's update logic from `onChanged` into a controller
+listener registered by `initState`. Starting from the working version
+kept an unrelated overflow in the original app out of the experiment.
+
+| Check on the same Pixel | Field text | Create enabled | New Flutter errors |
+| --- | --- | --- | ---: |
+| After hot reload with the dialog already open | Weekend | No | 0 |
+| After closing and reopening with the same code | Weekend | Yes | 0 |
+
+[Flutter hot reload](https://docs.flutter.dev/tools/hot-reload) preserves
+mounted state and skips initialization. The new guard flagged the changed
+`initState` at `create_folder_dialog.dart:109:3` and allowed the edit.
+This reproduces one possible cause of the earlier symptom. We cannot
+attribute it to the fresh proposal without that source. Neither a screen
+reopen nor a restart is performed automatically on this warning.
+
+### Coverage and controls
+
+We parsed `lib/` files except `.g.dart` and `.freezed.dart`, then checked
+the same files after inserting an unrelated leading comment in memory.
+The original Notive checkout contained parser errors in
+`elegant_sidebar.dart`. The change comparison kept those existing
+diagnostics from blocking unrelated edits. Respecting each app's SDK
+lower bound also eliminated two spurious diagnostics on valid Dart 3.11
+parameters in ConverterNOW.
+
+| Checkout | Files | Unrelated changes blocked | Planted defects caught | Valid alternatives accepted |
+| --- | ---: | ---: | ---: | ---: |
+| Notive `8423e8d` | 38 | 0 | 3/3 | 3/3 |
+| ConverterNOW `0b5da2b` | 34 | 0 | 3/3 | 3/3 |
+| Streak `77ce294` | 375 | 0 | 3/3 | 3/3 |
+| OpenDev `ac2305c` | 72 | 0 | 3/3 | 3/3 |
+
+The 24 controlled drafts added a sample widget to one existing file per
+app in memory. Each pair tested an unbounded dialog builder, an expanded
+child in a scrolling column or an unfinished expression against a bounded
+or complete version. ConverterNOW uses `material_ui`, so these controls
+included a prefixed Flutter import. The checks do not infer which widgets
+a third-party library re-exports. Only Notive ran on-device in this trial.
+All app source changes were restored.
+
+### Local cost
+
+We compiled the original `3aa399a` and updated CLI on Windows with Dart
+3.14.0. For each case we made two warm-up calls followed by 31 separate
+process launches with alternating order. The package tests were running
+in the background. The CLI clock measures staging after input decoding.
+Wall time also includes process startup, input and output. No model or
+device calls are included.
+
+| Command or draft | Median inside check | Median wall | p95 wall | JSON bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `feature patterns` before | — | 42.53 ms | 44.25 ms | 1,326 |
+| `feature patterns` after | — | 48.92 ms | 52.04 ms | 1,326 |
+| Recorded ConverterNOW draft | 1 ms | 50.51 ms | 53.25 ms | 84 |
+| Recorded Notive draft | 3 ms | 52.78 ms | 56.52 ms | 102 |
+| Rejected Notive layout | 2 ms | 51.67 ms | 55.01 ms | 325 |
+| Notive listener warning | 2 ms | 53.04 ms | 57.47 ms | 336 |
+
+The analyzer dependency increased the executable from 10,117,632 to
+12,106,240 bytes. The unchanged command cost 6.39 ms more at the median.
+Use the built-in check in `feature run` to avoid an extra process. The
+offline command is for inspecting an edit without a live session. Neither
+the timing trial nor the controlled replays establish a token saving.

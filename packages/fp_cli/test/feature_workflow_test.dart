@@ -114,18 +114,21 @@ void main() {
         () {
           final other = eol == '\n' ? '\r\n' : '\n';
           final original = utf8.encode(
-            '\uFEFF// Café${eol}  first${eol}  second$eol',
+            '\uFEFF// Café${eol}  void first() {}${eol}  void second() {}$eol',
           );
           source.writeAsBytesSync(original);
           final edits = FeatureEdits(root);
           edits.apply([
-            edit('  first${other}  second', '  third${other}  fourth'),
-            edit('fourth', 'fourth${other}  fifth'),
+            edit(
+              '  void first() {}${other}  void second() {}',
+              '  void third() {}${other}  void fourth() {}',
+            ),
+            edit('fourth() {}', 'fourth() {}${other}  void fifth() {}'),
           ], sourceRevision(root));
           expect(
             source.readAsBytesSync(),
             utf8.encode(
-              '\uFEFF// Café${eol}  third${eol}  fourth${eol}  fifth$eol',
+              '\uFEFF// Café${eol}  void third() {}${eol}  void fourth() {}${eol}  void fifth() {}$eol',
             ),
           );
           expect(edits.rollback(), isEmpty);
@@ -350,6 +353,141 @@ Future<void> main() async {
     );
   });
 
+  group('guarded proposals', () {
+    const original = 'void main() {}';
+    final broken = edit(
+      original,
+      "import 'package:flutter/material.dart'; Widget build()=>AlertDialog(content:LayoutBuilder(builder:privateBuilder));",
+    );
+    test('does not touch disk or the app for a rejected proposal', () async {
+      final team = FakeTeam((role, _) {
+        expect(role, 'builder');
+        return {
+          'edits': [broken],
+        };
+      }, review: true);
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        implement: true,
+        repairs: 0,
+      ).run(plan(typing: true));
+      expect(result['status'], 'failed');
+      expect(result['reason'], contains('before writing'));
+      expect(result['rejectedProposals'], 1);
+      expect(
+        result['attempts'].single['rejected'].single['code'],
+        'AlertDialog.LayoutBuilder',
+      );
+      expect(jsonEncode(result), isNot(contains('privateBuilder')));
+      expect(result['files'], isEmpty);
+      expect(result.containsKey('needsInspection'), isFalse);
+      expect(app.log.single['prepare'], isTrue);
+      expect(source.readAsStringSync(), original);
+    });
+
+    test(
+      'a rejected first draft uses budget without consuming the action replay',
+      () async {
+        app.ok = true;
+        var builders = 0;
+        final team = FakeTeam((role, request) {
+          expect(role, 'builder');
+          expect(source.readAsStringSync(), original);
+          if (++builders == 1)
+            return {
+              'edits': [broken],
+            };
+          expect(request.containsKey('evidence'), isFalse);
+          expect(
+            request['rejectedProposal']['issues'].single['kind'],
+            'intrinsicSize',
+          );
+          expect(jsonEncode(request), isNot(contains('privateBuilder')));
+          return {
+            'edits': [edit('{}', '{ runApp(app); }')],
+          };
+        });
+        final result = await FeatureWorkflow(
+          store,
+          app.request,
+          team: team,
+          apply: true,
+          implement: true,
+          repairs: 1,
+        ).run(plan(typing: true));
+        expect(result['passed'], isTrue, reason: jsonEncode(result));
+        expect(result['attempts'].last['reloadHints'].single['hook'], 'main');
+        expect(result['rejectedProposals'], 1);
+        expect(app.checks, 1);
+        expect(builders, 2);
+      },
+    );
+
+    test(
+      'the same rejection stops even when more calls are available',
+      () async {
+        final team = FakeTeam(
+          (_, _) => {
+            'edits': [broken],
+          },
+        );
+        final result = await FeatureWorkflow(
+          store,
+          app.request,
+          team: team,
+          apply: true,
+          implement: true,
+          repairs: 3,
+        ).run(plan());
+        expect(result['status'], 'failed');
+        expect(result['rejectedProposals'], 2);
+        expect(app.log, hasLength(1));
+      },
+    );
+
+    test(
+      'repairs retain measured evidence and roll back earlier writes once',
+      () async {
+        var calls = 0;
+        final team = FakeTeam((role, request) {
+          calls++;
+          if (calls == 1)
+            return {
+              'edits': [edit('{}', '{ doSomething(); }')],
+            };
+          expect(request['evidence']['number'], 1);
+          expect(request['evidence']['reloadHints'].single['hook'], 'main');
+          expect(source.readAsStringSync(), contains('doSomething'));
+          if (calls == 3)
+            expect(
+              request['rejectedProposal']['issues'].first['kind'],
+              'syntax',
+            );
+          return {
+            'edits': [edit('doSomething();', 'oops(')],
+          };
+        });
+        final result = await FeatureWorkflow(
+          store,
+          app.request,
+          team: team,
+          apply: true,
+          implement: true,
+          repairs: 2,
+        ).run(plan());
+        expect(calls, 3);
+        expect(result['status'], 'failed');
+        expect(result['rollback']['restored'], isTrue);
+        expect(source.readAsStringSync(), original);
+        expect(app.checks, 1);
+        expect(app.log.where((row) => row['action'] == 'call'), hasLength(1));
+      },
+    );
+  });
+
   group('independent repair comparison', () {
     final spec = FeaturePlan({
       ...plan().data,
@@ -366,6 +504,7 @@ Future<void> main() async {
     Future<FeatureJson> compare({
       List<Map<String, int>> issues = const [{}, {}, {}],
       int? reject,
+      Set<int> broken = const {},
       int? incomplete,
       int? drift,
       int? missing,
@@ -383,6 +522,10 @@ Future<void> main() async {
         final id = request['candidate'] as int;
         expect(request['priorCandidates'], hasLength(id - 1));
         proposals.add(id);
+        if (broken.contains(id))
+          return {
+            'edits': [edit(original, 'void main( {')],
+          };
         return {
           'edits': [edit(original, 'void main() { /* repair $id */ }')],
         };
@@ -448,6 +591,27 @@ Future<void> main() async {
         implement: implement,
       ).run(target ?? spec);
     }
+
+    test(
+      'skip unsafe candidates and still confirm the best safe one',
+      () async {
+        final result = await compare(broken: {2});
+        expect(result['status'], 'passed', reason: jsonEncode(result));
+        expect(result['comparison']['selected'], 1);
+        expect(result['comparison']['candidates'].last['eligible'], isFalse);
+        expect(result['comparison']['candidates'].last['blocking'], ['syntax']);
+        expect(seen, [original, contains('repair 1'), contains('repair 1')]);
+      },
+    );
+
+    test('compare never reloads when all candidates are unsafe', () async {
+      final result = await compare(broken: {1, 2});
+      expect(result['status'], 'failed');
+      expect(proposals, [1, 2]);
+      expect(seen, [original]);
+      expect(source.readAsStringSync(), original);
+      expect(app.log.where((row) => row['action'] == 'call'), isEmpty);
+    });
 
     test(
       'runs against original sources, selects fewer issues and rechecks the exact winning patch',

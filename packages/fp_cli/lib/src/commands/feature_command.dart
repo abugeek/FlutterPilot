@@ -5,6 +5,7 @@ import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
 import '../feature_agents.dart';
+import '../feature_checks.dart';
 import '../feature_probe.dart';
 import '../feature_planner.dart';
 import '../feature_store.dart';
@@ -68,7 +69,7 @@ class FeatureCommand extends Command<void> {
   String get name => 'feature';
   @override
   String get description =>
-      'Discover app conventions, coordinate agents and verify features. Use patterns, context, design save|show|forget ID, design list, plan FILE, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
+      'Discover app conventions, coordinate agents and verify features. Use patterns, context, design save|show|forget ID, design list, plan FILE, remember ID, forget ID, check EDITS_FILE, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
   FeatureCommand() {
     argParser
       ..addOption(
@@ -406,6 +407,33 @@ class FeatureCommand extends Command<void> {
           store.acknowledge(id);
           return {'ok': true, 'acknowledged': id, 'replayed': false};
         });
+      case ['check', final path]:
+        final draft = await _input(path);
+        if (draft.length != 1 || draft['edits'] is! List) {
+          throw const FormatException(
+            'Supply one builder JSON object with an edits array.',
+          );
+        }
+        final clock = Stopwatch()..start();
+        try {
+          final edits = FeatureEdits(root);
+          final files = edits.check(draft['edits']);
+          return {
+            'ok': true,
+            'checked': files,
+            if (edits.reloadHints.isNotEmpty) 'reloadHints': edits.reloadHints,
+            'written': false,
+            'elapsedMs': clock.elapsedMilliseconds,
+          };
+        } on ProposalRejected catch (error) {
+          exitCode = 1;
+          return {
+            'ok': false,
+            'written': false,
+            'issues': error.issues,
+            'elapsedMs': clock.elapsedMilliseconds,
+          };
+        }
       case ['show', final id]:
         return store.readRun(id);
       case ['preflight' || 'run', final path]:
@@ -522,6 +550,9 @@ class FeatureCommand extends Command<void> {
               'firstPass': ?result['agentStats']?['firstPass'],
             },
           'comparison': ?result['comparison'],
+          'rejectedProposals': ?result['rejectedProposals'],
+          'rejected': ?last?['rejected'],
+          'reloadHints': ?last?['reloadHints'],
           if (result['targets'] case final Map targets)
             'targets': _shortTargets(targets, evidence?['targets']),
           'elapsedMs': result['elapsedMs'],

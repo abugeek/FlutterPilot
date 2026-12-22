@@ -80,6 +80,15 @@ restricts proposals at file granularity. It cannot restrict what the model
 can read or enforce method-level instructions. Send only reviewed source.
 With no `--source` option, the model can inspect the project as before.
 
+## Handle a rejected draft
+
+A builder may receive `rejectedProposal` with issues and instructions.
+The rejected draft was never applied. Use the current files for all
+replacement anchors. Any `evidence` is from an earlier applied version.
+Check `reloadHints` on that attempt before diagnosing a failed check on
+a screen that was already mounted. See the
+[proposal checks](../../docs/feature-workflow.md#check-a-proposal-before-writing).
+
 ## Report token usage
 
 [`--agent-stats`](../../docs/feature-workflow.md#measure-agent-usage)

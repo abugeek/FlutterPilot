@@ -765,6 +765,57 @@ Use only trusted programs and an isolated app checkout. The optional
   paths outside lib, .g.dart and .freezed.dart files are rejected. Hot reload
   cannot apply native, asset or startup changes. Rebuild those separately.
 
+## Check a proposal before writing
+
+Run `fp feature check edits.json --json` from the app root, or pass `-`
+to read a builder response from stdin. Supply the exact `edits` object,
+without agent usage metadata. This example requires the matching line in
+`lib/settings.dart`.
+
+```json
+{"edits":[{"path":"lib/settings.dart","before":"content: picker,","after":"content: LayoutBuilder(builder: buildPicker),"}]}
+```
+
+If the content sits directly in a Material `AlertDialog`, expect
+`intrinsicSize` with a location in the **proposed** file. Move the builder
+outside the dialog or bound the content. The command opens only the
+selected files and the project manifest. It needs no model, running app
+or session, writes no files and returns exit code 1 on rejection.
+
+The same checks run automatically before a workflow writes any proposal.
+All hunks are composed before parsing. FlutterPilot compares occurrences
+by diagnostic code per file, so a line shift alone cannot turn an existing
+issue into a new one. Up to five issues include a code, location and fix.
+
+* `syntax` flags new parser errors. The parser uses the SDK lower bound
+  in `pubspec.yaml` when available and its own default otherwise.
+* `intrinsicSize` checks for `LayoutBuilder` and scrolling viewports under
+  intrinsic sizing, including dialog content. An intervening explicit
+  dimension can stop the check for that axis.
+* `unboundedFlex` checks `Expanded` and `Spacer` directly inside a
+  `Column` or `Row` in a scroll view along the same axis.
+
+The layout checks recognize direct Flutter material, widgets and cupertino
+imports. They use syntax without resolving types. Helpers, custom wrappers,
+re-exports, dynamic constraints and changes that replace one existing issue
+with another of the same code may escape detection. A pass still needs
+runtime checks. Use `--analyze` on the feature run for type errors.
+
+`reloadHints` are advisory. Editing an existing `main` or changing
+`initState` on a class that directly extends `State` can leave the open
+screen using old initialization. Reopen it when safe, or restart and
+restore the starting state before making another judgment. FlutterPilot
+does not restart the app automatically for these hints.
+
+A rejected proposal uses one builder slot. With remaining repair budget,
+the next request includes `rejectedProposal.issues` and the last measured
+attempt, if any. Return a complete replacement against the files on disk.
+The rejected draft triggers no reload or UI actions. Repeated identical
+rejections stop sequential repairs. In comparison mode the rejected
+candidate is ineligible and any earlier winner still needs confirmation.
+The compact result counts `rejectedProposals` and reports `rejected` on a
+final rejection. The saved report retains each attempt's diagnostics.
+
 ## Measure agent usage
 
 Add `--agent-stats` with `--team`. For a single attempt on a disposable
@@ -777,8 +828,9 @@ fp feature run plan.json --team /trusted/team.json --implement --apply --repairs
 The compact `agentStats` object counts adapter `calls`, sequential builder
 `repairCalls` and `reportedCalls` with usable token data. Independent
 alternatives have their own `candidateCalls` count. With `--implement`,
-`firstPass` records the first completed verdict across the selected runtime
-checks, local commands and reviewers. A later repair cannot change it.
+`firstPass` records the first verdict across proposal checks, selected
+runtime checks, local commands and reviewers. A rejected initial draft
+counts as false. A later repair cannot change it.
 A first attempt interrupted before a verdict omits this field. Track those
 runs separately when comparing workflows.
 

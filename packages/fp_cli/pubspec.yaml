@@ -19,6 +19,7 @@ executables:
   flutterpilot: fp
 
 dependencies:
+  analyzer: ^14.4.0
   args: ^2.7.0
   crypto: ^3.0.6
   path: ^1.9.0

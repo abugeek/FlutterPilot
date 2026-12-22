@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'feature_checks.dart';
 import 'feature_probe.dart';
 
 part 'repair_memory.dart';
@@ -311,13 +312,21 @@ class FeatureEdits {
   final _original = <String, List<int>?>{};
   final _last = <String, String>{};
   List<String> get files => _last.keys.toList();
-  List<String> apply(Object? raw, Map<String, String> expected) {
+  List<FeatureJson> reloadHints = const [];
+  // An offline check never writes or authorizes an apply. Read only the
+  // selected files. Applying always rechecks the full workflow revision.
+  List<String> check(Object? raw) => _stage(raw, null).outputs.keys.toList();
+
+  ({Map<String, List<int>> outputs, Map<String, List<int>?> originals}) _stage(
+    Object? raw,
+    Map<String, String>? expected,
+  ) {
     if (raw is! List || raw.isEmpty || raw.length > 24) {
       throw const FormatException(
         'A builder must return 1–24 exact replacements.',
       );
     }
-    if (!sameSources(expected, sourceRevision(root))) {
+    if (expected != null && !sameSources(expected, sourceRevision(root))) {
       throw StateError(
         'App source changed outside the workflow. Inspect before retrying.',
       );
@@ -348,8 +357,9 @@ class FeatureEdits {
           throw const FormatException('Edited file exceeds 1 MiB.');
         }
         originals[name] = file.existsSync() ? file.readAsBytesSync() : null;
-        if ((originals[name] == null ? null : _digest(originals[name]!)) !=
-            expected[name]) {
+        if (expected != null &&
+            (originals[name] == null ? null : _digest(originals[name]!)) !=
+                expected[name]) {
           throw StateError('Stale source. Reinspect.');
         }
       }
@@ -406,10 +416,38 @@ class FeatureEdits {
       outputs[entry.key] = bytes;
       if (entry.value.trim().isEmpty ||
           bytes.length > 1024 * 1024 ||
-          expected[entry.key] == _digest(bytes)) {
+          (original != null &&
+              (expected?[entry.key] ?? _digest(original)) == _digest(bytes))) {
         throw const FormatException('Empty, unchanged or oversized output.');
       }
     }
+    final issues = <FeatureJson>[];
+    final hints = <FeatureJson>[];
+    final manifest = checkedFile(root, 'pubspec.yaml');
+    final features =
+        manifest.existsSync() && manifest.lengthSync() <= 256 * 1024
+        ? appLanguageFeatures(manifest.readAsStringSync())
+        : null;
+    for (final entry in staged.entries) {
+      final original = originals[entry.key];
+      issues.addAll(
+        checkDartChange(
+          entry.key,
+          original == null ? null : utf8.decode(original),
+          entry.value,
+          reloadHints: hints,
+          features: features,
+        ),
+      );
+      if (issues.length >= 5) break;
+    }
+    if (issues.isNotEmpty) throw ProposalRejected(issues.take(5).toList());
+    reloadHints = hints;
+    return (outputs: outputs, originals: originals);
+  }
+
+  List<String> apply(Object? raw, Map<String, String> expected) {
+    final (:outputs, :originals) = _stage(raw, expected);
     for (final entry in outputs.entries) {
       final file = checkedFile(root, entry.key, source: true);
       final bytes = entry.value;
@@ -433,7 +471,7 @@ class FeatureEdits {
       _original.putIfAbsent(entry.key, () => originals[entry.key]);
       _last[entry.key] = _digest(bytes);
     }
-    return staged.keys.toList();
+    return outputs.keys.toList();
   }
 
   List<String> rollback() {

@@ -39,6 +39,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Find spare grid space, misaligned icons and weak list headings | [Visual checks](docs/feature-workflow.md#check-grid-spacing-and-alignment) and [Android results](docs/android-field-trials.md#choosing-between-grid-repairs) |
 | Reuse measured project styles across screens and agent sessions | [Save and recall design references](docs/feature-workflow.md#reuse-design-references-across-sessions) |
 | Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
+| Check a proposed edit before touching the app | [Offline syntax and layout checks](docs/feature-workflow.md#check-a-proposal-before-writing) and [Notive results](docs/feature-pilot-results.md#checking-proposals-before-hot-reload) |
 | Measure first-pass results, repairs and model tokens | [Agent usage](docs/feature-workflow.md#measure-agent-usage) and [two Android trials](docs/feature-pilot-results.md#live-agent-trials-on-android) |
 | Choose a UI repair that passes on every target device | [Compare repairs across devices](docs/feature-workflow.md#compare-repairs-across-devices) and [Android trial](docs/android-field-trials.md#joint-repair-comparison) |
 | Catch layout failures before leaving each screen in a flow | [Feature checkpoints](docs/feature-workflow.md#review-each-screen-in-a-flow) and [public app results](docs/feature-pilot-results.md#checkpoints-across-a-feature) |

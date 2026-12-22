@@ -101,7 +101,7 @@ void main() {
     file('pubspec.yaml', 'name: sample');
     theme = file('lib/theme.dart', 'light');
     sources = file('lib/row.dart', 'row');
-    otherFile = file('lib/other.dart', 'old');
+    otherFile = file('lib/other.dart', "const label = 'old';");
     store = FeatureStore(root);
     memory = DesignMemory(store);
     team = Team();
@@ -364,7 +364,7 @@ void main() {
       expect(v['designMemory'], {'compared': 1, 'differences': 1});
       expect(v['findings'].single, containsPair('kind', 'projectStyleDrift'));
       expect(v['findings'].single['severity'], 'advisory');
-      expect(otherFile.readAsStringSync(), 'new');
+      expect(otherFile.readAsStringSync(), "const label = 'new';");
       expect(calls, hasLength(2));
       expect(calls.first['learn'], isNull);
       expect(calls.last['learn'], true);
