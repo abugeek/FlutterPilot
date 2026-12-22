@@ -3,9 +3,30 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:vm_service/vm_service.dart' show VM;
 
-/// Device aliases and forwarded ports can differ across MCP clients. A VM's
-/// process and start time identify the running app. DWDS may expose neither.
+/// Native getVM can report two adjacent millisecond start times for one VM.
+/// The service isolate lives across app hot restarts and forwarded ports.
+/// Never key a lock on the UI isolate, which is replaced by a hot restart.
+String vmInstanceKey(VM vm, String uri) {
+  final service = vm.systemIsolates
+      ?.where((i) => i.name == 'vm-service')
+      .firstOrNull
+      ?.id;
+  if (service != null && service.isNotEmpty && (vm.pid ?? 0) > 0) {
+    final identity = '${vm.operatingSystem}/${vm.pid}/service/$service';
+    return sha256.convert(utf8.encode(identity)).toString();
+  }
+  return appInstanceKey(
+    uri: uri,
+    process: vm.pid,
+    started: vm.startTime,
+    platform: vm.operatingSystem,
+  );
+}
+
+/// Fallback for peers without a service isolate ID. DWDS can lack both
+/// the native process ID and start time.
 String appInstanceKey({
   required String uri,
   int? process,

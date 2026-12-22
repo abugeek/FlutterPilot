@@ -30,6 +30,10 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           'relaunch': JsonSchema.boolean(
             description: 'Stop the running app and rebuild.',
           ),
+          'guardInstance': JsonSchema.string(
+            description:
+                'Check restart eligibility of this writer instance. With relaunch:true, replace only that process.',
+          ),
           'waitSeconds': JsonSchema.integer(
             description: 'Return early if still building (default 600).',
           ),
@@ -44,6 +48,66 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
         isError: isError,
         content: [TextContent(text: text)],
       );
+
+  // Unlike a general launch, a persistence check must prove which project
+  // and process are running. Endpoint changes alone do not identify a restart.
+  Future<({String instance, String device, int process})> _restartIdentity(
+    Directory root,
+  ) async {
+    final context = _activeContext;
+    final service = context?.service;
+    if (context == null ||
+        service == null ||
+        context.isWeb ||
+        context.buildMode != BuildMode.debug ||
+        hasLaunchConfig(root)) {
+      throw const FormatException(
+        'Restart checks need a connected native debug app with no custom launch.json.',
+      );
+    }
+    final vm = await service.getVM().timeout(_Constants.vmServiceTimeout);
+    if ((vm.pid ?? 0) <= 0 || (vm.startTime ?? 0) <= 0) {
+      throw const FormatException(
+        'Cannot verify a fresh process on this target.',
+      );
+    }
+    final instance = vmInstanceKey(vm, context.uri);
+    final isolate = await _uiIsolateId(service, context.cachedMainIsolateId);
+    final entry = isolate == null
+        ? null
+        : await _appEntrypoint(service, isolate);
+    if (entry == null ||
+        !RegExp(r'^package:[^/]+/main\.dart$').hasMatch(entry.mainImport) ||
+        !FileSystemEntity.identicalSync(root.path, entry.root)) {
+      throw const FormatException(
+        'The connected app must run lib/main.dart in this project.',
+      );
+    }
+    // For mobile, an arbitrary fleet alias cannot identify a physical
+    // device. Require the URI written by our launcher for this device ID.
+    var device = deviceForPlatform(vm.operatingSystem);
+    if (device == null) {
+      final name = context.deviceId;
+      final recorded =
+          name == 'default' || !RegExp(r'^[\w.:-]+$').hasMatch(name)
+          ? null
+          : _launchUriFile(root, name);
+      if (recorded == null ||
+          normalizeVmServiceUri(recorded) !=
+              normalizeVmServiceUri(context.uri)) {
+        throw const FormatException(
+          'Launch the mobile app with launch_app(device: ...) first to verify its device.',
+        );
+      }
+      device = name;
+    }
+    if (!identical(_activeContext, context) ||
+        !identical(context.service, service) ||
+        context.appInstance != instance) {
+      throw const FormatException('App changed while checking the process.');
+    }
+    return (instance: instance, device: device, process: vm.pid!);
+  }
 
   Future<CallToolResult> _launchApp(
     Map<String, dynamic> params, [
@@ -68,12 +132,67 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     } on FormatException catch (e) {
       rootProblem = e.message;
     }
+    final guard = params['guardInstance'] as String?;
+    String? guardedDevice;
+    int? previousProcess;
+    if (guard != null) {
+      if (foundRoot == null ||
+          params['project'] == null ||
+          params['device'] != null ||
+          params['target'] != null ||
+          params['mode'] != null ||
+          !connected ||
+          !_writers.owns(guard)) {
+        return _launchResult(
+          'A guarded restart needs the current writer, the exact project and no device, target or mode override.',
+          isError: true,
+        );
+      }
+      try {
+        final current = await _restartIdentity(foundRoot);
+        guardedDevice = current.device;
+        previousProcess = current.process;
+        if (current.instance != guard ||
+            VerificationCheckpoint(foundRoot, guard).exists) {
+          throw const FormatException(
+            'App changed or a verification is pending. Nothing was stopped.',
+          );
+        }
+        final uri = _uriRunningOn(guardedDevice);
+        if (uri == null ||
+            normalizeVmServiceUri(uri) !=
+                normalizeVmServiceUri(_connectedUri!)) {
+          throw const FormatException(
+            'Cannot confirm the active launch target. Nothing was stopped.',
+          );
+        }
+        if (!relaunch) {
+          return CallToolResult(
+            content: [
+              TextContent(text: 'Process verified. Nothing was stopped.'),
+            ],
+            structuredContent: {
+              'ready': true,
+              'instance': guard,
+              'device': guardedDevice,
+            },
+          );
+        }
+      } on FormatException catch (e) {
+        return _launchResult(e.message, isError: true);
+      } on Object {
+        return _launchResult(
+          'Cannot verify the active project. Nothing was stopped.',
+          isError: true,
+        );
+      }
+    }
     final activeName = _fleetManager.activeDeviceId;
     final runningName = relaunch && connected && activeName != 'default'
         ? activeName
         : null;
     final asked = launchDevice(
-      requested: params['device'] as String?,
+      requested: guardedDevice ?? params['device'] as String?,
       hasConfig: hasConfig,
       takesDevice: takesDevice,
       configDevice: configDevice,
@@ -143,7 +262,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           target: params['target'] as String?,
           mode: params['mode'] as String?,
         ),
-        stop: () => _stopRunningApp(root, asked),
+        stop: () => _stopRunningApp(root, asked, guard: guard),
       );
     } on FormatException catch (e) {
       return _launchResult(e.message, isError: true);
@@ -264,6 +383,41 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           vm,
           sdk: _activeContext?.hasSdk == true,
         );
+    if (guard != null) {
+      try {
+        final next = await _restartIdentity(root);
+        if (!drawn ||
+            next.instance == guard ||
+            next.process == previousProcess ||
+            next.device != guardedDevice ||
+            _activeContext?.deviceId != guardedDevice ||
+            !_writers.acquire(next.instance)) {
+          throw const FormatException(
+            'Could not confirm a fresh, ready process on the same device.',
+          );
+        }
+        return CallToolResult(
+          content: [
+            TextContent(
+              text: 'Restarted on $guardedDevice and acquired the new writer.',
+            ),
+          ],
+          structuredContent: {
+            'restarted': true,
+            'previousInstance': guard,
+            'instance': next.instance,
+            'device': next.device,
+          },
+        );
+      } on FormatException catch (e) {
+        return _launchResult(e.message, isError: true);
+      } on Object {
+        return _launchResult(
+          'New process identity unconfirmed. Inspect the session.',
+          isError: true,
+        );
+      }
+    }
     final info = await probeDevice(
       _connectedUri ?? uri,
     ).then<Object>((i) => i, onError: (_) => 'the app');
@@ -380,7 +534,11 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
   /// launch command: asks the app to exit (flutter run then ends by itself,
   /// whoever started it), then stops a launch command of ours that is still
   /// there.
-  Future<void> _stopRunningApp(Directory root, String? device) async {
+  Future<void> _stopRunningApp(
+    Directory root,
+    String? device, {
+    String? guard,
+  }) async {
     final call = _SessionCall.current;
     void checkCancelled() {
       if (call?.cancelled == true) {
@@ -392,6 +550,12 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     final uri = device == null ? _connectedUri : _uriRunningOn(device);
     final own = uri != null && uri != _connectedUri;
     VmService? vm = own ? null : _vmService;
+    if (guard != null &&
+        (own || vm == null || call == null || !_writers.owns(guard))) {
+      throw const FormatException(
+        'Writer target changed. Nothing was stopped.',
+      );
+    }
     if (own) {
       try {
         vm = await connectVmService(uri);
@@ -409,12 +573,12 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           );
         }
         if (call != null) {
-          final key = appInstanceKey(
-            uri: uri ?? '',
-            process: target.pid,
-            started: target.startTime,
-            platform: target.operatingSystem,
-          );
+          final key = vmInstanceKey(target, uri ?? '');
+          if (guard != null && guard != key) {
+            throw const FormatException(
+              'Process changed. Nothing was stopped.',
+            );
+          }
           final held = _writers.owns(key);
           if (!_writers.enter(key)) {
             throw const FormatException(_AgentSession._blocked);
@@ -429,10 +593,22 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           final rpcs = (await vm.getIsolate(ref.id!)).extensionRPCs ?? const [];
           if (!rpcs.contains('ext.flutter.exit')) continue;
           checkCancelled();
+          if (guard != null &&
+              (!identical(vm, _vmService) ||
+                  _activeContext?.appInstance != guard)) {
+            throw const FormatException(
+              'Process changed. Nothing was stopped.',
+            );
+          }
           exiting = true;
           await vm
               .callServiceExtension('ext.flutter.exit', isolateId: ref.id)
               .timeout(const Duration(seconds: 2));
+        }
+        if (guard != null && !exiting) {
+          throw const FormatException(
+            'This app cannot confirm an exit. Nothing was stopped.',
+          );
         }
       } on FormatException {
         rethrow;
@@ -452,6 +628,11 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     }
     final pid = runningLaunchPid(root, device: device);
     if (pid != null) {
+      if (guard != null) {
+        throw const FormatException(
+          'The old launcher is still running. Check the app before retrying.',
+        );
+      }
       checkCancelled();
       await killLaunchTree(pid);
       for (

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fp_server/src/writer_lease.dart';
 import 'package:test/test.dart';
+import 'package:vm_service/vm_service.dart' show VM, IsolateRef;
 
 void main() {
   late Directory dir;
@@ -11,6 +12,28 @@ void main() {
     dir = Directory.systemTemp.createTempSync('fp-lock-test-');
     addTearDown(() => dir.deleteSync(recursive: true));
   });
+
+  test(
+    'one service owns one lock despite clock jitter or a new UI isolate',
+    () {
+      VM vm(int stamp, String service, String ui) => VM(
+        pid: 100,
+        startTime: stamp,
+        operatingSystem: 'windows',
+        isolates: [IsolateRef(id: ui, name: 'main')],
+        systemIsolates: [IsolateRef(id: service, name: 'vm-service')],
+      );
+      final a = vmInstanceKey(vm(999, 'isolates/10', 'a'), 'ws://localhost:1/');
+      final b = vmInstanceKey(
+        vm(1000, 'isolates/10', 'b'),
+        'ws://localhost:2/',
+      );
+      final c = vmInstanceKey(vm(999, 'isolates/20', 'c'), 'ws://localhost:1/');
+      expect(a, b);
+      expect(a, isNot(c));
+      expect(a, matches(RegExp(r'^[a-f0-9]{64}$')));
+    },
+  );
 
   test('identity is independent of forwarded port, alias or auth code', () {
     expect(key, appInstanceKey(uri: 'http://127.0.0.1:7070/different=/'));

@@ -124,6 +124,7 @@ extension _AgentSession on _FlutterPilotServerBase {
             ? 'redacted'
             : context.deviceId,
         'instance': key,
+        'guardedRelaunch': true,
         'writer': status,
       },
     );

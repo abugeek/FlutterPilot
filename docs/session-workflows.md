@@ -168,6 +168,12 @@ case with its own criterion. Closing a criterion gathers evidence. Use
   and then `writer: "acquire"` in the new process. Writers share a host and
   temporary directory. Idle leases expire after two minutes. A fleet
   rejects duplicate app identities and checks reachable leases up front.
+  Native writer identity uses the VM service isolate when it is available.
+  This keeps forwarded connections together even when the start timestamp
+  fluctuates slightly. Older peers fall back to process and start time, then
+  endpoint identity. Before upgrading, finish any active verification and
+  restart all writer sessions together. Older builds can use different lock
+  and checkpoint keys for the same VM.
 - Resume with `verify_feature(resume: true)` against the same running VM.
   Match numeric positions to your original criteria. The versioned checkpoint
   in `.dart_tool/flutterpilot` retains closed verdicts and at most 128 recent

@@ -17,8 +17,12 @@ void main() {
       // and count every attempted SDK mutation independently of MCP replies.
       final root = Directory.systemTemp.createTempSync('fp-handoff-');
       addTearDown(() => root.deleteSync(recursive: true));
-      File('${root.path}/pubspec.yaml').writeAsStringSync('name: fixture\n');
-      final source = File('${root.path}/lib/main.dart').uri.toString();
+      File('${root.path}/pubspec.yaml').writeAsStringSync(
+        'name: fixture\ndependencies:\n  flutter:\n    sdk: flutter\n',
+      );
+      final mainFile = File('${root.path}/lib/main.dart')
+        ..createSync(recursive: true);
+      final source = mainFile.uri.toString();
       final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => http.close(force: true));
       final uri = 'ws://127.0.0.1:${http.port}/private-token=/ws';
@@ -30,12 +34,14 @@ void main() {
         platform: 'linux',
       );
       var changes = 0;
+      var exits = 0;
       const isolate = {'id': 'isolates/1', 'name': 'main', 'number': '1'};
       http.listen((request) async {
         final ws = await WebSocketTransformer.upgrade(request);
         await for (final raw in ws) {
           final msg = jsonDecode(raw as String);
           if (msg['method'] == 'ext.flutterpilot.simulateNetwork') changes++;
+          if (msg['method'] == 'ext.flutter.exit') exits++;
           final result = switch (msg['method']) {
             'getVM' => {
               'type': 'VM',
@@ -55,6 +61,7 @@ void main() {
                 'uri': source,
               },
               'extensionRPCs': [
+                'ext.flutter.exit',
                 'ext.flutterpilot.simulateNetwork',
                 'ext.flutterpilot.getAppSnapshot',
               ],
@@ -118,6 +125,30 @@ void main() {
       await expectLease(first, 'status', 'writer');
       await expectLease(second, 'status', 'not held');
       await expectLease(observer, 'status', 'observer');
+      final guarded = {'project': root.path, 'guardInstance': key};
+      final preflight = await first.callTool('launch_app', guarded);
+      final ready = InProcessMcpClient.structuredOf(preflight);
+      expect(
+        ready?['ready'],
+        true,
+        reason: InProcessMcpClient.textOf(preflight),
+      );
+      expect(ready?['instance'], key);
+      expect(ready?['device'], 'linux');
+      for (final refused in [
+        {...guarded, 'guardInstance': '0' * 64, 'relaunch': true},
+        {...guarded, 'device': 'linux', 'relaunch': true},
+        {...guarded, 'project': '${root.path}/other', 'relaunch': true},
+      ]) {
+        final result = await first.callTool('launch_app', refused);
+        expect(result['result']['isError'], true);
+      }
+      final wrongWriter = await second.callTool('launch_app', {
+        ...guarded,
+        'relaunch': true,
+      });
+      expect(wrongWriter['result']['isError'], true);
+      expect(exits, 0);
       const change = {'condition': 'offline'};
       expect(
         await call(first, 'verify_feature', {

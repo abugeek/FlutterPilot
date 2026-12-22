@@ -34,12 +34,7 @@ class DeviceRuntimeContext {
   }
 
   void identify(VM vm) {
-    _appInstance = appInstanceKey(
-      uri: uri,
-      process: vm.pid,
-      started: vm.startTime,
-      platform: vm.operatingSystem,
-    );
+    _appInstance = vmInstanceKey(vm, uri);
   }
 
   StreamSubscription<Event>? extensionEvents;
