@@ -316,10 +316,8 @@ the decision thresholds, and redaction.
 
 ## CI
 
-The `startup-benchmark` job in `.github/workflows/unit.yml` runs the harness on
-Linux and Windows with `--trials 5` and uploads the report on failure. Fewer
-trials keep the gate quick; the numbers there are directional and never compared
-across operating systems.
+The harness is not run in CI: it measures rather than gates. Its own tests
+run with the rest of the server's.
 
 ## Removable
 

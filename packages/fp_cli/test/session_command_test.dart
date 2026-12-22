@@ -43,6 +43,23 @@ void main() {
   late File fake;
   late String root;
   late SessionFiles files;
+  // Compiled once: every `run` below would otherwise compile the CLI again,
+  // which timed out on CI's Windows runner.
+  late Directory build;
+  late String cli;
+  setUpAll(() async {
+    build = Directory.systemTemp.createTempSync('fp cli ');
+    cli = p.join(build.path, 'fp.dill');
+    final result = await Process.run(Platform.resolvedExecutable, [
+      'compile',
+      'kernel',
+      'bin/fp.dart',
+      '-o',
+      cli,
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr}\n${result.stdout}');
+  });
+  tearDownAll(() => build.deleteSync(recursive: true));
   setUp(() {
     workspace = Directory.systemTemp.createTempSync('fp session ');
     root = workspace.resolveSymbolicLinksSync();
@@ -73,16 +90,7 @@ void main() {
   Future<Map> run(List<String> args, {bool success = true}) async {
     final result = await Process.run(
       Platform.resolvedExecutable,
-      [
-        'bin/fp.dart',
-        'session',
-        '--name',
-        'probe',
-        '-p',
-        root,
-        '--json',
-        ...args,
-      ],
+      [cli, 'session', '--name', 'probe', '-p', root, '--json', ...args],
       environment: {'FLUTTERPILOT_HOME': root},
     );
     expect(
