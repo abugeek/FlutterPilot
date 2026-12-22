@@ -8,6 +8,10 @@ Widget _page({
   int count = 4,
   bool flat = false,
   bool custom = false,
+  bool icon = false,
+  bool varied = false,
+  double? secondary,
+  FontWeight? weight,
   bool selected = false,
   double shift = 0,
   bool rtl = false,
@@ -23,6 +27,9 @@ Widget _page({
     final tile = ListTile(
       onTap: () {},
       selected: selected && i == 1,
+      leading: icon
+          ? Icon(Icons.article, size: varied && i == 2 ? 28 : 20)
+          : null,
       contentPadding: EdgeInsetsDirectional.only(
         start: 16 + (i == 2 ? shift : 0),
         end: 16,
@@ -31,7 +38,13 @@ Widget _page({
       subtitle: subtitles
           ? Text(
               'private subtitle $i',
-              style: flat
+              style: secondary != null
+                  ? text.copyWith(
+                      fontSize: secondary,
+                      fontWeight: weight,
+                      color: custom ? Colors.grey : null,
+                    )
+                  : flat
                   ? (custom ? text.copyWith(color: Colors.grey) : text)
                   : null,
             )
@@ -100,6 +113,48 @@ void main() {
       expect((await check(tester, page))['weakHierarchy'], isNull);
     }
   });
+  testWidgets('distinguish a repeated stronger subtitle from competing cues', (
+    tester,
+  ) async {
+    for (final page in [
+      _page(subtitles: true, secondary: 18),
+      _page(subtitles: true, secondary: 15, weight: FontWeight.w600),
+    ]) {
+      final result = await check(tester, page);
+      expect(
+        result['weakHierarchy'].single['details'],
+        contains('outweigh titles'),
+      );
+    }
+    for (final page in [
+      _page(subtitles: true, secondary: 16),
+      _page(subtitles: true, secondary: 18, custom: true),
+      _page(subtitles: true, secondary: 18, weight: FontWeight.w300),
+      _page(subtitles: true, secondary: 15, weight: FontWeight.w500),
+      _page(subtitles: true, secondary: 18, selected: true),
+    ]) {
+      expect((await check(tester, page))['weakHierarchy'], isNull);
+    }
+  });
+  testWidgets(
+    'equal icon widths permit title alignment checks in either direction',
+    (tester) async {
+      for (final rtl in [true, false]) {
+        final result = await check(
+          tester,
+          _page(icon: true, shift: 8, rtl: rtl),
+        );
+        expect(result['rowAlignment'].single['details'], contains('3 peers'));
+        expect(
+          (await check(
+            tester,
+            _page(icon: true, varied: true, shift: 8, rtl: rtl),
+          ))['rowAlignment'],
+          isNull,
+        );
+      }
+    },
+  );
   testWidgets(
     'compare title insets in reading direction without flagging section breaks',
     (tester) async {

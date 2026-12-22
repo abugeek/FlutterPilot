@@ -483,6 +483,8 @@ void main() {
       'fieldAlignment': 15,
       'cardStack': 16,
       'rowAlignment': 17,
+      'gridSpace': 18,
+      'gridAlignment': 19,
     };
     final hints = <Map<String, dynamic>>[];
     for (final view in ['390x810', '1180x800']) {

@@ -2042,6 +2042,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 'peerDrift': 'Style differs from peers (review)',
                 'cardStack': 'Repeated single-action cards (review)',
                 'rowAlignment': 'Misaligned list titles (review)',
+                'gridSpace': 'Spare grid height (review)',
+                'gridAlignment': 'Misaligned grid icons (review)',
                 'weakHierarchy': 'Weak heading emphasis (review)',
                 'unevenGaps': 'Uneven gaps between peers (review)',
               }.entries) {
@@ -2142,6 +2144,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'unevenGaps',
               'cardStack',
               'rowAlignment',
+              'gridSpace',
+              'gridAlignment',
               'weakHierarchy',
               'textHeight',
               'smallNavigation',

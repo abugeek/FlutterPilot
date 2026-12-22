@@ -20,6 +20,29 @@ class _RepairComparison {
   List? bestEdits;
   int? bestIndex;
   List<int>? _bestRetention;
+  Map<String, DesignFit> _bestFits = {};
+  bool _confirmStyles = false;
+
+  // A tie requires the same coverage per device. A missing role, fewer
+  // measured sessions or a new mismatch on any device cannot win it.
+  bool _preserves(Map<String, DesignFit> next, Map<String, DesignFit> prior) =>
+      next.length == baseline.length &&
+      prior.length == baseline.length &&
+      prior.entries.every((e) => next[e.key]?.preserves(e.value) == true);
+
+  static int _differences(Map<String, DesignFit> fits) =>
+      fits.values.fold(0, (sum, fit) => sum + fit.differences);
+
+  static bool _sameGrids(
+    Map<String, _RepairSample> next,
+    Map<String, _RepairSample> prior,
+  ) => next.entries.every((e) {
+    final a = e.value.grids;
+    final b = prior[e.key]?.grids;
+    return b != null &&
+        a.length == b.length &&
+        a.entries.every((cell) => b[cell.key] == cell.value);
+  });
 
   // Compare the same grid at the same layout index on each device. A
   // smaller viewport may need fewer cells to remain legible. Never reward
@@ -93,6 +116,7 @@ class _RepairComparison {
     FeatureJson attempt,
     List edits, {
     required bool confirm,
+    required Map<String, DesignFit> fits,
   }) {
     final row = <String, dynamic>{'candidate': confirm ? bestIndex : index};
     if (confirm) {
@@ -144,6 +168,18 @@ class _RepairComparison {
       reason ??=
           'Could not confirm the visible grid capacity of the selected repair.';
     }
+    if (fits.length == baseline.length) {
+      row['designFit'] = {
+        'compared': fits.values.fold<int>(0, (sum, fit) => sum + fit.compared),
+        'differences': _differences(fits),
+      };
+    }
+    if (confirm &&
+        _confirmStyles &&
+        (!_preserves(fits, _bestFits) || !_sameGrids(samples, best!))) {
+      reason ??=
+          'Could not confirm the project styles used to choose this repair.';
+    }
     if (reason != null) {
       row['reason'] = reason;
       row['eligible'] = false;
@@ -154,19 +190,39 @@ class _RepairComparison {
       summary['selected'] = bestIndex;
     } else {
       final prior = _bestRetention;
-      final tieBreak =
+      final gridWins =
           best != null &&
           _total(samples) == _total(best!) &&
           prior != null &&
           retained != null &&
           _keepsEveryGrid(retained, prior) &&
           _sum(retained) > _sum(prior);
-      if (best == null || _total(samples) < _total(best!) || tieBreak) {
-        if (tieBreak) row['tieBreak'] = 'retainedGridCells';
+      final tied =
+          best != null &&
+          _total(samples) == _total(best!) &&
+          (retained != null || baseline.values.every((v) => v.grids.isEmpty)) &&
+          _sameGrids(samples, best!);
+      final styleWins =
+          tied &&
+          _preserves(fits, _bestFits) &&
+          _differences(fits) < _differences(_bestFits);
+      if (best == null ||
+          _total(samples) < _total(best!) ||
+          gridWins ||
+          styleWins) {
+        if (gridWins) row['tieBreak'] = 'retainedGridCells';
+        if (styleWins) row['tieBreak'] = 'designFit';
+        _confirmStyles = styleWins;
+        _bestFits = Map.of(fits);
         best = samples;
         bestEdits = edits;
         bestIndex = index;
         _bestRetention = retained;
+      } else if (tied &&
+          _preserves(_bestFits, fits) &&
+          _differences(_bestFits) < _differences(fits)) {
+        _confirmStyles = true;
+        row['keptPriorFor'] = 'designFit';
       }
     }
     return true;
@@ -231,6 +287,9 @@ class _RepairSample {
         }
         for (final MapEntry(:key, :value) in issues.entries) {
           if (key is! String || value is! int || value < 0) return null;
+          // A space-saving suggestion is an experiment, never a reason to
+          // reject a fix that needed more room for a caption.
+          if (key == 'gridSpace') continue;
           counts[(phase, name, key)] = value;
         }
       }

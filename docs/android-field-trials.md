@@ -348,3 +348,58 @@ Filtering out unrelated category styles reduced the added context by
 and reused the existing audit. Small timing differences varied with host
 load. These measurements exclude model calls, prompts, tool schemas and
 image tokens.
+
+### Choosing between grid repairs
+
+We drove a disposable ConverterNOW build on Android 11 at 360 × 752 dp
+using the [category plan](fixtures/category-repairs.json) and a saved
+Categories reference. The existing two-column grid used 180 dp rows.
+The tallest measured icon and caption group spanned 87.65 dp. At normal
+text size, `gridSpace` suggested trying 144 dp rows. At 2×, the caption
+needed 81.29 dp in 67.2 dp and only the height warning appeared.
+A separate controlled change moved one icon 8 dp to the right. The
+audit located row 1, column 1 and reported the measured offset.
+
+The scripted builder sized rows for the longest caption and switched to
+horizontal icon and text layouts when only one column fit. The last
+variant reduced the single-column row's extra height from 24 to 12 dp.
+The table counts complete grid slots before scrolling.
+
+| Variant | Normal | 2× text | Caption weight | Height warning |
+| --- | ---: | ---: | ---: | --- |
+| Original | 6 | 6 | 400 | Yes at 2× |
+| A | 8 | 5 | 500 | No |
+| B | 8 | 5 | 400 | No |
+| C | 8 | 6 | 400 | No |
+
+In [repair comparison](feature-workflow.md#break-repair-ties-with-saved-styles)
+B won against A in both orders. The rendered 18 sp caption matched the
+saved weight. With `--no-design-memory` and A first, A won. C beat B
+on retained cells and passed fresh confirmation. The extra two normal
+slots do not offset losses at 2×. The implementation caps retained
+cells at the baseline in each layout. We restored the original files
+after each experiment.
+
+Five warm pairs of A followed by B alternated the order of memory on
+and off. Each command included baseline, both proposals, restoration
+between attempts and final verification. The compiled CLI took a median
+5,221 ms with memory and 5,233 ms without. Median JSON stdout grew
+from 1,465 to 1,663 bytes and from 442 to 504 tokens using o200k_base.
+The difference in time was small relative to the spread of these runs.
+These results use local scripted edits, exclude model costs and measure
+a tie-break on a single public app.
+
+### Title emphasis in Notive
+
+We tested Notive's stock note rows and controlled sidebar variants on
+the Pixel 10a emulator. The stock rows triggered neither `rowAlignment`
+nor `weakHierarchy`. With equal leading icons, a title 64 dp from the
+start stood out against five titles inset 56 dp. The audit also flagged
+six subtitles at 18 dp and weight 600 paired with titles at 14 dp and
+weight 400, all in the same color. Changing only the subtitle color
+cleared the hierarchy hint while preserving the inset hint. A final
+variant with consistent insets, stronger titles and smaller subtitles
+cleared both. We restored the original sidebar and checked its bytes.
+
+These checks describe rendered layout. They cannot decide whether a
+secondary line is intentionally prominent or certify overall design quality.

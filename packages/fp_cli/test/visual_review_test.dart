@@ -112,6 +112,32 @@ _Json _sample(String name, {int keyboard = 0, String view = '360x752'}) => {
 };
 
 void main() {
+  test('grid hints include measurements and respect failOn', () async {
+    final screen = _Screen()
+      ..audit = _audit(
+        counts: {'gridAlignment': 1, 'gridSpace': 1},
+        facts: {
+          'layoutHints': [
+            {
+              'kind': 'gridSpace',
+              'source': 'lib/grid.dart:23:4',
+              'viewport': '360x752',
+              'details': 'Try 144dp rows.',
+            },
+          ],
+        },
+      );
+    final result = await visualReview({}, screen.call);
+    expect(result['passed'], true);
+    expect(result['findings'], hasLength(2));
+    expect(result['findings'].last['example'], contains('144dp'));
+    expect(result['findings'].last['location'], 'lib/grid.dart:23:4');
+    final strict = await visualReview({
+      'failOn': ['gridAlignment'],
+    }, screen.call);
+    expect(strict['passed'], false);
+    expect(strict['findings'].first['kind'], 'gridAlignment');
+  });
   test('list suggestions are advisory unless explicitly required', () async {
     final screen = _Screen()
       ..audit = _audit(counts: {'cardStack': 1, 'rowAlignment': 1});

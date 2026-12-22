@@ -118,6 +118,7 @@ class FeatureWorkflow {
         : designs.available(focus: plan.focus, spec: plan.visual['designSpec']);
     bool collectDesign() =>
         designId != null || design.active && plan.data['performance'] == null;
+    final fits = <String, DesignFit>{};
     Object? finalSamples;
     void observe(String name, FeatureJson result) {
       if (!collectDesign() || result['incomplete'] != false) return;
@@ -130,7 +131,8 @@ class FeatureWorkflow {
             ? visual['samples']
             : null;
       }
-      design.compare(result);
+      final fit = design.compare(result);
+      if (fit != null) fits[name] = fit;
       if (learning == 'off' && result['visual'] is FeatureJson) {
         result['visual'] = {...result['visual'] as FeatureJson}
           ..remove('samples');
@@ -367,6 +369,7 @@ class FeatureWorkflow {
             .toList();
         attempt['impact'] = intelligence['impact'];
         stage('verify');
+        fits.clear();
         // If the worker exits during an action, do not trigger a second one.
         skipRollbackReload = true;
         final evidence = fleet == null
@@ -478,6 +481,7 @@ class FeatureWorkflow {
             attempt,
             proposalEdits!,
             confirm: confirm,
+            fits: fits,
           );
           if (confirm && !eligible) {
             output['status'] = 'failed';

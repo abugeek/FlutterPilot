@@ -287,6 +287,14 @@ const _auditHints = {
     'Repeated single-action cards',
     'Try the same actions on a shared surface with ListTile.divideTiles. Keep cards that communicate grouping, selection or separate actions.',
   ),
+  'gridSpace': (
+    'Spare grid height',
+    'Try a smaller mainAxisExtent at this size. Preserve the tap area and recheck the longest caption at large text. Keep generous spacing when it helps scanning.',
+  ),
+  'gridAlignment': (
+    'Misaligned grid icons',
+    'Compare directional padding and Align on the icon wrapper. Check for deliberate optical correction.',
+  ),
   'rowAlignment': (
     'Misaligned list titles',
     'Compare directional contentPadding and the surrounding ListTileTheme. Keep intentional indentation for child items.',
@@ -375,6 +383,8 @@ const _advisory = {
   'peerDrift',
   'cardStack',
   'rowAlignment',
+  'gridSpace',
+  'gridAlignment',
   'weakHierarchy',
   'unevenGaps',
   'readingOrderJumps',

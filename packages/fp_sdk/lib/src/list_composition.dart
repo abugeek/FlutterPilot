@@ -115,19 +115,42 @@ extension _ListReview on CompositionAuditor {
     for (final row in rows) {
       if (!row.resolveLabels()) return;
     }
-    if (rows.every((row) => row.flat)) {
-      final title = first.title!;
-      final style = _type(title)!;
+    final title = first.title!;
+    final style = _type(title)!;
+    final subtitle = first.subtitle == null ? null : _type(first.subtitle!);
+    // A larger subtitle can be intentional (e.g. the value of a metric).
+    // Require a strong, repeated difference and no competing color cue.
+    if (subtitle != null &&
+        (style == subtitle ||
+            subtitle.size >= style.size + 2 &&
+                subtitle.weight >= style.weight ||
+            subtitle.size == style.size &&
+                subtitle.weight >= style.weight + 200) &&
+        rows.every(
+          (row) =>
+              _type(row.title!) == style &&
+              row.subtitle != null &&
+              _type(row.subtitle!) == subtitle &&
+              row.sameInk,
+        )) {
       final role = first.element.widget is ListTile
-          ? _suggestRole(title, style)
+          ? _suggestRole(title, subtitle)
           : '. Compare the local title and body styles.';
-      _suggest(
-        'weakHierarchy',
-        title,
-        '${rows.length} list titles and subtitles share ${_describe(style)} and color$role',
-      );
+      final details = style == subtitle
+          ? 'list titles and subtitles share ${_describe(style)} and color'
+          : 'list subtitles ${_describe(subtitle)} outweigh titles ${_describe(style)} in the same color. Check which should lead';
+      _suggest('weakHierarchy', title, '${rows.length} $details$role');
     }
-    if (rows.length < 4 || first.tile.leading != null) return;
+    if (rows.length < 4) return;
+    if (first.tile.leading != null) {
+      final width = first.iconWidth;
+      if (width == null ||
+          !rows.every(
+            (r) => r.iconWidth != null && (r.iconWidth! - width).abs() < 0.5,
+          )) {
+        return;
+      }
+    }
     final starts = [for (final row in rows) row.start];
     starts.sort();
     final common = starts[starts.length ~/ 2];
@@ -153,6 +176,7 @@ class _Tile {
   late final rtl = Directionality.maybeOf(element) == TextDirection.rtl;
   Element? title, subtitle;
   late final double start;
+  double? iconWidth;
 
   bool follows(_Tile previous) {
     final gap = bounds.top - previous.bounds.bottom;
@@ -185,6 +209,9 @@ class _Tile {
         title = child;
       } else if (identical(w, tile.subtitle)) {
         subtitle = child;
+      } else if (w is Icon && identical(w, tile.leading)) {
+        final rect = _bounds(child);
+        if (rect != null && _fullyVisible(child, rect)) iconWidth = rect.width;
       } else if (w is! Text && w is! Icon && w is! ListTile) {
         child.debugVisitOnstageChildren(visit);
       }
@@ -198,8 +225,9 @@ class _Tile {
     return start.isFinite;
   }
 
-  bool get flat {
-    if (subtitle == null || _type(subtitle!) != _type(title!)) return false;
+  bool get sameInk {
+    final box = _bounds(subtitle!);
+    if (box == null || !_fullyVisible(subtitle!, box)) return false;
     final a = (title!.renderObject as RenderParagraph).text.style;
     final b = (subtitle!.renderObject as RenderParagraph).text.style;
     return a != null &&

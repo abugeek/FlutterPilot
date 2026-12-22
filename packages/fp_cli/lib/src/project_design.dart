@@ -213,6 +213,21 @@ class DesignMemory {
   }
 }
 
+/// The exact contextual properties compared on one device. Keep these sets
+/// in memory. Counts (or the three displayed findings) cannot show whether
+/// a repair fixed one discrepancy by introducing a different one.
+class DesignFit {
+  final _covered = <_Key>{};
+  final _different = <_Key>{};
+  int get compared => _covered.length;
+  int get differences => _different.length;
+  bool preserves(DesignFit prior) =>
+      compared > 0 &&
+      compared == prior.compared &&
+      _covered.containsAll(prior._covered) &&
+      prior._different.containsAll(_different);
+}
+
 class ProjectDesign {
   ProjectDesign(this.focus);
   final String? focus;
@@ -278,12 +293,15 @@ class ProjectDesign {
   }
 
   // Compare the final audited screen only. Missing roles are normal on
-  // other screens. This evidence must never gate a run or change its score.
-  void compare(_Json evidence) {
+  // other screens. No pass/fail penalty. For equally good repairs keep
+  // separate evidence on repeated non-color roles for a final tie-break.
+  DesignFit? compare(_Json evidence) {
     final visual = evidence['visual'];
-    if (!active || visual is! _Json || visual['incomplete'] != false) return;
+    if (!active || visual is! _Json || visual['incomplete'] != false)
+      return null;
     final current = _Snapshot(visual['samples']);
-    if (!current.complete) return;
+    if (!current.complete) return null;
+    final fit = DesignFit();
     var matched = 0;
     final differences = <_Json>[];
     for (final MapEntry(:key, :value) in current.groups.entries) {
@@ -291,6 +309,11 @@ class ProjectDesign {
       if (rule == null) continue;
       matched++;
       final other = value.where((r) => r['value'] != rule['value']).firstOrNull;
+      if (!_color(key.property) &&
+          value.fold<int>(0, (sum, row) => sum + (row['count'] as int)) >= 3) {
+        fit._covered.add(key);
+        if (other != null) fit._different.add(key);
+      }
       if (other == null) continue;
       differences.add({
         'kind': 'projectStyleDrift',
@@ -306,13 +329,14 @@ class ProjectDesign {
         'advice': _advice[key.property],
       });
     }
-    if (matched == 0) return;
+    if (matched == 0) return null;
     evidence['visual'] = {
       ...visual,
       'designMemory': {'compared': matched, 'differences': differences.length},
       if (differences.isNotEmpty)
         'findings': [...?visual['findings'] as List?, ...differences.take(3)],
     };
+    return fit.compared == 0 ? null : fit;
   }
 
   _Json get summary => describe();

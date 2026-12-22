@@ -5,6 +5,7 @@ import 'package:fp_cli/src/feature_agents.dart';
 import 'package:fp_cli/src/feature_probe.dart';
 import 'package:fp_cli/src/feature_store.dart';
 import 'package:fp_cli/src/feature_workflow.dart';
+import 'package:fp_cli/src/learned_design.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -43,6 +44,31 @@ class Phone {
     0: {'textHeight': 1},
   };
   final fail = <int>{0};
+  final samples = <int, FeatureJson>{};
+  FeatureJson styles({
+    String spacing = '12dp',
+    String font = '18sp/400',
+    String color = '#FF112233',
+    int count = 4,
+    bool omitType = false,
+  }) => {
+    'viewport': name == 'small' ? '360x752' : '411x923',
+    'truncated': false,
+    'rows': [
+      for (final (property, value) in [
+        ('spacing', spacing),
+        if (!omitType) ('type', font),
+        ('color', color),
+      ])
+        {
+          'role': 'Grid/Tile/Column (light ltr 16.00)',
+          'property': property,
+          'value': value,
+          'count': count,
+          'source': 'lib/main.dart:2:5',
+        },
+    ],
+  };
   final cells = <int, int>{};
   final totals = <int, int>{};
   int? drift, lost, switched, missing;
@@ -91,6 +117,8 @@ class Phone {
         'visual': {
           'passed': passed,
           'incomplete': false,
+          if (q['learn'] == true && samples.containsKey(n))
+            'samples': [samples[n]],
           'findings': [
             for (final key in findings.keys)
               {'kind': key, 'severity': passed ? 'advisory' : 'error'},
@@ -491,6 +519,112 @@ void main() {
       expect(result['comparison']['selected'], 1);
     });
   }
+
+  Future<void> withReference() async {
+    await store.exclusive(
+      () async => DesignMemory(
+        store,
+      ).save('grid', [small.styles(), pixel.styles()], views: 2),
+    );
+    for (final phone in [small, pixel]) {
+      for (var i = 0; i < 4; i++) {
+        phone.samples[i] = phone.styles();
+      }
+    }
+  }
+
+  test(
+    'matching a saved role can break a tie after identical grid and issue coverage',
+    () async {
+      await withReference();
+      for (final phone in [small, pixel]) {
+        phone.cells.addAll({0: 6, 1: 6, 2: 6, 3: 6});
+        phone.samples[1] = phone.styles(spacing: '16dp');
+      }
+      final result = await run();
+      final c = result['comparison'];
+      expect(result['status'], 'passed', reason: result['reason']);
+      expect(c['selected'], 2);
+      expect(c['candidates'][1]['tieBreak'], 'designFit');
+      expect(c['confirmation']['designFit'], {'compared': 4, 'differences': 0});
+      expect(team.reviewed.last.toString(), isNot(contains('samples:')));
+    },
+  );
+
+  test('a closer first proposal stays first and is confirmed', () async {
+    await withReference();
+    small.samples[2] = small.styles(spacing: '16dp');
+    final result = await run();
+    expect(result['comparison']['selected'], 1);
+    expect(result['comparison']['candidates'][1]['keptPriorFor'], 'designFit');
+  });
+
+  for (final reason in [
+    'new difference',
+    'lost measurement',
+    'different role',
+    'different grid',
+    'lost grid',
+    'few peers',
+    'only color',
+    'less capacity',
+    'more issues',
+  ]) {
+    test('design fit cannot reward $reason', () async {
+      await withReference();
+      small.samples[1] = small.styles(spacing: '16dp', font: '18sp/500');
+      switch (reason) {
+        case 'new difference':
+          pixel.samples[2] = pixel.styles(spacing: '16dp');
+        case 'lost measurement':
+          pixel.samples.remove(2);
+        case 'different role':
+          small.samples[2] = small.styles(omitType: true);
+        case 'different grid':
+          pixel.cells.addAll({0: 6, 1: 6, 2: 6, 3: 6});
+          pixel.totals[2] = 21;
+        case 'lost grid':
+          pixel.cells[0] = 6;
+        case 'few peers':
+          small.samples[2] = small.styles(count: 2);
+        case 'only color':
+          small.samples[1] = small.styles(color: '#FF000000');
+        case 'less capacity':
+          small.cells.addAll({0: 6, 1: 5, 2: 4, 3: 5});
+        case 'more issues':
+          small.counts[2] = {'textHeight': 1};
+      }
+      final result = await run();
+      expect(result['comparison']['selected'], 1, reason: result['reason']);
+      expect(result['comparison']['candidates'][1]['tieBreak'], isNull);
+    });
+  }
+
+  test(
+    'a changed style in confirmation rolls back a decision based on that style',
+    () async {
+      await withReference();
+      pixel.samples[1] = pixel.styles(spacing: '16dp');
+      pixel.samples[3] = pixel.styles(spacing: '16dp');
+      final result = await run();
+      expect(result['status'], 'failed');
+      expect(
+        result['comparison']['confirmation']['reason'],
+        contains('project styles'),
+      );
+      expect(source.readAsStringSync(), original);
+    },
+  );
+
+  test(
+    'a density experiment cannot disqualify a valid repair needing taller rows',
+    () async {
+      small.counts[1] = {'gridSpace': 1};
+      final result = await run();
+      expect(result['comparison']['selected'], 1);
+      expect(result['comparison']['candidates'][0]['issues'], 0);
+    },
+  );
 
   test('failure to reproduce the selected capacity rolls back', () async {
     small.cells.addAll({0: 6, 1: 3, 2: 5, 3: 4});

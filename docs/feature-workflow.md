@@ -435,8 +435,9 @@ can serve different purposes.
 screen measurements take priority. The final audit checks matching roles
 and reports `designMemory.compared` and `designMemory.differences` when
 there are matches. Up to three `projectStyleDrift` findings show both
-values and the source locations. They are advisory and carry no repair
-score penalty. A reviewer can still reject an unintended change.
+values and the source locations. They are advisory and carry no issue
+score penalty. [Equally clean repairs](#break-repair-ties-with-saved-styles)
+can be compared against these examples. A reviewer can still reject an unintended change.
 Use `--no-design-memory` on `context`, `plan` or `run` to skip saved
 examples. This is independent of `visual.learn` and explicit saves.
 
@@ -645,6 +646,32 @@ has no more type emphasis than the next aligned paragraph. It also looks for
 one small gap outlier among at least five repeated siblings. Both suggestions
 are advisory. Check grouping, color and the local theme before applying them.
 
+### Check grid spacing and alignment
+
+Call `audit_screen_health(designQuality: true, condition: "current", preview: true)`.
+Repeat with `condition: "largeText"`. Read the source and measurements in
+`layoutHints`. The same checks run during feature verification.
+
+* `gridSpace` estimates the whole-dp row height that would fit one
+  additional complete row. It measures the vertical span from the icon to
+  the last caption line, including the gap. It only suggests a trial when
+  the tallest group uses at most 60% of its slot, another full row of
+  items exists and the trial leaves at least 24 dp of total spare height
+  in a slot of at least 48 dp. Keep the icon and text sizes. Check the flex
+  split, the longest label, other locales, and the preview at 2× before
+  adopting a new `mainAxisExtent`. A sparse grid can be intentional.
+* `gridAlignment` locates a single icon 4–16 dp off center among equally
+  wide peers whose centers are within 1 dp. The column is counted from
+  the left even in RTL. Check for deliberate optical adjustments.
+
+These heuristics look for at least two full rows and two columns at the
+start of a regular vertical grid. They sample up to 48 app-created
+two-child Columns with an icon or image above plain text. They skip
+unrecognized slots, mixed icon heights and clipped captions. The
+estimate uses current layout boxes. Offscreen labels, overlays and
+custom drawing can change the result. Neither finding fails a check
+unless included in `visual.failOn`.
+
 ### Review repeated list rows
 
 Use `audit_screen_health(designQuality: true, preview: true)` in a debug
@@ -655,8 +682,8 @@ the existing frame and never send the labels in these hints.
 | Advisory | What triggered it | What to try |
 | --- | --- | --- |
 | `cardStack` | At least four similar single-action ListTiles, each in its own Card, with at least 24 dp of combined vertical overhead | Preview a shared surface with dividers. Keep cards that convey grouping or independent actions. |
-| `rowAlignment` | One title box starts 3–16 dp away from at least three matching peers without leading widgets | Compare directional `contentPadding` and check for intentional nesting. |
-| `weakHierarchy` | At least three title/subtitle pairs repeat the same scaled size, weight, color and other type details | Try the suggested local TextTheme role. Check color and space in the preview before changing the title. |
+| `rowAlignment` | One title box starts 3–16 dp away from at least three matching peers with no leading widgets or equally wide leading icons | Compare directional `contentPadding` and check for intentional nesting. |
+| `weakHierarchy` | At least three matching pairs use the same type and color, or the subtitle is substantially larger or heavier with no color distinction | Decide which line matters most. Check the suggested TextTheme role and preserve intentional emphasis on a value. |
 
 These are review prompts. Include a kind in `visual.failOn` to require a
 fix. Independent repair comparison also checks for increases in advisory
@@ -759,11 +786,13 @@ fp feature run category-repairs.json --team /trusted/team.json --apply --compare
 * The same assertions, reviews, analysis and tests requested for the
   run apply to each candidate. The measured phase, state, viewport,
   text scale and keyboard insets must match. An increased issue count
-  in **any** category for a phase and state rules out a candidate, even
-  when other counts fell. Counts combine all viewports in that state.
+  in any scored category for a phase and state rules out a candidate,
+  even when other counts fell. `gridSpace` is a trial suggestion and
+  excluded from scoring. An explicit `failOn` still applies. Counts
+  combine all viewports in that state.
   A changed location or severity within one count can escape detection.
   Review the previews, especially when a fix changes information density.
-* Among eligible patches the smallest total number of reported issues
+* Among eligible patches the smallest total number of scored issues
   wins. For a tie, check [grid capacity](#keep-grid-items-in-view).
   FlutterPilot reapplies the exact
   winner and checks it again, including the selected reviews and tests.
@@ -789,7 +818,7 @@ Check `conditions[].grid` for an audit or the checkpoint's
 Among equally clean repairs, a later proposal wins if it retains more
 complete cells on at least one measured layout and loses none on any
 other layout or device. Credit stops at the original count for each
-sample. In all other ties the earlier proposal stays ahead. If a grid
+sample. If a grid
 measurement is missing or the item total changed, skip that tie-break.
 A winner with comparable measurements must reproduce its retained
 counts during confirmation. Check `comparison.baselineGridCells` and
@@ -803,7 +832,26 @@ A slot can still have content obscured by an overlay. The same total
 does not prove that item identities or label quality stayed the same.
 Check the previews and run your behavior plan after selecting a repair.
 
-See [ConverterNOW at 2× text](android-field-trials.md#keeping-more-categories-visible).
+### Break repair ties with saved styles
+
+When issue totals and per-layout grid measurements match, the runner
+checks [saved project examples](#reuse-design-references-across-sessions).
+Only a strict reduction in differences across the same repeated roles can
+change the lead. A new mismatch on another device, a lost style measurement
+or a color change alone cannot win. Each device must supply comparable
+non-color properties with at least three observed instances per role.
+Other ties keep the earlier proposal. Use `--no-design-memory` to skip this
+comparison.
+
+Read `comparison.candidates[].designFit` for totals across devices.
+`tieBreak: "designFit"` means the later candidate took the lead.
+`keptPriorFor: "designFit"` identifies a closer earlier match. The chosen
+repair has to reproduce the coverage and grid measurements without new
+style differences on confirmation. Otherwise the runner attempts rollback.
+Outside a comparison, saved examples remain advisory.
+
+See [the Android trials](android-field-trials.md#choosing-between-grid-repairs)
+for both tie-breaks and the measured cost.
 
 ### Compare repairs across devices
 

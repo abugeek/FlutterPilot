@@ -125,9 +125,18 @@ affected viewport and source. Check tight tile heights, narrow text columns,
 selection labels that stop scaling and field insets. Preserve the user's
 text size. Recheck the screen after opening an item or switching tabs.
 
+For `gridSpace`, test the suggested row height and compare the complete
+cell count at both text sizes. Recheck the longest label and avoid shrinking
+text or tap targets. For `gridAlignment`, use the physical column from
+the left and inspect the icon wrapper before adjusting padding.
+
+In a repair comparison, check `designFit` when two candidates have the
+same issue counts and grid capacity. A closer match to the saved project
+styles can break the tie. Confirm the winning layout with the previews.
+
 For repeated ListTiles, follow `rowAlignment` to the unusual title inset.
 Check for intentional nesting. With `weakHierarchy`, compare the title
-style to the local TextTheme suggestion. With `cardStack`, try sharing a
+and subtitle. A larger value may deserve emphasis. With `cardStack`, try sharing a
 surface for simple actions. Preserve meaningful sections and selection
 cues. Compare the previews before keeping any change.
 

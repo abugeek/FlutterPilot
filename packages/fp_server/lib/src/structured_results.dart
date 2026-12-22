@@ -1015,6 +1015,8 @@ const _extraAuditCounts = [
   'unevenGaps',
   'cardStack',
   'rowAlignment',
+  'gridSpace',
+  'gridAlignment',
   'weakHierarchy',
   'textHeight',
   'smallNavigation',
