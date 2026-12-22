@@ -224,6 +224,102 @@ Streak, and one and three in Notive. The narrow Notive pattern was a fill
 color only. An enforced run cannot use that alone as a layout reference.
 The earlier accessibility and overflow findings remained visible.
 
+## Three first drafts of a filter dialog
+
+We tested the [filter plan](fixtures/history-filters.json) in the diagnostic
+ConverterNOW copy. The new dialog is a benchmark fixture outside the upstream
+app. The host opens it from History with synthetic source and destination
+filters. Reset clears both controllers and closes the dialog only if both
+are empty. The trial does not implement a search engine or evaluate relevance.
+
+Three independent agents each submitted one Dart file without seeing the
+other candidates or running tests. The common brief asked for a responsive
+Material 3 no-match dialog, two editable unit filters, an explanation and a
+touch-friendly reset action. It supplied exact keys and the two viewports.
+The first agent received that brief alone. The second received the three
+patterns too. We gave a third agent the same task with additional guidance
+about compact button density after observing the first two failures.
+
+| Input | 390×810 fields | 1180×800 fields | Reset height | Checks passed |
+| --- | --- | --- | ---: | ---: |
+| Brief | Stacked, 302 dp | Stacked, 384 dp | 40 dp | 4 of 6 |
+| Brief and initial patterns | Stacked, 302 dp | Side by side, 248 dp | 44 dp | 4 of 6 |
+| Patterns with density guidance | Stacked, 302 dp | Side by side, 240 dp | 48 dp | 6 of 6 |
+
+Each width contributes three measurements. All drafts supported editing
+both fields and resetting on Windows. We also ran the third through
+`fp feature run` in 1.378 s including both previews and restoration. This
+excludes generation, host integration and app launch. One task per condition,
+with the third prompt informed by previous failures, cannot establish a
+first-pass success rate, causal advantage or aesthetic preference.
+
+### What changed during the trial
+
+* The first two submissions both hit a host integration issue. The task used
+  Flutter Material while ConverterNOW uses `material_ui`. We supplied
+  Flutter's Material localization delegate and a Material 3 theme using the
+  host brightness and primary color for all three in the same test harness.
+  We measured the unchanged submissions in that corrected host.
+* The code specified minimum heights of 48 and 52 dp in the first two
+  submissions. [Flutter applies visual density after minimumSize](https://api.flutter.dev/flutter/material/ButtonStyle/minimumSize.html).
+  Standard density on each button alone restored the intended heights.
+  All six measurements passed for both repaired versions.
+* The checker initially treated the trailing space at a soft wrap as visible
+  text and reported a 2.04 dp alignment error on centered copy. Measuring
+  non-space runs fixed it. A stricter intermediate check also confused
+  font extents with clipped content on Windows. We rechecked all three
+  drafts and the two density repairs after correcting the measurement.
+* ConverterNOW's own fields come from another Material library. The SDK now
+  checks for a real editor beneath an unfamiliar TextField implementation.
+  The native Length grid measured a 36 dp vertical gap at phone width.
+  It falls outside the preset for a tightly grouped pair. We left the grid
+  unchanged. The preset is opt-in.
+
+### Android with a real keyboard
+
+We ran the third submission on a read-only Android 11 emulator with 2 GB
+RAM at 360×752 logical pixels. The disposable debug project excluded
+release signing configuration that required absent credentials. The
+original source and Gradle files were restored after testing.
+
+The three checks passed before typing. After entering Feet in the second
+field, the keyboard occupied 249 dp. The dialog's own scroll viewport ended
+at y=479, above the keyboard at y=503. Only 19 of the button's 48 dp remained
+visible. The center failed the hit test. Sampling pixels outside the clip
+also produced two spurious contrast warnings. Restricting contrast samples
+to visible bounds removed them. The SDK now distinguishes the layout clip
+from a direct keyboard overlap and reports the full and visible sizes.
+
+In a separate repair we hid the decorative illustration and its top spacer
+while the keyboard was open. All three checks passed with the keyboard up
+and down, `assert_widget(visibility: "actionable")` passed, and tapping reset
+returned to Length. We repeated the comparison with native screenshots.
+A hot restart sometimes preserved the keyboard, so each trial checked its
+actual state before and after typing.
+
+| Android audit | Median session | p95 | Median compact response |
+| --- | ---: | ---: | ---: |
+| Design review | 66 ms | 71 ms | 1,017 bytes |
+| With three patterns | 63.5 ms | 72 ms | 2,082 bytes |
+
+We alternated the order on the repaired screen, discarded two warm-up
+pairs and retained twenty pairs without previews or the keyboard. p95 is
+the 19th sorted observation. Bytes include the shell harness timing field
+in compact UTF-8 JSON. The sample shows similar latencies and a larger
+response. It does not demonstrate a speedup or measure model tokens.
+
+### Reference choices
+
+The checks deliberately separate an explanation from an action. For
+example, the iOS [Instagram saved effects screen](https://mobbin.com/screens/80306b92-d892-42b0-a4cc-502716366b58?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp)
+explains the empty state, while the iOS [ASOS saved items screen](https://mobbin.com/screens/039e0aa5-b68a-4ac9-8596-1c93cfdc7940?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp)
+also offers an action. The iOS [Meetup signup form](https://mobbin.com/screens/6760209a-dfe6-41e6-8d18-7fcff04f8c37?utm_source=chatgpt&utm_medium=ai-assistant&utm_source_platform=mcp)
+illustrates grouping inputs with an aligned primary button. These are
+structural references only. The width and gap ranges are FlutterPilot
+choices. Flutter recommends [constraining wide layouts](https://docs.flutter.dev/ui/adaptive-responsive/best-practices)
+and documents [separate Android and iOS target guidelines](https://docs.flutter.dev/ui/accessibility/accessibility-testing).
+The touch preset uses the Android-sized target across requested viewports.
+
 ## Other live checks
 
 * In a separate test with **scripted** local adapters on ConverterNOW, the

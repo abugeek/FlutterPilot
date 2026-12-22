@@ -7,6 +7,7 @@ import 'feature_probe.dart';
 import 'feature_store.dart';
 import 'learned_design.dart';
 import 'project_intelligence.dart';
+import 'visual_review.dart';
 
 typedef FeatureRequest = Future<FeatureJson> Function(FeatureJson message);
 
@@ -163,6 +164,8 @@ class FeatureWorkflow {
         }
       }
       output['app'] = prepared['app'];
+      final patterns = selectedPatterns(plan.visual);
+      if (patterns.isNotEmpty) output['designPatterns'] = patterns;
       final roleInput = {
         'id': plan.id,
         'brief': plan.brief,
@@ -172,6 +175,7 @@ class FeatureWorkflow {
         if (restart)
           'persistence': [for (final c in plan.data['afterRestart']) c['name']],
         'visual': plan.visual,
+        if (patterns.isNotEmpty) 'designPatterns': patterns,
         'designBaseline': ?baseline?.summary,
         'performance': ?plan.data['performance'],
         'app': prepared['app'],

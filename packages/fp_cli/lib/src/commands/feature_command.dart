@@ -11,6 +11,7 @@ import '../feature_store.dart';
 import '../feature_workflow.dart';
 import '../project_intelligence.dart';
 import '../session.dart';
+import '../visual_review.dart';
 import 'mcp_command.dart';
 
 class FeatureCommand extends Command<void> {
@@ -18,7 +19,7 @@ class FeatureCommand extends Command<void> {
   String get name => 'feature';
   @override
   String get description =>
-      'Discover app conventions, coordinate agents and verify features. Use context, plan FILE, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
+      'Discover app conventions, coordinate agents and verify features. Use patterns, context, plan FILE, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
   FeatureCommand() {
     argParser
       ..addOption(
@@ -115,6 +116,25 @@ class FeatureCommand extends Command<void> {
 
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
+    if (args.rest case ['patterns']) {
+      return {
+        'patterns': designPatterns,
+        'visual': {
+          'designSpec': {
+            'composition': [
+              {
+                'check': 'emptyState',
+                'keys': ['empty.title', 'empty.body'],
+              },
+              {
+                'check': 'primaryAction',
+                'keys': ['create'],
+              },
+            ],
+          },
+        },
+      };
+    }
     final root = Directory(
       Directory(args['project-root']).resolveSymbolicLinksSync(),
     );

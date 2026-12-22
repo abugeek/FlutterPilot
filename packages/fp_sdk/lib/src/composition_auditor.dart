@@ -2,7 +2,11 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter/rendering.dart';
 
 import 'hit_test_utils.dart';
+import 'soft_keyboard.dart';
 import 'source_locator.dart';
+import 'type_names.dart';
+
+part 'composition_patterns.dart';
 
 typedef _Json = Map<String, dynamic>;
 typedef _Type = ({double size, int weight});
@@ -225,6 +229,15 @@ class CompositionAuditor {
       'source': ?SourceLocator.locationOf(last),
       if (first != last) 'reference': ?SourceLocator.locationOf(first),
     };
+    if (check == 'fieldPair') {
+      return {...info, ..._fieldPair(first, a, last, b, rtl)};
+    }
+    if (check == 'primaryAction') {
+      return {...info, ..._primaryAction(first, a)};
+    }
+    if (check == 'emptyState') {
+      return {...info, ..._emptyState(first, a, last, b, rtl)};
+    }
     if (check == 'hierarchy') {
       final h = _type(first);
       final body = _type(last);

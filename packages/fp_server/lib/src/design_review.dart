@@ -14,9 +14,12 @@ void _validateComposition(Object? rules) {
           'gapY',
           'maxWidth',
           'hierarchy',
+          'fieldPair',
+          'emptyState',
+          'primaryAction',
         }.contains(rule['check'])) {
       throw const FormatException(
-        'Use keys and a check of start, top, gapX, gapY, maxWidth or hierarchy.',
+        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, emptyState or primaryAction with keys.',
       );
     }
     if (rule.containsKey('at') &&
@@ -25,7 +28,7 @@ void _validateComposition(Object? rules) {
     }
     final keys = rule['keys'];
     final check = rule['check'];
-    final count = check == 'maxWidth' ? 1 : 2;
+    final count = check == 'maxWidth' || check == 'primaryAction' ? 1 : 2;
     if (keys is! List ||
         keys.length != count ||
         keys.toSet().length != count ||

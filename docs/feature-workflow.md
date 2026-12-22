@@ -217,6 +217,56 @@ different components, start with suggestions and use explicit relationships
 for the design requirements you know. An internally consistent screen can
 still be visually weak.
 
+### Start with a pattern when there are no peers
+
+Run `fp feature patterns` anywhere for the offline catalog and example.
+Pick the checks that describe the intended design. Pass them in
+`visual.designSpec.composition` on a feature plan, or in
+`designSpec.composition` on `audit_screen_health`. The builder and reviewers
+receive the selected `designPatterns` once per kind. No reference screen or
+extra audit is needed for these rules. Set `visual.learn` to `off` to skip
+learning when implementing a new screen.
+
+```json
+{
+  "visual": {
+    "learn": "off",
+    "preview": true,
+    "designSpec": {
+      "composition": [
+        {"check":"fieldPair","keys":["filter.from","filter.to"]},
+        {"check":"emptyState","keys":["filter.title","filter.body"]},
+        {"check":"primaryAction","keys":["filter.clear"]}
+      ]
+    }
+  }
+}
+```
+
+| Check | Put unique string keys directly on | What the opt-in pattern requires |
+| --- | --- | --- |
+| `fieldPair` | Two equally important TextField or TextFormField controls in reading order | Visible widths of 144–560 dp, 8–32 dp apart. Match widths and align the start edges in a column or top edges in a row within 2 dp. |
+| `emptyState` | Two plain Text widgets, heading then explanation | A larger heading or a heavier one at equal scaled size. Leave 4–24 dp between boxes. All lines must be visible, up to 560 dp wide, with starts or centers aligned within 2 dp. |
+| `primaryAction` | One enabled Material touch button | At least 48×48 dp visible with a hittable center. No tap is sent. Check the actual outcome separately. |
+
+These are FlutterPilot presets for specific layouts. The ranges are design
+choices and allow half a logical pixel for rounding. For a dense desktop
+toolbar, unequal inputs or a deliberately different layout, choose individual
+relationships below. A tight form preset can flag a legitimate 36 dp gap
+in a conversion grid. Explanations over 2,048 characters or 192 non-space
+runs per block, missing or ambiguous keys and unsupported widget roles leave
+the check incomplete. Paint clips are approximate. A reachable center cannot
+prove that every corner is usable or that the handler works.
+
+The [history filter example](fixtures/history-filters.json) targets a
+[diagnostic dialog](feature-pilot-results.md#three-first-drafts-of-a-filter-dialog)
+in a lab copy. Adapt its keys to your own app. On Android, omit `viewports`,
+focus and type in the bottom field, and confirm the keyboard inset in
+`get_app_summary`. Audit the open dialog before tapping. A gesture can hide
+the keyboard and conceal the obstruction. Check `assert_widget` with
+`visibility: "actionable"`, then exercise the button and verify the result.
+Use `native_screenshot` for the system keyboard itself.
+
 ### Check relationships across layouts
 
 When two fields stack on a phone and sit side by side on a desktop, test

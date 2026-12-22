@@ -1502,7 +1502,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'colors': JsonSchema.array(items: JsonSchema.string()),
               'composition': JsonSchema.array(
                 description:
-                    'Two keys in reading order. hierarchy takes heading then body. Supply dp for gaps or maxWidth (one key).',
+                    'Two keys in reading order. fieldPair: equal fields. hierarchy/emptyState: heading, body. primaryAction: one touch button. dp for gaps/maxWidth (one key).',
                 items: JsonSchema.object(
                   properties: {
                     'check': JsonSchema.string(
@@ -1510,6 +1510,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                         'start',
                         'top',
                         'hierarchy',
+                        'fieldPair',
+                        'emptyState',
+                        'primaryAction',
                         'gapX',
                         'gapY',
                         'maxWidth',

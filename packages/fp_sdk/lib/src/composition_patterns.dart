@@ -1,0 +1,224 @@
+part of 'composition_auditor.dart';
+
+// These are opt-in design contracts for specific roles, never a score for
+// arbitrary screens. Keep each measurement compact enough for feature runs.
+bool _fullyVisible(Element element, Rect bounds) {
+  final visible = HitTestUtils.visibleBounds(element);
+  return visible != null &&
+      visible.width >= bounds.width - 0.5 &&
+      visible.height >= bounds.height - 0.5;
+}
+
+// Third-party Material implementations can define their own TextField
+// classes. Require an actual editor under those controls. Don't treat an
+// arbitrary keyed layout ancestor as a field or use its bounds.
+bool _field(Element element) {
+  final w = element.widget;
+  if (w is TextField || w is TextFormField) return true;
+  if (!const {'TextFormField', 'TextField'}.contains(baseTypeNameOf(w))) {
+    return false;
+  }
+  var visited = 0;
+  var editors = 0;
+  void visit(Element child) {
+    if (++visited > 256 || editors > 1) return;
+    if (child.widget is EditableText) {
+      editors++;
+      return;
+    }
+    child.debugVisitOnstageChildren(visit);
+  }
+
+  element.debugVisitOnstageChildren(visit);
+  return visited <= 256 && editors == 1;
+}
+
+_Json _fieldPair(Element first, Rect a, Element second, Rect b, bool rtl) {
+  if (!_field(first) || !_field(second)) {
+    return {
+      'reason':
+          'Put the keys directly on two TextField or TextFormField widgets.',
+    };
+  }
+
+  // Infer flow from the rendered boxes, not the device or a breakpoint.
+  // Fields sharing a row can differ in height due to help or errors.
+  final stacked = b.top >= a.bottom - 0.5;
+  final gap = stacked
+      ? b.top - a.bottom
+      : (rtl ? a.left - b.right : b.left - a.right);
+  final offset = stacked
+      ? (rtl ? b.right - a.right : b.left - a.left)
+      : b.top - a.top;
+  final visible = _fullyVisible(first, a) && _fullyVisible(second, b);
+  final balanced =
+      (a.width - b.width).abs() <= 2 &&
+      a.width >= 143.5 &&
+      b.width >= 143.5 &&
+      a.width <= 560.5 &&
+      b.width <= 560.5;
+  return {
+    'passed':
+        visible && balanced && gap >= 7.5 && gap <= 32.5 && offset.abs() <= 2,
+    'actual':
+        '${stacked ? "stack" : "row"} widths ${_dp(a.width)}/${_dp(b.width)}, '
+        'gap ${_dp(gap)}, ${stacked ? "start" : "top"} offset ${_dp(offset)}dp${visible ? "" : ", clipped"}',
+    'expected':
+        'Visible equal fields 144–560dp, 8–32dp gap in reading order. Align ${stacked ? "starts" : "tops"} and widths within 2dp.',
+  };
+}
+
+// Independent Material libraries expose the same callback on distinct
+// Dart types. Read the public property only, never invoke the callback.
+bool? _otherButton(Widget widget) {
+  final type = baseTypeNameOf(widget);
+  if (!type.endsWith('Button') && !type.endsWith('ButtonWithIcon')) {
+    return null;
+  }
+  try {
+    final Object? pressed = (widget as dynamic).onPressed;
+    if (pressed == null) return false;
+    return pressed is VoidCallback ? true : null;
+  } on Object {
+    return null;
+  }
+}
+
+_Json _primaryAction(Element element, Rect bounds) {
+  // A hit alone could be a decorative box or a disabled material control.
+  final enabled = switch (element.widget) {
+    ButtonStyleButton w => w.onPressed != null,
+    FloatingActionButton w => w.onPressed != null,
+    IconButton w => w.onPressed != null,
+    _ => _otherButton(element.widget),
+  };
+  if (enabled == null) {
+    return {
+      'reason':
+          'Put the key on a Material button, IconButton or FloatingActionButton.',
+    };
+  }
+  final target = HitTestUtils.visibleBounds(element);
+  if (target == null) return {'reason': 'The button is no longer visible.'};
+  final reachable = enabled && HitTestUtils.isElementHittable(element);
+  final clipped =
+      target.height + 0.5 < bounds.height || target.width + 0.5 < bounds.width;
+  var context = '';
+  if (clipped) {
+    final view =
+        element.findAncestorWidgetOfExactType<View>()?.view ??
+        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final top = SoftKeyboard.top(view);
+    final cut =
+        top != null && bounds.bottom > top && (target.bottom - top).abs() < 0.5;
+    context =
+        ', full ${_dp(bounds.width)}×${_dp(bounds.height)}dp, '
+        '${cut ? "keyboard clip" : "layout clip"}'
+        '${top == null ? "" : ", keyboard y=${_dp(top)}"}';
+  }
+  final hint = !enabled
+      ? 'Check the required input state.'
+      : clipped
+      ? 'Keep the action above the inset or outside scrolling content.'
+      : !reachable
+      ? 'Check pointer blockers and overlays.'
+      : 'Check VisualDensity.standard and minimumSize.';
+  return {
+    'passed': reachable && target.width >= 47.5 && target.height >= 47.5,
+    'actual':
+        'visible ${_dp(target.width)}×${_dp(target.height)}dp, '
+        '${!enabled
+            ? "disabled"
+            : reachable
+            ? "center reachable"
+            : "center blocked"}$context',
+    'expected':
+        'Enabled touch button with a reachable center and at least 48×48dp visible. $hint',
+  };
+}
+
+// Text can fill a stretched Column while the glyphs are aligned differently.
+// Use selection geometry for each line. Never put the text in the result.
+List<Rect> _lines(Element element) {
+  final paragraph = element.renderObject as RenderParagraph;
+  final text = (paragraph.text as TextSpan).text!;
+  if (text.length > 2048) return [];
+  final transform = paragraph.getTransformTo(null);
+  final lines = <Rect>[];
+  // A full selection includes the invisible space at a soft wrap. That
+  // moves the measured center by half a space even with TextAlign.center.
+  var runs = 0;
+  for (final run in RegExp(r'\S+').allMatches(text)) {
+    if (++runs > 192) return [];
+    for (final box in paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: run.start, extentOffset: run.end),
+    )) {
+      final rect = MatrixUtils.transformRect(transform, box.toRect());
+      if (!rect.isFinite || rect.isEmpty) continue;
+      // Bidi runs on the same line may have separate boxes.
+      if (lines.isNotEmpty &&
+          (rect.center.dy - lines.last.center.dy).abs() < 1) {
+        lines.last = lines.last.expandToInclude(rect);
+      } else {
+        lines.add(rect);
+      }
+    }
+  }
+  return lines;
+}
+
+_Json _emptyState(Element heading, Rect a, Element body, Rect b, bool rtl) {
+  final h = _type(heading);
+  final p = _type(body);
+  if (h == null || p == null) {
+    return {
+      'reason':
+          'Use two keyed plain Text widgets for the empty title and explanation.',
+    };
+  }
+  final title = _lines(heading);
+  final copy = _lines(body);
+  if (title.isEmpty || copy.isEmpty) {
+    return {
+      'reason':
+          'Use measurable text of up to 2048 characters and 192 words per block.',
+    };
+  }
+  final gap = b.top - a.bottom;
+  final lines = [...title, ...copy];
+  double spread(double Function(Rect) get) {
+    final values = lines.map(get).toList()..sort();
+    return values.last - values.first;
+  }
+
+  final starts = spread((r) => rtl ? r.right : r.left);
+  final centers = spread((r) => r.center.dx);
+  final aligned = starts <= 2 || centers <= 2;
+  final widest = lines.map((r) => r.width).reduce((a, b) => a > b ? a : b);
+  // Font ascenders and descenders can extend outside the line box on
+  // Windows even when the paragraph is fully visible. Check line centers
+  // and width here. The paragraph clip and maxLines are checked below.
+  bool fits(Rect line, Rect box) =>
+      box.inflate(0.5).contains(line.center) && line.width <= box.width + 0.5;
+  final visible =
+      _fullyVisible(heading, a) &&
+      _fullyVisible(body, b) &&
+      !(heading.renderObject as RenderParagraph).didExceedMaxLines &&
+      !(body.renderObject as RenderParagraph).didExceedMaxLines &&
+      title.every((r) => fits(r, a)) &&
+      copy.every((r) => fits(r, b));
+  return {
+    'passed':
+        visible &&
+        _stronger(h, p) &&
+        aligned &&
+        widest <= 560.5 &&
+        gap >= 3.5 &&
+        gap <= 24.5,
+    'actual':
+        '${_describe(h)} vs ${_describe(p)}, gap ${_dp(gap)}, '
+        'start/center spread ${_dp(starts)}/${_dp(centers)}, widest ${_dp(widest)}dp${visible ? "" : ", clipped"}',
+    'expected':
+        'Stronger title, 4–24dp gap, visible lines ≤560dp with starts or centers within 2dp.',
+  };
+}

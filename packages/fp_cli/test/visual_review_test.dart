@@ -104,6 +104,76 @@ class _Screen {
 }
 
 void main() {
+  test(
+    'pattern keys are validated before the audit, advice follows the requested role',
+    () async {
+      const rules = [
+        {
+          'check': 'fieldPair',
+          'keys': ['from', 'to'],
+        },
+        {
+          'check': 'emptyState',
+          'keys': ['title', 'body'],
+        },
+        {
+          'check': 'primaryAction',
+          'keys': ['clear'],
+        },
+      ];
+      Map<String, dynamic> spec(List items) => {
+        'designSpec': {'composition': items},
+      };
+      final screen = _Screen();
+      for (final rule in rules) {
+        for (final bad in [
+          {...rule, 'dp': 10},
+          {
+            ...rule,
+            'keys': rule['check'] == 'primaryAction' ? ['a', 'b'] : ['a'],
+          },
+        ]) {
+          await expectLater(
+            visualReview(spec([bad]), screen.call),
+            throwsFormatException,
+          );
+        }
+      }
+      expect(screen.calls, isEmpty);
+      screen.audit = _audit(
+        counts: {'compositionErrors': 1},
+        facts: {
+          'composition': [
+            for (final (index, rule) in rules.indexed)
+              {
+                'viewport': '390x810',
+                'rule': index + 1,
+                'check': rule['check'],
+                'passed': index != 2,
+                'actual': '302×40dp',
+                'expected': '48dp',
+                'source': 'lib/filters.dart:31:5',
+              },
+          ],
+        },
+      );
+      final review = await visualReview(spec(rules), screen.call);
+      expect(screen.calls, ['audit_screen_health']);
+      expect(review['audit']['compositionChecked'], 3);
+      expect(review['passed'], false);
+      expect(review['incomplete'], false);
+      final finding = review['findings'].single;
+      expect(finding['target'], 'clear');
+      expect(finding['advice'], contains('VisualDensity.standard'));
+      expect(finding['location'], 'lib/filters.dart:31:5');
+      expect(
+        selectedPatterns(spec(rules)).keys,
+        unorderedEquals(designPatterns.keys),
+      );
+      expect(selectedPatterns({'preview': true}), isEmpty);
+    },
+  );
+
   const layoutPlan = <String, dynamic>{
     'viewports': ['phone', '1180x800'],
     'designSpec': {

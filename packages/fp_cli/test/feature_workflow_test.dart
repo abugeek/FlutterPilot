@@ -107,6 +107,48 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  test(
+    'only requested design guidance reaches the builder before the first edit',
+    () async {
+      app.ok = true;
+      final team = FakeTeam((role, request) {
+        expect(role, 'builder');
+        expect(request['phase'], 'implement');
+        expect(request['designPatterns'].keys, ['primaryAction']);
+        expect(request['designPatterns']['primaryAction'], contains('48×48'));
+        return {
+          'edits': [edit('main', 'changed')],
+        };
+      });
+      final result =
+          await FeatureWorkflow(
+            store,
+            app.request,
+            team: team,
+            apply: true,
+            implement: true,
+          ).run(
+            FeaturePlan({
+              ...plan().data,
+              'visual': {
+                'learn': 'off',
+                'designSpec': {
+                  'composition': [
+                    for (final key in ['save', 'reset'])
+                      {
+                        'check': 'primaryAction',
+                        'keys': [key],
+                      },
+                  ],
+                },
+              },
+            }),
+          );
+      expect(result['passed'], true, reason: '${result["reason"]}');
+      expect(result['designPatterns'].length, 1);
+    },
+  );
+
   test('enforcement stops before edits on unavailable baseline', () async {
     final runner = FeatureWorkflow(
       store,

@@ -46,9 +46,12 @@ void _validateComposition(Object? rules) {
           'gapY',
           'maxWidth',
           'hierarchy',
+          'fieldPair',
+          'emptyState',
+          'primaryAction',
         }.contains(rule['check'])) {
       throw const FormatException(
-        'Use keys and a check of start, top, gapX, gapY, maxWidth or hierarchy.',
+        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, emptyState or primaryAction with keys.',
       );
     }
     if (rule.containsKey('at') &&
@@ -57,7 +60,7 @@ void _validateComposition(Object? rules) {
     }
     final keys = rule['keys'];
     final check = rule['check'];
-    final count = check == 'maxWidth' ? 1 : 2;
+    final count = check == 'maxWidth' || check == 'primaryAction' ? 1 : 2;
     if (keys is! List ||
         keys.length != count ||
         keys.toSet().length != count ||
@@ -269,7 +272,29 @@ const _auditHints = {
     'Check whether the color is a deliberate brand exception.',
   ),
 };
+
+/// Explicit alternatives for a new component with no local peers. Send
+/// only the contracts selected by the author, once per distinct pattern.
+const designPatterns = {
+  'fieldPair':
+      'Two equal TextField or TextFormField keys in reading order. Use LayoutBuilder to stack or share a row. Keep each field fully visible at 144–560dp width with 8–32dp between. Align starts when stacked or tops in a row. Width and alignment tolerance 2dp.',
+  'emptyState':
+      'Two plain Text keys, title then explanation. Use larger type or the same size with heavier weight for the title. Leave 4–24dp between boxes. Wrap within 560dp and keep all lines visible. Align line starts or centers within 2dp. Explain the next step.',
+  'primaryAction':
+      'One enabled Material button key. Keep a visible touch target of at least 48×48dp and its center reachable. In compact themes try VisualDensity.standard and minimumSize: Size(48, 48) on this button. After typing, verify the keyboard is open and recheck. Collapse optional decoration before sacrificing the action.',
+};
+
+Map<String, String> selectedPatterns(Map visual) {
+  final rules = visual['designSpec']?['composition'] as List? ?? const [];
+  return {
+    for (final rule in rules)
+      if (designPatterns[rule['check']] case final String guidance)
+        rule['check'] as String: guidance,
+  };
+}
+
 const _compositionAdvice = {
+  ...designPatterns,
   'start':
       'Match the directional padding of the reference. Check the nearest constrained parent.',
   'top':

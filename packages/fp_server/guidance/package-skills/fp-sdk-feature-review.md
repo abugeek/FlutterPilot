@@ -52,6 +52,16 @@ Choose `"enforce"` only when the same components must retain their styles
 through the final check and any restart. Missing measurements then block a
 pass. Choose `"off"` to skip the extra reference audit.
 
+## Design a component without a reference
+
+Run `fp feature patterns` offline. Select only patterns that suit the job
+and place them in `visual.designSpec.composition`. Use `fieldPair` for
+two equally important fields, `emptyState` for a title and explanation,
+and `primaryAction` for an enabled touch button. Put keys on the widgets
+themselves. Check project UI imports and localization delegates first.
+A compact theme can shrink the actual target even with minimumSize set.
+Verify the measured bounds, then test the action and its result.
+
 ## Check the layout while the viewport is active
 
 Use `visual.designSpec.composition` for up to eight checks in the same audit.

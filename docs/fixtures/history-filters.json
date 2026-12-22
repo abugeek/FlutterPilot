@@ -1,0 +1,67 @@
+{
+  "id": "history-filters",
+  "brief": "Keep the empty filter dialog usable at phone and desktop widths.",
+  "focus": "lib/pages/conversion_page.dart",
+  "cases": [
+    {
+      "name": "Open filters and verify both initial units",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "history.open",
+            "waitFor": "filter.title"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "filter.from",
+            "text": "Meters",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "filter.to",
+            "text": "Pounds",
+            "exact": true
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "learn": "off",
+    "viewports": [
+      "390x810",
+      "1180x800"
+    ],
+    "preview": true,
+    "designSpec": {
+      "composition": [
+        {
+          "check": "fieldPair",
+          "keys": [
+            "filter.from",
+            "filter.to"
+          ]
+        },
+        {
+          "check": "emptyState",
+          "keys": [
+            "filter.title",
+            "filter.body"
+          ]
+        },
+        {
+          "check": "primaryAction",
+          "keys": [
+            "filter.clear"
+          ]
+        }
+      ]
+    }
+  }
+}

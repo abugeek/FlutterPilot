@@ -719,6 +719,21 @@ Future<void> main(List<String> args) async {
         ["rebuilds of the app's own widgets"],
       );
       await check(
+        'fieldPair reports the wrong widget roles as incomplete',
+        'audit_screen_health',
+        {
+          'designSpec': {
+            'composition': [
+              {
+                'check': 'fieldPair',
+                'keys': ['taskStatus', 'scaleStatus'],
+              },
+            ],
+          },
+        },
+        ['Composition rule 1 incomplete', 'TextField or TextFormField'],
+      );
+      await check(
         'audit_screen_health(category: tokens) checks app code',
         'audit_screen_health',
         {'category': 'tokens'},
@@ -736,6 +751,14 @@ Future<void> main(List<String> args) async {
                 'keys': ['taskRow'],
                 'dp': 1,
               },
+              {
+                'check': 'primaryAction',
+                'keys': ['count'],
+              },
+              {
+                'check': 'emptyState',
+                'keys': ['taskStatus', 'scaleStatus'],
+              },
             ],
           },
           'preview': true,
@@ -745,6 +768,7 @@ Future<void> main(List<String> args) async {
           'padding 12',
           'Composition violations',
           'Rule 1 maxWidth',
+          'Rule 3 emptyState',
           'lib/main.dart:',
           'Type sp/weight',
         ],
@@ -2603,7 +2627,7 @@ class _HomeState extends State<Home> {
         behavior: HitTestBehavior.opaque,
         onTap: () => setState(() => _menu = 'Opened row'),
         child: Row(children: [
-          Text(_done ? 'Task complete' : 'Task pending'),
+          Text(_done ? 'Task complete' : 'Task pending', key: const ValueKey('taskStatus')),
           Semantics(
             label: 'Complete task',
             checked: _done,
@@ -2617,7 +2641,7 @@ class _HomeState extends State<Home> {
       ),
       // What set_app_settings(textScale/locale) reached, with no wiring above.
       // toStringAsFixed: on web 1.0.toString() is "1".
-      Text('Scale ${(MediaQuery.textScalerOf(context).scale(10) / 10).toStringAsFixed(1)}'),
+      Text('Scale ${(MediaQuery.textScalerOf(context).scale(10) / 10).toStringAsFixed(1)}', key: const ValueKey('scaleStatus')),
       Text('Locale ${Localizations.localeOf(context)}'),
       TextField(
         controller: _name,

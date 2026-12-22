@@ -5,6 +5,44 @@ import 'package:mcp_dart/mcp_dart.dart' show TextContent;
 import 'package:test/test.dart';
 
 void main() {
+  test('curated checks accept only the expected roles and no dp override', () {
+    for (final check in ['fieldPair', 'emptyState', 'primaryAction']) {
+      final one = check == 'primaryAction';
+      final keys = one ? ['action'] : ['first', 'second'];
+      final rule = {'check': check, 'keys': keys};
+      final spec = parseDesignSpec({
+        'composition': [rule],
+      });
+      expect(spec['composition'], [rule]);
+      for (final bad in [
+        {
+          ...rule,
+          'keys': one ? ['a', 'b'] : ['a'],
+        },
+        {...rule, 'dp': 16},
+      ]) {
+        expect(
+          () => parseDesignSpec({
+            'composition': [bad],
+          }),
+          throwsFormatException,
+        );
+      }
+      expect(
+        designCoverageIssue({
+          'design': {
+            'widgets': 4,
+            'specChecked': ['composition'],
+          },
+          'composition': [
+            {'rule': 1, 'check': check, 'reason': 'Unmeasured'},
+          ],
+        }, spec),
+        contains('Unmeasured'),
+      );
+    }
+  });
+
   test('captures only bounded component measurements and app locations', () {
     const row = {
       'role': 'List/Item/Padding (dark ltr 16.00)',

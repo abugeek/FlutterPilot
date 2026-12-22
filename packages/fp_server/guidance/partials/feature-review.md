@@ -6,7 +6,8 @@ and sources. Reuse the theme and components in matching states.
 Check scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
 Use `designSpec.composition` for relationships between visible keys,
 e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
-viewport with `at`. Review gap and heading suggestions before editing.
+viewport with `at`. Run `fp feature patterns` for fieldPair, emptyState
+and primaryAction checks. Review gap and heading hints before editing.
 Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
 for a screenshot and audit. Check narrow widths, large text and failure
 states. Assert the outcome, fix and repeat. Verify timing with
