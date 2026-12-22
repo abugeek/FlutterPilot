@@ -89,6 +89,12 @@ Check `reloadHints` on that attempt before diagnosing a failed check on
 a screen that was already mounted. See the
 [proposal checks](../../docs/feature-workflow.md#check-a-proposal-before-writing).
 
+Use [draft layout hints](../../docs/feature-workflow.md#predict-layout-before-writing)
+to prioritize narrow screens, long translations and design values.
+Reviewers get `layoutHints` at the top level. Repair builders get them
+in `evidence.layoutHints` when the previous measured draft had hints.
+Verify predictions against the live app before requesting a change.
+
 Read the [assertion diagnosis](../../docs/feature-workflow.md#diagnose-a-failed-assertion)
 on a failed case before proposing a fix. Check the reported step and its
 surrounding evidence. A keyboard covering an action calls for a layout

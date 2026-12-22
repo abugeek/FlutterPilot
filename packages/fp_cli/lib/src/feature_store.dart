@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'feature_checks.dart';
 import 'feature_probe.dart';
+import 'visual_review.dart';
 
 part 'repair_memory.dart';
 
@@ -307,12 +308,17 @@ String _adaptLines(String value, String? ending) {
 /// Compare-and-replace edits in existing app directories. All hunks are
 /// checked before a write. A failed verification restores only our own bytes.
 class FeatureEdits {
-  FeatureEdits(this.root);
+  FeatureEdits(this.root, {FeatureJson visual = const {}})
+    : designSpec = visual['designSpec'],
+      viewportWidth = smallestReviewWidth(visual);
+  final int? viewportWidth;
+  final FeatureJson? designSpec;
   final Directory root;
   final _original = <String, List<int>?>{};
   final _last = <String, String>{};
   List<String> get files => _last.keys.toList();
   List<FeatureJson> reloadHints = const [];
+  List<FeatureJson> layoutHints = const [];
   // An offline check never writes or authorizes an apply. Read only the
   // selected files. Applying always rechecks the full workflow revision.
   List<String> check(Object? raw) => _stage(raw, null).outputs.keys.toList();
@@ -423,6 +429,7 @@ class FeatureEdits {
     }
     final issues = <FeatureJson>[];
     final hints = <FeatureJson>[];
+    final layout = <FeatureJson>[];
     final manifest = checkedFile(root, 'pubspec.yaml');
     final features =
         manifest.existsSync() && manifest.lengthSync() <= 256 * 1024
@@ -436,6 +443,9 @@ class FeatureEdits {
           original == null ? null : utf8.decode(original),
           entry.value,
           reloadHints: hints,
+          layoutHints: layout,
+          designSpec: designSpec,
+          viewportWidth: viewportWidth,
           features: features,
         ),
       );
@@ -443,6 +453,7 @@ class FeatureEdits {
     }
     if (issues.isNotEmpty) throw ProposalRejected(issues.take(5).toList());
     reloadHints = hints;
+    layoutHints = layout;
     return (outputs: outputs, originals: originals);
   }
 

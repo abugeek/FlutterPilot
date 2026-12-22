@@ -898,3 +898,85 @@ successful check already skipped the extra watch and ran 10 ms slower
 in the second sample. These are sequential debug sessions on one emulator.
 The results apply to this path only. They do not measure release rendering,
 token savings or whole-agent latency.
+
+## Predicting overflow in Notive
+
+We checked five controlled drafts against Notive `8423e8d` with the same
+repaired Create New Folder dialog used for the assertion trials. Each
+draft added a row or column immediately above the name field. We ran
+[the offline check](feature-workflow.md#predict-layout-before-writing)
+before writing, installed each variant in a disposable checkout, then
+hot-restarted on a Pixel 10a API 37 emulator in debug mode (411 × 923 dp).
+We opened the dialog, asserted its title and collected Flutter errors
+and a screenshot. The three overflows matched both the predicted amount
+and the proposed source location in `create_folder_dialog.dart`.
+
+| Variant | Fixed demand | Available | Draft prediction | Flutter report | Line and column |
+| --- | ---: | ---: | ---: | --- | --- |
+| 248 dp box, 8 dp side padding | 260 dp | 232 dp | 28 dp | 28 right | 188:109 |
+| 272 dp box, 12 dp side padding | 272 dp | 248 dp | 24 dp | 24 right | 188:110 |
+| Short column | 60 dp | 48 dp | 12 dp | 12 bottom | 188:46 |
+| Flexible second label | Flexible | 232 dp | No hint | No error | — |
+| 276 dp box, 8 dp side padding | 260 dp | 260 dp | No hint | No error | — |
+
+The fixed rows contained 132 and 116 dp boxes separated by 12 dp
+(24 dp on the second row). For the flexible control, `Expanded` gave
+the second label the remaining 88 dp. The two row controls rendered
+identically. The keyboard appeared at different times in the captures.
+The comparison uses Flutter's error reports, independent of keyboard timing.
+
+In a separate `feature run --implement --apply --repairs 0` trial a scripted
+builder put a bare `ListView` into the dialog's column. The new
+`unboundedViewport` check rejected the draft at 188:15 before either source
+file changed. We restored both files and confirmed a restart with zero
+uncaught errors. No model was involved in these Android trials.
+
+### Four-app draft controls
+
+The [offline script](../tool/feature_bench/draft_layout.py) reads local
+checkouts and submits in-memory edits to a compiled CLI. From the
+FlutterPilot root, substitute your checkout paths.
+
+```powershell
+python -B tool/feature_bench/draft_layout.py --fp D:/bin/fp.exe D:/apps/notive D:/apps/converter D:/apps/streak D:/apps/opendev
+```
+
+It appends a comment to each nonempty app Dart file under `lib/`, excluding
+`.g.dart` and `.freezed.dart`. It then proposes five pairs of changes to
+each `lib/main.dart`, introducing a prefixed Flutter import for isolation.
+One member of each pair introduces an unbounded viewport, a fixed overflow,
+an unapproved font size, insufficient line height at 2×, or a row too wide
+for the plan's phone viewport. The other fixes that single condition.
+The script expects only the unbounded viewport to block the proposal.
+Use checkouts with an ordinary entry file that allows a leading import.
+
+| Checkout | Comment edits | New hints or rejections | Issues detected | Controls accepted without hints |
+| --- | ---: | ---: | ---: | ---: |
+| Notive `8423e8d` | 38 | 0 | 5/5 | 5/5 |
+| ConverterNOW `0b5da2b` | 34 | 0 | 5/5 | 5/5 |
+| Streak `77ce294` | 375 | 0 | 5/5 | 5/5 |
+| OpenDev `ac2305c` | 71 | 0 | 5/5 | 5/5 |
+
+OpenDev had one empty `router.dart`. We also replayed one recorded
+Notive proposal and two ConverterNOW proposals. All three passed without
+new layout hints. These controls check change detection and specific
+patterns. They cannot estimate overall defect recall or the probability
+of an agent delivering a polished app on the first attempt.
+
+### Draft check cost
+
+On the original Notive dialog, we added the first row above in memory and
+timed `fp feature check - --json` without a plan. We alternated CLI builds
+on Windows, with two warm-ups and 31 measured launches per build. Other
+tests were running on the host. Wall time includes process startup and
+JSON I/O. The CLI timer starts after input decoding. Bytes are the compact
+JSON object without a trailing newline.
+
+| Build | Median staging | Median wall | p95 wall | Median reply bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `621be7b` | 1 ms | 57.01 ms | 63.94 ms | 101 |
+| With predictions | 2 ms | 58.24 ms | 65.24 ms | 375 |
+
+The one new warning cost 274 bytes. The check adds no model call or
+MCP tool. Any savings from avoiding a failed build or a repair turn
+remain unmeasured.

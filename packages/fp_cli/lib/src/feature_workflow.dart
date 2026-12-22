@@ -157,7 +157,8 @@ class FeatureWorkflow {
     final run = store.startId();
     final timer = Stopwatch()..start();
     final attempts = <FeatureJson>[];
-    var edits = FeatureEdits(root);
+    FeatureEdits drafts() => FeatureEdits(root, visual: plan.visual);
+    var edits = drafts();
     final signatures = <String>{};
     final output = <String, dynamic>{
       'run': run,
@@ -400,6 +401,8 @@ class FeatureWorkflow {
           }
           try {
             attempt['edited'] = edits.apply(proposalEdits, current);
+            if (edits.layoutHints.isNotEmpty)
+              attempt['layoutHints'] = edits.layoutHints;
             if (edits.reloadHints.isNotEmpty)
               attempt['reloadHints'] = edits.reloadHints;
             rejected = null;
@@ -573,6 +576,7 @@ class FeatureWorkflow {
                     'context': intelligence,
                     'attempt': index + 1,
                     'evidence': evidence,
+                    'layoutHints': ?attempt['layoutHints'],
                     'quality': commands,
                   }, timeout)
                   .then((value) => MapEntry(role, value)),
@@ -621,7 +625,7 @@ class FeatureWorkflow {
             stage('restore');
             final restored = await restore();
             attempt['rollback'] = restored;
-            edits = FeatureEdits(root);
+            edits = drafts();
             if (restored['reloaded'] != true) {
               output['rollback'] = restored;
               output['reason'] =

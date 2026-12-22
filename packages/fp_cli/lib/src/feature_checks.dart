@@ -6,6 +6,8 @@ import 'package:analyzer/diagnostic/diagnostic.dart';
 import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
+part 'feature_layout.dart';
+
 /// The package language version follows the SDK lower bound. For instance,
 /// parsing a Dart 3.11 project using latest syntax rejects valid parameters.
 FeatureSet? appLanguageFeatures(String manifest) {
@@ -46,6 +48,9 @@ List<Map<String, dynamic>> checkDartChange(
   String? before,
   String after, {
   List<Map<String, dynamic>>? reloadHints,
+  List<Map<String, dynamic>>? layoutHints,
+  Map<String, dynamic>? designSpec,
+  int? viewportWidth,
   FeatureSet? features,
 }) {
   ParseStringResult parse(String text) => parseString(
@@ -64,29 +69,46 @@ List<Map<String, dynamic>> checkDartChange(
     original = parse(before);
     _reloadHints(path, original.unit, next, reloadHints);
   }
-  final risks = _risks(next).iterator;
+  final predict = layoutHints != null;
+  Iterable<_Risk> find(ParseStringResult tree) => _risks(
+    tree,
+    predict: predict,
+    designSpec: designSpec,
+    viewportWidth: viewportWidth,
+  );
+  // A changed numeric budget or token deserves fresh advice even when
+  // the number of hints is unchanged. Keep literal app strings out of keys.
+  String identity(_Risk r) =>
+      _hints.contains(r.kind) ? '${r.kind}/${r.code}/${r.fix}' : r.code;
+  final risks = find(next).iterator;
   if (!risks.moveNext()) return const [];
   final old = <String, int>{};
   if (before != null) {
-    for (final risk in _risks(original ?? parse(before))) {
-      old.update(risk.code, (n) => n + 1, ifAbsent: () => 1);
+    for (final risk in find(original ?? parse(before))) {
+      old.update(identity(risk), (n) => n + 1, ifAbsent: () => 1);
     }
   }
   final issues = <Map<String, dynamic>>[];
   do {
     final risk = risks.current;
-    final count = old[risk.code] ?? 0;
+    final key = identity(risk);
+    final count = old[key] ?? 0;
     if (count > 0) {
-      old[risk.code] = count - 1;
+      old[key] = count - 1;
       continue;
     }
     final loc = next.lineInfo.getLocation(risk.offset.clamp(0, after.length));
-    issues.add({
+    final item = <String, dynamic>{
       'kind': risk.kind,
       'code': risk.code,
       'location': '$path:${loc.lineNumber}:${loc.columnNumber}',
       'fix': risk.fix,
-    });
+    };
+    if (_hints.contains(risk.kind)) {
+      if (layoutHints != null) _addHint(layoutHints, item);
+    } else {
+      issues.add(item);
+    }
   } while (issues.length < 5 && risks.moveNext());
   return issues;
 }
@@ -147,7 +169,12 @@ void _reloadHints(
   }
 }
 
-Iterable<_Risk> _risks(ParseStringResult parsed) sync* {
+Iterable<_Risk> _risks(
+  ParseStringResult parsed, {
+  required bool predict,
+  int? viewportWidth,
+  Map<String, dynamic>? designSpec,
+}) sync* {
   var malformed = false;
   for (final error in parsed.errors) {
     if (error.severity != Severity.error) continue;
@@ -162,30 +189,40 @@ Iterable<_Risk> _risks(ParseStringResult parsed) sync* {
   }
   if (malformed) return;
   final unit = parsed.unit;
-  final imports = {
+  final imports = [
     for (final d in unit.directives.whereType<ImportDirective>())
       if (const {
         'package:flutter/material.dart',
         'package:flutter/widgets.dart',
         'package:flutter/cupertino.dart',
       }.contains(d.uri.stringValue))
-        d.prefix?.name,
-  };
+        d,
+  ];
   if (imports.isEmpty) return;
   final local = {
     for (final d in unit.declarations)
       if (d is ClassDeclaration)
         d.namePart.typeName.lexeme
       else if (d is FunctionDeclaration)
+        d.name.lexeme
+      else if (d is GenericTypeAlias)
         d.name.lexeme,
   };
-  final widgets = _Widgets(imports, local);
+  final widgets = _Widgets(imports, local, {
+    for (final d in unit.directives.whereType<ImportDirective>())
+      if (d.prefix != null) d.prefix!.name,
+  });
+  final layout = _Layout(widgets, designSpec, viewportWidth);
   final pending = <AstNode>[unit];
   while (pending.isNotEmpty) {
     final node = pending.removeLast();
     if (node is ArgumentList) {
-      final risk = widgets.risk(node);
-      if (risk != null) yield risk;
+      final name = widgets._name(node);
+      if (name != null) {
+        final risk = widgets.risk(node, name);
+        if (risk != null) yield risk;
+        if (predict) yield* layout.hints(node, name);
+      }
     }
     pending.addAll(node.childEntities.whereType<AstNode>().toList().reversed);
   }
@@ -197,9 +234,13 @@ typedef _Parent = ({String name, ArgumentList args, String slot});
 /// invocation. Only follow known Flutter calls and literal containment edges.
 /// A callback, helper method or custom wrapper ends the proof.
 class _Widgets {
-  _Widgets(this.imports, this.local);
+  _Widgets(this.libraries, this.local, this.prefixes)
+    : imports = {for (final d in libraries) d.prefix?.name};
+  final List<ImportDirective> libraries;
+  late final bool _filtered = libraries.any((d) => d.combinators.isNotEmpty);
   final Set<String?> imports;
   final Set<String> local;
+  final Set<String> prefixes;
 
   String? _name(ArgumentList args) {
     final invocation = args.parent;
@@ -209,11 +250,19 @@ class _Widgets {
       final type = invocation.constructorName.type;
       prefix = type.importPrefix?.name.lexeme;
       name = type.name.lexeme;
+      // With no resolution, Dart may parse const EdgeInsets.all as an
+      // import prefix and type. An actual import prefix takes precedence.
+      if (prefix != null &&
+          !prefixes.contains(prefix) &&
+          invocation.constructorName.name == null) {
+        name = prefix;
+        prefix = null;
+      }
     } else if (invocation is MethodInvocation && !invocation.isCascaded) {
       final target = invocation.target;
       name = invocation.methodName.name;
       if (target is SimpleIdentifier) {
-        if (imports.contains(target.name)) {
+        if (prefixes.contains(target.name)) {
           prefix = target.name;
         } else {
           name = target.name;
@@ -227,9 +276,20 @@ class _Widgets {
     } else {
       return null;
     }
-    return imports.contains(prefix) && (prefix != null || !local.contains(name))
-        ? name
-        : null;
+    if (!imports.contains(prefix) || (prefix == null && local.contains(name)))
+      return null;
+    if (!_filtered) return name;
+    for (final d in libraries) {
+      if (prefix != d.prefix?.name) continue;
+      if (d.combinators.every(
+        (c) => switch (c) {
+          ShowCombinator() => c.shownNames.any((n) => n.name == name),
+          HideCombinator() => c.hiddenNames.every((n) => n.name != name),
+        },
+      ))
+        return name;
+    }
+    return null;
   }
 
   _Parent? _parent(ArgumentList args) {
@@ -254,9 +314,7 @@ class _Widgets {
     return null;
   }
 
-  _Risk? risk(ArgumentList args) {
-    final name = _name(args);
-    if (name == null) return null;
+  _Risk? risk(ArgumentList args, String name) {
     final offset = args.parent!.offset;
     if (const {
       'LayoutBuilder',
@@ -265,7 +323,10 @@ class _Widgets {
       'CustomScrollView',
       'PageView',
     }.contains(name)) {
-      return _intrinsic(args, name, offset);
+      return _intrinsic(args, name, offset) ??
+          (name == 'LayoutBuilder'
+              ? null
+              : _unboundedViewport(args, name, offset));
     }
     if (name != 'Expanded' && name != 'Spacer') return null;
     final flex = _parent(args);
@@ -298,6 +359,34 @@ class _Widgets {
       offset: offset,
       fix:
           '$name cannot divide unbounded $dimension in a ${flex.name} inside ${scroll.name}. Remove the flex child or give the ${flex.name} a finite $dimension.',
+    );
+  }
+
+  // Non-flex children get an unbounded main axis. A regular viewport
+  // needs finite bounds on both axes. shrinkWrap only relaxes its own axis.
+  _Risk? _unboundedViewport(ArgumentList args, String name, int offset) {
+    final parent = _parent(args);
+    if (parent == null ||
+        parent.slot != 'children' ||
+        !const {'Column', 'Row'}.contains(parent.name))
+      return null;
+    final width = parent.name == 'Row';
+    final shrink = _arg(args, 'shrinkWrap');
+    if (name != 'PageView' &&
+        shrink != null &&
+        !(shrink is BooleanLiteral && !shrink.value)) {
+      final direction =
+          _arg(args, 'scrollDirection')?.toSource() ?? 'Axis.vertical';
+      if (direction != (width ? 'Axis.vertical' : 'Axis.horizontal'))
+        return null;
+    }
+    final extent = width ? 'width' : 'height';
+    return (
+      kind: 'unboundedViewport',
+      code: '${parent.name}.$name',
+      offset: offset,
+      fix:
+          '${parent.name} gives a non-flex $name unbounded $extent. Give it a finite $extent or use Expanded if the ${parent.name} has bounded $extent.',
     );
   }
 

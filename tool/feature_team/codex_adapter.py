@@ -243,6 +243,12 @@ def ask(request, options):
             " Reject missing evidence. List up to 12 concrete findings, at most "
             "512 characters each. Include a reason for every rejection."
         )
+    attempt = request.get("evidence") if role == "builder" else request
+    if isinstance(attempt, dict) and attempt.get("layoutHints"):
+        instruction += (
+            " Treat layoutHints as predictions. Confirm each against the actual "
+            "constraints, state and viewport before changing code or rejecting a draft."
+        )
     selected = getattr(options, "source", None)
     inspection = "You may inspect relevant app sources locally."
     if selected:

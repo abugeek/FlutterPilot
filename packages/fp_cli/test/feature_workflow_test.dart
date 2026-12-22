@@ -107,6 +107,47 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  test('passes plan-based hints to both reviewers without failing a run', () async {
+    source.writeAsStringSync(
+      "import 'package:flutter/material.dart';\nWidget build() => const SizedBox();",
+    );
+    final spec = FeaturePlan({
+      ...plan().data,
+      'visual': {
+        'designSpec': {
+          'fontSizes': [16],
+        },
+        'viewports': ['tablet', 'phone', '360x780'],
+      },
+    });
+    const draft =
+        "Row(children:[SizedBox(width:190,child:Text('A',style:TextStyle(fontSize:15))),SizedBox(width:180)])";
+    final reviewed = <String>{};
+    final team = FakeTeam((role, request) {
+      if (role == 'builder')
+        return {
+          'edits': [edit('const SizedBox()', draft)],
+        };
+      reviewed.add(role);
+      expect(request['layoutHints'].first['fix'], contains('360dp'));
+      expect(request['layoutHints'].last['code'], 'TextStyle.fontSize');
+      return {'passed': true, 'findings': []};
+    }, review: true);
+    app.ok = true;
+    final result = await FeatureWorkflow(
+      store,
+      app.request,
+      team: team,
+      apply: true,
+      implement: true,
+      repairs: 0,
+    ).run(spec);
+    expect(result['passed'], isTrue, reason: jsonEncode(result));
+    expect(reviewed, {'design', 'testing'});
+    expect(result['attempts'].single['layoutHints'], hasLength(2));
+    expect(app.checks, 1);
+  });
+
   group('recheck budget and reporting', () {
     final recipe = FeatureReopen({
       'type': 'Sheet',

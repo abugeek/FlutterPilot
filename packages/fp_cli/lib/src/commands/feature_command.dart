@@ -94,6 +94,12 @@ class FeatureCommand extends Command<void> {
         'out',
         help: 'Write a new feature plan to this path. Default: stdout.',
       )
+      ..addOption(
+        'plan',
+        valueHelp: 'FILE',
+        help:
+            'Compare a feature check draft with the visual designSpec in this feature plan.',
+      )
       ..addOption('focus', help: 'Symbol or app file to prioritize in context.')
       ..addMultiOption(
         'changed',
@@ -228,6 +234,11 @@ class FeatureCommand extends Command<void> {
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
     final stats = args['agent-stats'] == true ? AgentStats() : null;
+    final planPath = args['plan'] as String?;
+    if (planPath != null &&
+        (args.rest.firstOrNull != 'check' || planPath == '-')) {
+      usageException('Use --plan FILE with feature check EDITS_FILE.');
+    }
     final reopenFile = args['reopen'] as String?;
     if (reopenFile != null &&
         (args.rest.firstOrNull != 'run' ||
@@ -431,13 +442,17 @@ class FeatureCommand extends Command<void> {
             'Supply one builder JSON object with an edits array.',
           );
         }
+        final plan = planPath == null
+            ? null
+            : FeaturePlan(await _input(planPath));
         final clock = Stopwatch()..start();
         try {
-          final edits = FeatureEdits(root);
+          final edits = FeatureEdits(root, visual: plan?.visual ?? const {});
           final files = edits.check(draft['edits']);
           return {
             'ok': true,
             'checked': files,
+            if (edits.layoutHints.isNotEmpty) 'layoutHints': edits.layoutHints,
             if (edits.reloadHints.isNotEmpty) 'reloadHints': edits.reloadHints,
             'written': false,
             'elapsedMs': clock.elapsedMilliseconds,
@@ -573,6 +588,7 @@ class FeatureCommand extends Command<void> {
           'rejectedProposals': ?result['rejectedProposals'],
           'rejected': ?last?['rejected'],
           'reloadHints': ?last?['reloadHints'],
+          'layoutHints': ?last?['layoutHints'],
           'diagnosis': ?evidence?['diagnosis'],
           'recheck': ?result['recheck'],
           'recheckAdvice': ?last?['recheckAdvice'],

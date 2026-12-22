@@ -33,6 +33,269 @@ void main() {
     expect(appLanguageFeatures('sdk: ['), isNull);
   });
 
+  group('viewport constraints', () {
+    for (final (owner, viewport) in [
+      ('Column', 'ListView()'),
+      ('Row', 'GridView.builder(gridDelegate: d, itemBuilder: b)'),
+      ('Row', 'ListView(shrinkWrap:true)'),
+      (
+        'Column',
+        'CustomScrollView(shrinkWrap:true,scrollDirection:Axis.horizontal)',
+      ),
+      ('Column', 'PageView()'),
+    ]) {
+      test('$owner with $viewport', () {
+        final issue = check('$owner(children:[$viewport])').single;
+        expect(issue['kind'], 'unboundedViewport');
+        expect(issue['fix'], contains(owner == 'Row' ? 'width' : 'height'));
+      });
+    }
+
+    test(
+      'recognizes named const constructors without borrowing other libraries',
+      () {
+        expect(
+          check(
+            'const Column(children:[const CustomScrollView()])',
+          ).single['kind'],
+          'unboundedViewport',
+        );
+        const other = "import 'other.dart' as ListView;\n";
+        expect(
+          checkDartChange(
+            'lib/a.dart',
+            null,
+            other + page('Column(children:[const ListView.custom()])'),
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test('allows bounded, shrink-wrapped and unknown cases', () {
+      for (final source in [
+        'Column(children:[ListView(shrinkWrap:true)])',
+        'Row(children:[ListView(scrollDirection:Axis.horizontal,shrinkWrap:true)])',
+        'Column(children:[GridView(shrinkWrap:dynamicFlag)])',
+        'Column(children:[Expanded(child:PageView())])',
+        'Column(children:[SizedBox(height:20,child:ListView())])',
+        'Column(children:[Builder(builder:(_)=>ListView())])',
+      ]) {
+        expect(check(source), isEmpty, reason: source);
+      }
+    });
+
+    test('respects imports with prefixes, show, hide and aliases', () {
+      const code =
+          "import 'package:flutter/material.dart' as m show Column,ListView;\nWidget f()=>m.Column(children:[m.ListView.builder(itemBuilder:b)]);";
+      expect(
+        checkDartChange('lib/a.dart', null, code).single['code'],
+        'Column.ListView',
+      );
+      for (final source in [
+        code.replaceFirst('show Column,ListView', 'show Column'),
+        code.replaceFirst('show Column,ListView', 'hide ListView'),
+        page('Column(children:[ListView()])') +
+            '\ntypedef ListView = CustomList;',
+      ]) {
+        expect(checkDartChange('lib/a.dart', null, source), isEmpty);
+      }
+    });
+  });
+
+  group('layout predictions', () {
+    const spec = {
+      'spacing': [8, 16],
+      'fontSizes': [16],
+      'radii': [12],
+      'colors': ['#123456'],
+    };
+    List<Map<String, dynamic>> forecast(
+      String code, {
+      String? before,
+      Map<String, dynamic>? design,
+      int? width,
+    }) {
+      final hints = <Map<String, dynamic>>[];
+      expect(
+        checkDartChange(
+          'lib/example.dart',
+          before == null ? null : page(before),
+          page(code),
+          layoutHints: hints,
+          designSpec: design,
+          viewportWidth: width,
+        ),
+        isEmpty,
+      );
+      return hints;
+    }
+
+    const row =
+        'SizedBox(width:248,child: Padding(padding:EdgeInsets.symmetric(horizontal:8),child:Row(spacing:12,children:[SizedBox(width:132),SizedBox(width:116)])))';
+
+    test('subtracts padding, adds gaps, and rechecks a changed budget', () {
+      final hint = forecast(row).single;
+      expect(hint['kind'], 'fixedOverflow');
+      expect(hint['location'], startsWith('lib/example.dart:2:'));
+      expect(hint['fix'], contains('260dp in 232dp of width (28dp over)'));
+      expect(forecast('\n$row', before: row), isEmpty);
+      expect(
+        forecast(
+          row.replaceFirst('spacing:12', 'spacing:16'),
+          before: row,
+        ).single['fix'],
+        contains('32dp over'),
+      );
+      expect(forecast(row.replaceFirst('248', '276')), isEmpty);
+      expect(
+        forecast(
+          row.replaceFirst('SizedBox(width:116)', 'Expanded(child:label)'),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('checks height with square children and asymmetric padding', () {
+      final hint = forecast(
+        'Container(height:64,padding:EdgeInsets.only(top:10,bottom:6),child:Column(children:[SizedBox.square(dimension:30),Container(height:30)]))',
+      ).single;
+      expect(hint['code'], 'Column.height');
+      expect(hint['fix'], contains('12dp over'));
+    });
+
+    test('ignores dynamic sizes, collection logic and unknown constraints', () {
+      for (final code in [
+        row.replaceFirst('horizontal:8', 'horizontal:gap'),
+        row.replaceFirst('248', 'width'),
+        row.replaceFirst(
+          'SizedBox(width:116)',
+          'if (some) SizedBox(width:116)',
+        ),
+        row.replaceFirst('Padding(', 'Unknown('),
+      ]) {
+        expect(forecast(code), isEmpty, reason: code);
+      }
+    });
+
+    test('flags only plausible rows for a requested screen width', () {
+      const body = 'Row(children:[SizedBox(width:208),SizedBox(width:196)])';
+      expect(
+        forecast(
+          'Scaffold(body: SafeArea(child:$body))',
+          width: 390,
+        ).single['kind'],
+        'narrowViewport',
+      );
+      expect(forecast(body, width: 404), isEmpty);
+      expect(forecast(body), isEmpty);
+      expect(
+        forecast(
+          'SingleChildScrollView(scrollDirection:Axis.horizontal,child:$body)',
+          width: 390,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('advises on text and fields without collecting their content', () {
+      const text = "Row(children:[Text('private'),Icon(i)])";
+      final hint = forecast(text).single;
+      expect(hint['kind'], 'rowText');
+      expect(jsonEncode(hint), isNot(contains('private')));
+      expect(forecast('FittedBox(child:$text)'), isEmpty);
+      expect(
+        forecast(
+          'SingleChildScrollView(scrollDirection:Axis.horizontal,child:$text)',
+        ),
+        isEmpty,
+      );
+      expect(
+        forecast('Row(children:[TextField()])').single['kind'],
+        'unboundedInput',
+      );
+      expect(
+        forecast(
+          'Row(children:[TextFormField(decoration:InputDecoration())])',
+        ).single['kind'],
+        'unboundedInput',
+      );
+      expect(
+        forecast(
+          'Row(children:[TextField(decoration:null),TextField(decoration:InputDecoration(constraints:c)),Expanded(child:TextField())])',
+        ),
+        isEmpty,
+      );
+    });
+
+    test('estimates a single explicit line and skips custom scaling', () {
+      const text =
+          "SizedBox(height:34,child:Text('private',style:TextStyle(fontSize:16,height:1.25)))";
+      expect(forecast(text).single['fix'], contains('2x is about 40dp'));
+      expect(
+        forecast(text.replaceFirst('34', '18')).single['fix'],
+        contains('1x is about 20dp'),
+      );
+      expect(forecast(text.replaceFirst('34', '40')), isEmpty);
+      expect(
+        forecast(text.replaceFirst('style:', 'textScaler:s,style:')),
+        isEmpty,
+      );
+    });
+
+    test('compares distinct insets, radius, font and ARGB against the plan', () {
+      const card =
+          "Container(padding:const EdgeInsets.fromLTRB(9,8,9,8),decoration:BoxDecoration(color:Color(0xFF123456),borderRadius:BorderRadius.circular(13)),child:Text('private',style:TextStyle(fontSize:15,color:Color(0xff654321))))";
+      final hints = forecast(card, design: spec);
+      expect(hints.map((v) => v['code']), [
+        'Container.padding',
+        'BoxDecoration.borderRadius',
+        'TextStyle.fontSize',
+        'TextStyle.color',
+      ]);
+      expect(hints.first['fix'], contains('Nearest approved value is 8'));
+      expect(jsonEncode(hints), isNot(contains('private')));
+      expect(forecast(card), isEmpty);
+      expect(forecast(card, design: spec, before: card), isEmpty);
+      expect(
+        forecast(
+          'Padding(padding:EdgeInsets.all(16),child:Icon(i,color:theme.primary))',
+          design: spec,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('recognizes only empty axis-sized boxes as gaps', () {
+      final hints = forecast(
+        'Row(children:[SizedBox(width:10),SizedBox(width:11,child:icon),SizedBox(height:12,width:12)])',
+        design: spec,
+      );
+      expect(hints.single['code'], 'SizedBox.gap');
+    });
+
+    test(
+      'prioritizes later overflows across files and still finds blockers',
+      () {
+        final labels = List.filled(
+          7,
+          "Row(children:[Text('x'),icon])",
+        ).join(',');
+        final hints = forecast("Column(children:[$labels])");
+        expect(hints, hasLength(5));
+        final issues = checkDartChange(
+          'lib/other.dart',
+          null,
+          page('Column(children:[$row,ListView()])'),
+          layoutHints: hints,
+        );
+        expect(hints, hasLength(5));
+        expect(hints.first['kind'], 'fixedOverflow');
+        expect(issues.single['kind'], 'unboundedViewport');
+      },
+    );
+  });
+
   group('staged layout', () {
     for (final (code, source) in [
       (

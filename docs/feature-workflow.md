@@ -794,6 +794,11 @@ issue into a new one. Up to five issues include a code, location and fix.
   dimension can stop the check for that axis.
 * `unboundedFlex` checks `Expanded` and `Spacer` directly inside a
   `Column` or `Row` in a scroll view along the same axis.
+* `unboundedViewport` checks for a `ListView`, `GridView`,
+  `CustomScrollView` or `PageView` directly in a `Column` or `Row`.
+  Give the viewport a finite extent or use `Expanded` when the parent
+  has a bounded main axis. [Shrink wrapping](https://api.flutter.dev/flutter/widgets/ScrollView/shrinkWrap.html)
+  can help along the scroll direction. The cross axis still needs a limit.
 
 The layout checks recognize direct Flutter material, widgets and cupertino
 imports. They use syntax without resolving types. Helpers, custom wrappers,
@@ -815,6 +820,50 @@ rejections stop sequential repairs. In comparison mode the rejected
 candidate is ineligible and any earlier winner still needs confirmation.
 The compact result counts `rejectedProposals` and reports `rejected` on a
 final rejection. The saved report retains each attempt's diagnostics.
+
+## Predict layout before writing
+
+From the app root, check a builder draft against the same plan you use
+for verification.
+
+```sh
+fp feature check edits.json --plan plan.json --json
+```
+
+`--plan` reads a full, validated feature plan. Omit it for checks that
+only need the proposed source. The CLI returns up to five new
+`layoutHints` with locations in the composed draft. They are advisory.
+A draft with hints can still pass, and an empty list says nothing about
+the quality of the rendered screen. Clean replies omit the field.
+
+* `fixedOverflow` adds the known widths or heights of fixed children and
+  the gaps between them. It compares that total with a literal parent
+  size after padding. A 248 dp box with 8 dp on each side leaves 232 dp.
+  Two children of 132 and 116 dp plus a 12 dp gap need 260 dp. That gives
+  the agent a specific 28 dp shortfall to address before reloading.
+* `narrowViewport` compares fixed row content against the smallest
+  requested `visual.viewports` width for simple screen layouts. Check
+  whether that branch is actually used on the narrow screen.
+* `rowText` and `unboundedInput` flag direct text and decorated fields in
+  a [Row](https://api.flutter.dev/flutter/widgets/Row-class.html).
+  Check the longest translation and the input theme's constraints.
+  `tightText` estimates a single line at 1× or 2× when both font size and
+  [line height](https://api.flutter.dev/flutter/painting/TextStyle/height.html)
+  are explicit. Actual fonts and scaling can change the result.
+* `designSpec` compares literal padding, margins, gaps, font sizes, radii
+  and colors with the supplied `visual.designSpec` lists. For numeric
+  values it suggests a nearby approved value. Choose the right design
+  role before changing the code. Theme expressions are left alone.
+
+The comparison suppresses existing hints by kind, code and advice within
+each file. A changed size can bring a warning back. Checks stop short of
+resolving dynamic expressions and custom layout behavior. Recheck the
+rendered layout, especially with large text and the keyboard visible.
+
+`feature run` performs the same checks with the current plan automatically.
+Reviewers receive `layoutHints` alongside live evidence. A repair builder
+can read them on the preceding measured attempt. The compact reply shows
+the last attempt's hints. See the [Android measurements](feature-pilot-results.md#predicting-overflow-in-notive).
 
 ## Diagnose a failed assertion
 

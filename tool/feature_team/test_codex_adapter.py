@@ -49,6 +49,22 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 2, 'output
             adapter._metered([*command[:2], script + "sys.exit(1)"], b"a" * 100000)
 
     @patch("codex_adapter._metered")
+    def test_only_drafts_with_layout_hints_get_prediction_guidance(self, metered):
+        for role in ("design", "builder"):
+            def run(argv, prompt):
+                answer = {"edits": []} if role == "builder" else {"passed": True, "findings": []}
+                Path(argv[argv.index("--output-last-message") + 1]).write_text(json.dumps(answer))
+                return None
+
+            metered.side_effect = run
+            for predicted in (False, True):
+                data = {"layoutHints": [{"kind": "fixedOverflow"}]} if predicted else {}
+                payload = {"evidence": data} if role == "builder" else data
+                adapter.ask({"version": 1, "role": role, "reportUsage": True, **payload}, options())
+                prompt = metered.call_args.args[1].decode().splitlines()[0]
+                self.assertEqual("Treat layoutHints as predictions" in prompt, predicted)
+
+    @patch("codex_adapter._metered")
     def test_metered_sources_refresh_and_bound_builder_edits(self, metered):
         path = "lib/dialog.dart"
         opts = options()

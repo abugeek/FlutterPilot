@@ -28,6 +28,18 @@ const _presets = {
   'desktop': '1280x800',
 };
 
+/// Use the same widths for draft checks as for the live review.
+int? smallestReviewWidth(_Json visual) {
+  int? narrowest;
+  for (final view in visual['viewports'] as List? ?? const []) {
+    final width = int.parse(
+      _dimensions.firstMatch(_presets[view] ?? view)![1]!,
+    );
+    if (narrowest == null || width < narrowest) narrowest = width;
+  }
+  return narrowest;
+}
+
 void _require(bool condition, String message) {
   if (!condition) throw FormatException(message);
 }
