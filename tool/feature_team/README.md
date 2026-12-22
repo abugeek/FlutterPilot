@@ -35,6 +35,13 @@ per session in turn, prioritizing failed states within each session.
 `attachedPreviews` lists session names and image IDs in attachment order.
 With more than four writers some will have only textual evidence.
 
+After you [save a design reference](../../docs/feature-workflow.md#reuse-design-references-across-sessions),
+the planner, builder and reviewers can receive `designMemory` and
+`designGuidance`. Up to six examples include measured values, component
+roles, reference names and app source locations. Treat them as suggestions.
+Use `--no-design-memory` on both `fp feature plan` and `fp feature run`
+to omit them from new requests.
+
 Each role invocation can consume model quota and transmit app source and
 evidence. Review the project and use disposable data. Preview attachments
 are opt-in. With `--attach-previews` the adapter resolves final audit PNGs by

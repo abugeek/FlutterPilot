@@ -87,6 +87,7 @@ class FeatureFleet {
     FeaturePlan plan, {
     bool apply = false,
     String learning = 'off',
+    ProjectDesign? memory,
   }) async {
     if (!plan.canRepeat || plan.checkpoints.length != plan.phases.length) {
       throw const FormatException(
@@ -134,6 +135,7 @@ class FeatureFleet {
             spec: plan.visual['designSpec'],
           );
           _learned[key] = design;
+          memory?.deferTo(value['samples']);
           item['designBaseline'] = design.summary;
           if (design.enforce && design.unavailable != null) {
             item['reason'] = design.unavailable;
@@ -152,7 +154,11 @@ class FeatureFleet {
     };
   }
 
-  Future<FeatureJson> verify(FeaturePlan plan, {required bool reload}) async {
+  Future<FeatureJson> verify(
+    FeaturePlan plan, {
+    required bool reload,
+    void Function(String, FeatureJson)? observe,
+  }) async {
     final targets = await _all((name, send) async {
       final result = await _probe(
         name,
@@ -160,11 +166,12 @@ class FeatureFleet {
         plan,
         prepare: false,
         reload: reload,
-        learn: _learned.containsKey(name),
+        learn: observe != null || _learned.containsKey(name),
       );
       if (result['incomplete'] != false) {
         return {...result, 'incomplete': true, 'passed': false};
       }
+      observe?.call(name, result);
       _learned[name]?.compare(result);
       // A failed assertion can stop the fixture before the last checkpoint.
       // A visual failure still needs full proof to compare it to a repair.

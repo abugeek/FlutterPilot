@@ -36,6 +36,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Check the app and MCP setup | `fp doctor` |
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
 | Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
+| Reuse measured project styles across screens and agent sessions | [Save and recall design references](docs/feature-workflow.md#reuse-design-references-across-sessions) |
 | Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
 | Choose a UI repair that passes on every target device | [Compare repairs across devices](docs/feature-workflow.md#compare-repairs-across-devices) and [Android trial](docs/android-field-trials.md#joint-repair-comparison) |
 | Catch layout failures before leaving each screen in a flow | [Feature checkpoints](docs/feature-workflow.md#review-each-screen-in-a-flow) and [public app results](docs/feature-pilot-results.md#checkpoints-across-a-feature) |

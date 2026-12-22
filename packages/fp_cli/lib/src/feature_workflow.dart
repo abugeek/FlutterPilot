@@ -24,6 +24,9 @@ class FeatureWorkflow {
     this.sessionName = 'default',
     this.also = const {},
     this.repairMemory,
+    this.saveDesign,
+    this.useDesignMemory = true,
+    this.designScope,
     this.implement = false,
     this.apply = false,
     this.repeatCases = false,
@@ -40,6 +43,8 @@ class FeatureWorkflow {
   final Map<String, FeatureRequest> also;
   final FeatureTeam? team;
   final RepairMemory? repairMemory;
+  final String? saveDesign, designScope;
+  final bool useDesignMemory;
   final bool implement, apply, repeatCases, analyze, restart;
   final int repairs;
   final bool compareRepairs;
@@ -98,6 +103,40 @@ class FeatureWorkflow {
       );
     }
     final root = store.root;
+    final designs = DesignMemory(store);
+    final designId = saveDesign;
+    if (designId != null) {
+      if (plan.data['performance'] != null) {
+        throw const FormatException(
+          'Save a design reference during a debug run.',
+        );
+      }
+      designs.checkSave(designId, scope: designScope);
+    }
+    final design = !useDesignMemory
+        ? ProjectDesign(plan.focus)
+        : designs.available(focus: plan.focus, spec: plan.visual['designSpec']);
+    bool collectDesign() =>
+        designId != null || design.active && plan.data['performance'] == null;
+    Object? finalSamples;
+    void observe(String name, FeatureJson result) {
+      if (!collectDesign() || result['incomplete'] != false) return;
+      final visual = result['visual'];
+      if (name == sessionName) {
+        finalSamples =
+            visual is Map &&
+                visual['passed'] == true &&
+                visual['incomplete'] == false
+            ? visual['samples']
+            : null;
+      }
+      design.compare(result);
+      if (learning == 'off' && result['visual'] is FeatureJson) {
+        result['visual'] = {...result['visual'] as FeatureJson}
+          ..remove('samples');
+      }
+    }
+
     final run = store.startId();
     final timer = Stopwatch()..start();
     final attempts = <FeatureJson>[];
@@ -126,7 +165,7 @@ class FeatureWorkflow {
     }) async {
       final reply = await request({
         'action': 'feature',
-        if (learning != 'off') 'learn': true,
+        if (learning != 'off' || (!prepare && collectDesign())) 'learn': true,
         if (restartDevice != null) ...{
           'restart': true,
           'restartDevice': restartDevice,
@@ -198,7 +237,12 @@ class FeatureWorkflow {
       stage('prepare');
       final prepared = fleet == null
           ? await probe(prepare: true)
-          : await fleet.prepare(plan, apply: apply, learning: learning);
+          : await fleet.prepare(
+              plan,
+              apply: apply,
+              learning: learning,
+              memory: design,
+            );
       if (fleet != null) output['targets'] = prepared['targets'];
       if (prepared['ready'] != true) {
         throw StateError(prepared['reason'] ?? 'Readiness check failed.');
@@ -225,6 +269,7 @@ class FeatureWorkflow {
               spec: plan.visual['designSpec'],
             );
       if (baseline != null) {
+        design.deferTo(prepared['samples']);
         output['designBaseline'] = baseline.summary;
         if (baseline.enforce && baseline.unavailable != null) {
           throw StateError(baseline.unavailable!);
@@ -244,6 +289,8 @@ class FeatureWorkflow {
           output['repairHistoryUnavailable'] = true;
         }
       }
+      if (design.unavailable) output['designMemoryUnavailable'] = true;
+      if (design.exists) output['designMemory'] = design.summary;
       final roleInput = {
         'id': plan.id,
         'brief': plan.brief,
@@ -255,6 +302,7 @@ class FeatureWorkflow {
         'visual': plan.visual,
         if (patterns.isNotEmpty) 'designPatterns': patterns,
         'designBaseline': ?baseline?.summary,
+        if (design.active) 'designMemory': output['designMemory'],
         'repairHistory': ?output['repairHistory'],
         'performance': ?plan.data['performance'],
         if (fleet == null) ...{
@@ -323,7 +371,11 @@ class FeatureWorkflow {
         skipRollbackReload = true;
         final evidence = fleet == null
             ? <String, dynamic>{...await probe(reload: change)}
-            : await fleet.verify(plan, reload: change);
+            : await fleet.verify(
+                plan,
+                reload: change,
+                observe: collectDesign() ? observe : null,
+              );
         if (fleet == null &&
             (evidence['instance'] != instance ||
                 evidence['device'] != device)) {
@@ -331,6 +383,7 @@ class FeatureWorkflow {
             evidence['reason'] ?? 'The app changed during review.',
           );
         }
+        if (fleet == null) observe(sessionName, evidence);
         if (evidence['incomplete'] == false) baseline?.compare(evidence);
         skipRollbackReload = evidence['incomplete'] != false;
         attempt['evidence'] = evidence;
@@ -357,6 +410,7 @@ class FeatureWorkflow {
           skipRollbackReload = true;
           final timer = Stopwatch()..start();
           final fresh = await probe(restartDevice: restartDevice as String);
+          observe(sessionName, fresh);
           if (fresh['incomplete'] == false) baseline?.compare(fresh);
           evidence['restart'] = {
             ...fresh,
@@ -538,6 +592,29 @@ class FeatureWorkflow {
       }
     }
     output['passed'] = output['status'] == 'passed';
+    if (designId != null && output['passed'] == true) {
+      // Optional persistence can never turn a verified action into a replay.
+      try {
+        verifySources();
+        output['savedDesign'] = {
+          'saved': true,
+          ...designs.save(
+            designId,
+            finalSamples,
+            scope: designScope,
+            views: (plan.visual['viewports'] as List?)?.length ?? 1,
+          ),
+        };
+      } on Object catch (e) {
+        output['savedDesign'] = {
+          'id': designId,
+          'saved': false,
+          'reason': e is StateError
+              ? e.message
+              : 'Could not save the reference. Check style coverage and source files.',
+        };
+      }
+    }
     output['lastStage'] = output['stage'];
     final inspect =
         (skipRollbackReload && !plan.canRepeat) ||

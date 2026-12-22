@@ -105,6 +105,10 @@ class FeatureStore {
     _atomic(_file(name), bytes);
   }
 
+  // Keep opt-in visual references separate from human-authored notes.
+  FeatureJson readDesigns() => _read('designs.json');
+  void writeDesigns(FeatureJson data) => _save('designs.json', data);
+
   String revision(String path) {
     final file = checkedFile(root, path);
     if (!file.existsSync() || file.lengthSync() > 1024 * 1024) {

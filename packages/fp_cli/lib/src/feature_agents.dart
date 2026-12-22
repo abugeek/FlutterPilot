@@ -69,6 +69,9 @@ class FeatureTeam {
       input: {
         'version': 1,
         'role': role,
+        if (request.containsKey('designMemory'))
+          'designGuidance':
+              'Use designMemory as advisory examples for matching roles, viewport, theme, direction and scale. Inspect the cited app component before copying it. The brief, explicit designSpec and live designBaseline take priority. Check projectStyleDrift against intent.',
         'instructions': role == 'planner'
             ? plannerInstructions
             : role == 'builder'

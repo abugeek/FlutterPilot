@@ -378,6 +378,82 @@ String? _appWarning(
   return null;
 }
 
+/// Capture only measurements from the current screen. The session serializes
+/// these calls. Refuse to save across a route, device or app instance change.
+Future<FeatureJson> captureDesign(FixtureCall call) async {
+  FeatureJson refused(String reason) => {'ok': false, 'reason': reason};
+  final initial = await call('get_app_summary', {'setup': true});
+  final issue = _appWarning(initial, profiling: false);
+  if (issue != null) return refused(issue);
+  if (initial.structured?['buildMode'] != 'debug') {
+    return refused('Design references need a debug app with source tracking.');
+  }
+  Future<FeatureJson?> identity(String action) async {
+    final reply = await call('list_connected_devices', {'writer': action});
+    final data = reply.structured;
+    if (reply.isError ||
+        data == null ||
+        data['writer'] != 'writer' ||
+        data['instance'] is! String ||
+        data['instance'].isEmpty ||
+        data['device'] is! String ||
+        data['device'].isEmpty) {
+      return null;
+    }
+    return data;
+  }
+
+  final before = await identity('acquire');
+  if (before == null) return refused('A connected writer session is required.');
+  final audit = await call('audit_screen_health', {
+    'conventions': true,
+    'condition': 'current',
+  });
+  final data = audit.structured;
+  if (audit.isError ||
+      data == null ||
+      data['restored'] != true ||
+      data['incomplete'] != false ||
+      data['status'] != 'ok' ||
+      data['audited'] != 1 ||
+      data['failed'] != 0 ||
+      data['skipped'] != 0 ||
+      data['loading'] != false ||
+      data['truncated'] == true ||
+      data['conventions'] is! List) {
+    return refused(
+      'No complete style sample. Check debug tracking and wait for the screen to settle.',
+    );
+  }
+  final sameViewport = switch (data) {
+    {
+      'conditions': [{'name': 'current', 'viewport': final String viewport}],
+      'conventions': [{'viewport': final String sampleView}],
+    } =>
+      viewport == sampleView,
+    _ => false,
+  };
+  if (!sameViewport) {
+    return refused('Missing or mismatched viewport for the current design.');
+  }
+  final finalScreen = await call('get_app_summary', {});
+  final after = await identity('status');
+  if (after == null ||
+      after['instance'] != before['instance'] ||
+      after['device'] != before['device'] ||
+      _appWarning(finalScreen, profiling: false) != null ||
+      [
+        'device',
+        'route',
+        'buildMode',
+      ].any((k) => initial.structured?[k] != finalScreen.structured?[k])) {
+    return refused(
+      'The app, route or device changed during capture. Check the current screen.',
+    );
+  }
+  return {'ok': true, 'samples': data['conventions']};
+}
+
 /// Keep style measurements and source hints without relaying field content.
 FeatureJson? _reference(String key, McpAnswer inspected) {
   final data = _decode(inspected.text);

@@ -53,6 +53,22 @@ use `inspect_widget(key: "Edit profile", style: true)`. Trace those values to
 the shared component, theme or spacing tokens before adding a new style.
 Include the app's disabled, loading and error behavior where applicable.
 
+## Reuse saved project styles
+
+Before editing, run `fp feature context --focus WidgetName --json` or
+`fp feature design list --focus WidgetName --json`. Use `designMemory`
+examples for matching components, theme, direction, text scale and viewport.
+Inspect the cited source. Follow the brief, explicit design rules and live
+references first. A `projectStyleDrift` finding calls for review. It cannot
+establish that a deliberate variation is wrong.
+
+To keep a representative debug screen, use `fp feature design save ID`
+with an optional `--scope lib/theme.dart`. For a verified feature, add
+`--save-design ID` to `fp feature run` and check `savedDesign.saved`.
+Refresh stale references from the screen or remove them with
+`fp feature design forget ID`. Use `--no-design-memory` for an
+independent context, plan or run.
+
 ## Learn from the starting screen
 
 Open a representative screen before `fp feature run`. With `--implement`,

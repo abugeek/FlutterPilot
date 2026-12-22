@@ -1,3 +1,8 @@
+import 'feature_probe.dart';
+import 'feature_store.dart';
+
+part 'project_design.dart';
+
 typedef _Json = Map<String, dynamic>;
 typedef _Key = ({String viewport, String role, String property});
 
@@ -14,6 +19,13 @@ const _advice = {
 };
 
 bool _color(String property) => property == 'fill' || property == 'color';
+
+String _category(String property) => switch (property) {
+  'type' => 'fontSizes',
+  'color' || 'fill' => 'colors',
+  'radius' => 'radii',
+  _ => 'spacing',
+};
 
 class _Snapshot {
   final groups = <_Key, List<_Json>>{};
@@ -90,12 +102,7 @@ class LearnedDesign {
     }
     for (final MapEntry(:key, :value) in baseline.groups.entries) {
       if (value.length != 1 || value.single['count'] < 3) continue;
-      final category = switch (key.property) {
-        'type' => 'fontSizes',
-        'color' || 'fill' => 'colors',
-        'radius' => 'radii',
-        _ => 'spacing',
-      };
+      final category = _category(key.property);
       if (spec?.containsKey(category) == true) continue;
       _rules[key] = value.single;
     }

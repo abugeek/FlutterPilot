@@ -305,3 +305,46 @@ Action feedback counts arrivals even after the ten-entry error buffer
 fills. Clearing the buffer discards unread entries without resetting the
 counter. A regression test covers 13 errors, another error after eviction,
 an explicit clear and a fresh error.
+
+### Reusing styles across sessions
+
+On Android 11 at 360 × 752 dp we [saved a named reference](feature-workflow.md#reuse-design-references-across-sessions)
+for ConverterNOW's Categories screen and saved Length after a passing
+check on `LENGTH.meters`. We stopped the app and writer. Offline context
+could still recover Length's six matching rows. The Notive checkout
+returned no ConverterNOW references.
+
+We launched a new process and writer, opened Area and disabled live
+starting-screen learning to isolate the saved examples. A scripted local
+team received the references and changed the shared unit row's horizontal
+padding from 15 to 16 dp in `lib/utils/utils_widgets.dart`. The audit
+compared three properties and reported one advisory difference against
+Length. The scripted reviewer rejected the change. Rollback restored the
+original bytes and reloaded the app. The rejected run left Length intact.
+On the next run, `AREA.squareMeters` passed and all three properties
+matched. We saved Area as the third reference.
+
+Changing the additional scope file `lib/main.dart` invalidated only Area.
+Editing the shared widget file invalidated all three references. A save
+from the outdated running app was refused. Restoring the files restored
+the references. This exercise tested the data passed between roles and a
+controlled regression. It did not measure an AI model's design judgment.
+
+For each command we ran eight warm pairs with the compiled CLI, alternating
+the order of the default and `--no-design-memory` after one warmup per
+configuration. The table gives medians for wall time and JSON stdout
+tokens counted with o200k_base. The run checked Area with a visible widget
+assertion and a checkpoint. Context used `--focus UnitWidget`.
+
+| Version and command | Memory off | Memory on | Added tokens |
+| --- | ---: | ---: | ---: |
+| Initial run | 342 ms / 363 tokens | 352.5 ms / 376 tokens | 13 |
+| Initial context | 78.5 ms / 2,358 tokens | 80 ms / 2,732 tokens | 374 |
+| Final run | 369.5 ms / 364 tokens | 370.5 ms / 378 tokens | 14 |
+| Final context | 107 ms / 2,359 tokens | 108 ms / 2,571 tokens | 212 |
+
+Filtering out unrelated category styles reduced the added context by
+43%, from six examples to three. The final run added 46 bytes to stdout
+and reused the existing audit. Small timing differences varied with host
+load. These measurements exclude model calls, prompts, tool schemas and
+image tokens.

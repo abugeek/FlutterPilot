@@ -4,6 +4,7 @@ import 'feature_agents.dart';
 import 'feature_probe.dart';
 import 'feature_store.dart';
 import 'project_intelligence.dart';
+import 'learned_design.dart';
 
 String _shortString(dynamic value, String field, int max) {
   if (value is! String || value.trim().isEmpty || value.length > max) {
@@ -112,6 +113,7 @@ Future<FeaturePlan> generatePlan(
   FeatureJson brief,
   FeatureStore store, {
   FeatureTeam? team,
+  bool useDesignMemory = true,
   required Duration timeout,
 }) async {
   if (brief.containsKey('criteria')) return compileCriteria(brief);
@@ -134,9 +136,15 @@ Future<FeaturePlan> generatePlan(
   final focus = brief['focus'] as String?;
   final before = sourceRevision(store.root);
   final intelligence = await projectIntelligence(store.root, focus: focus);
+  final design = !useDesignMemory
+      ? ProjectDesign(focus)
+      : DesignMemory(
+          store,
+        ).available(focus: focus, spec: brief['visual']?['designSpec']);
   final reply = await team.ask(store.root, 'planner', {
     ...brief,
     'context': intelligence,
+    if (design.active) 'designMemory': design.summary,
     'knowledge': (store.memory(focus: focus)['notes'] as List)
         .where((n) => n['stale'] == false)
         .take(8)

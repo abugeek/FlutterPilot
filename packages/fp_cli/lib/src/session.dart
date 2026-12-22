@@ -233,6 +233,7 @@ class SessionFiles {
               (request['action'] == 'status' ||
                   request['action'] == 'fixture' ||
                   request['action'] == 'feature' ||
+                  request['action'] == 'design' ||
                   (request['action'] == 'call' &&
                       request['tool'] is String &&
                       request['arguments'] is SessionJson))) {
@@ -240,6 +241,16 @@ class SessionFiles {
             try {
               final status = request['action'] == 'status';
               final watch = Stopwatch()..start();
+              if (request['action'] == 'design') {
+                final result = config['observer'] == true
+                    ? {
+                        'ok': false,
+                        'reason': 'Use a writer session for design references.',
+                      }
+                    : await captureDesign(mcp.call);
+                response.write(jsonEncode(result));
+                return;
+              }
               if (request['action'] == 'feature') {
                 if (config['observer'] == true ||
                     request['plan'] is! SessionJson) {

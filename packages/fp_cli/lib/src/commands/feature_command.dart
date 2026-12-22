@@ -9,6 +9,7 @@ import '../feature_probe.dart';
 import '../feature_planner.dart';
 import '../feature_store.dart';
 import '../feature_workflow.dart';
+import '../learned_design.dart';
 import '../project_intelligence.dart';
 import '../session.dart';
 import '../visual_review.dart';
@@ -48,6 +49,7 @@ FeatureJson _shortTarget(Map prepared, Map? evidence) {
     'casesPassed': ?evidence?['cases']?['completed'],
     'totalCases': ?evidence?['cases']?['total'],
     'failure': ?evidence?['failure'],
+    'designMemory': ?evidence?['visual']?['designMemory'],
     if (evidence?['errors'] case final List errors when errors.isNotEmpty)
       'errors': FeatureCommand._shortErrors(errors),
     if (visual?['checkpoints'] case final List checkpoints)
@@ -66,7 +68,7 @@ class FeatureCommand extends Command<void> {
   String get name => 'feature';
   @override
   String get description =>
-      'Discover app conventions, coordinate agents and verify features. Use patterns, context, plan FILE, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
+      'Discover app conventions, coordinate agents and verify features. Use patterns, context, design save|show|forget ID, design list, plan FILE, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
   FeatureCommand() {
     argParser
       ..addOption(
@@ -102,7 +104,21 @@ class FeatureCommand extends Command<void> {
         allowed: ['decision', 'pattern', 'pitfall'],
         defaultsTo: 'decision',
       )
-      ..addOption('scope', help: 'Tie a note to this app file revision.')
+      ..addOption(
+        'scope',
+        help: 'Tie a note or named design reference to this app file revision.',
+      )
+      ..addFlag(
+        'design-memory',
+        defaultsTo: true,
+        help:
+            'Use saved project styles for context, planning and review. Disable for an independent run.',
+      )
+      ..addOption(
+        'save-design',
+        help:
+            'On success, save the final audited screen from the primary session under this design ID.',
+      )
       ..addOption('note', help: 'Non-sensitive project note to remember.')
       ..addOption(
         'team',
@@ -197,6 +213,10 @@ class FeatureCommand extends Command<void> {
 
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
+    if (args['save-design'] != null &&
+        (args.rest.isEmpty || args.rest.first != 'run')) {
+      usageException('Use --save-design ID with feature run.');
+    }
     final others = (args['also'] as List).cast<String>();
     if (others.isNotEmpty &&
         (args.rest.isEmpty ||
@@ -233,7 +253,59 @@ class FeatureCommand extends Command<void> {
     }
     final store = FeatureStore(root);
     final focus = args['focus'] as String?;
+    final designs = DesignMemory(store);
     switch (args.rest) {
+      case ['design', 'save', final id]:
+        final name = args['name'] as String;
+        if (!FeaturePlan.validId.hasMatch(name)) {
+          usageException('Use a valid session name.');
+        }
+        final session = SessionFiles(
+          root.path,
+          name,
+          McpInstallCommand.homeDir,
+        );
+        return store.exclusive(() async {
+          final scope = args['scope'] as String?;
+          designs.checkSave(id, scope: scope);
+          if (store.pending != null) {
+            throw StateError(
+              'Inspect the interrupted feature run before saving a design.',
+            );
+          }
+          final before = sourceRevision(root);
+          final captured = await session.request({'action': 'design'});
+          if (captured['ok'] != true) {
+            throw StateError(
+              captured['reason'] ??
+                  'Cannot capture the screen. Check session status and restart the worker with the updated CLI.',
+            );
+          }
+          if (!sameSources(before, sourceRevision(root))) {
+            throw StateError(
+              'App source changed during capture. Reload before saving.',
+            );
+          }
+          return {
+            'ok': true,
+            ...designs.save(id, captured['samples'], scope: scope),
+          };
+        });
+      case ['design', 'list']:
+        final design = designs.recall(focus: focus);
+        return {'ok': true, 'references': design.screens, ...design.summary};
+      case ['design', 'show', final id]:
+        final design = designs.recall(id: id);
+        return {
+          'ok': true,
+          'reference': design.screens.single,
+          ...design.describe(all: true),
+        };
+      case ['design', 'forget', final id]:
+        return store.exclusive(() async {
+          designs.forget(id);
+          return {'ok': true, 'removed': id};
+        });
       case ['plan', final path]:
         final brief = await _input(path);
         final dest = args['out'] as String?;
@@ -256,6 +328,7 @@ class FeatureCommand extends Command<void> {
           brief,
           store,
           team: team,
+          useDesignMemory: args['design-memory'],
           timeout: Duration(seconds: seconds),
         );
         final bytes = planBytes(plan);
@@ -272,6 +345,9 @@ class FeatureCommand extends Command<void> {
           'preflight': 'fp feature preflight "${file.path}" --json',
         };
       case ['context']:
+        final design = args['design-memory']
+            ? designs.available(focus: focus)
+            : ProjectDesign(focus);
         final changes = (args['changed'] as List).cast<String>();
         return {
           'ok': true,
@@ -281,6 +357,7 @@ class FeatureCommand extends Command<void> {
             focus: focus,
           ),
           'memory': store.memory(focus: focus),
+          if (design.exists) 'designMemory': design.summary,
           'planning': {
             'plan':
                 'fp feature plan criteria.json --out plan.json generates exact checks. Use reopen for persisted values.',
@@ -397,6 +474,9 @@ class FeatureCommand extends Command<void> {
           store,
           session.request,
           sessionName: name,
+          saveDesign: args['save-design'],
+          useDesignMemory: args['design-memory'],
+          designScope: args['scope'],
           also: also,
           team: team,
           repairMemory: args['repair-memory']
@@ -431,6 +511,9 @@ class FeatureCommand extends Command<void> {
           'reason': ?result['reason'],
           'stage': result['lastStage'],
           'learning': ?evidence?['visual']?['learning'],
+          'savedDesign': ?result['savedDesign'],
+          'designMemory': ?evidence?['visual']?['designMemory'],
+          'designMemoryUnavailable': ?result['designMemoryUnavailable'],
           'states': ?evidence?['visual']?['states'],
           if (evidence?['visual']?['checkpoints'] case final List checkpoints)
             'checkpoints': _shortCheckpoints(checkpoints),
@@ -453,6 +536,7 @@ class FeatureCommand extends Command<void> {
               'casesPassed': ?fresh['cases']?['completed'],
               'totalCases': ?fresh['cases']?['total'],
               'failure': ?fresh['failure'],
+              'designMemory': ?fresh['visual']?['designMemory'],
               if (fresh['errors'] case final List errors when errors.isNotEmpty)
                 'errors': _shortErrors(errors),
               if (fresh['visual']?['checkpoints'] case final List checkpoints)

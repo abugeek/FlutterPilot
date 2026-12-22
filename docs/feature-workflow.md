@@ -375,8 +375,8 @@ The builder receives up to eight examples in `designBaseline.patterns`.
 The runner checks all learned patterns from that sample. Compare `learned`,
 `compared` and `differences` under `learning` in the result. A `styleDrift`
 finding includes the viewport, actual and reference values, affected count
-and available sources. The reference belongs to this run. It is not
-silently reused as a project-wide style guide.
+and available sources. This starting-screen reference lasts for one
+run. Save a named example to share measurements with later sessions.
 
 In enforcement mode the run needs a non-color convention at each requested
 size. An unavailable or truncated sample, or the disappearance of a learned
@@ -384,6 +384,77 @@ non-color role, makes verification incomplete. For a new screen with
 different components, start with suggestions and use explicit relationships
 for the design requirements you know. An internally consistent screen can
 still be visually weak.
+
+### Reuse design references across sessions
+
+Open a screen whose design you want to reuse. In the app directory, save it
+from a connected debug writer. Here `phone` is the session name. After
+updating the CLI, stop and restart any existing session worker first.
+
+```sh
+fp feature design save categories --name phone --json
+fp feature design list --json
+fp feature design show categories --json
+```
+
+This reads the current viewport without navigating. It requires a settled
+screen with current code and at least three visible peers that agree on a
+property and have an app source location. Saving an example makes no claim
+about the screen's overall quality. Check its layout warnings separately.
+
+To keep the final screen of a passing feature run, add `--save-design`.
+For a shared theme or tokens file outside the measured widgets, add
+`--scope` with its existing path. Substitute your own plan and file.
+
+```sh
+fp feature run length.json --name phone --save-design length --scope lib/theme.dart --json
+fp feature context --focus UnitWidget --json
+fp feature design list --focus UnitWidget --json
+fp feature design forget categories --json
+```
+
+Check `savedDesign.saved`. A failed run preserves the previous example. If
+verification passed but no complete sample could be saved, read
+`savedDesign.reason`. You can save directly once the screen is ready
+without replaying the flow. The run reuses the primary writer's final debug
+audit at each requested viewport, after any repair confirmation or restart.
+Intermediate checkpoints, simulated conditions and secondary writers are
+excluded from the saved example.
+
+**What the next agent gets.** Context and team roles get up to six examples
+in `designMemory.patterns`. Focus by widget type or app-relative source path
+to prefer screens containing that component. With no matching screen, the
+general examples remain available. Repeated observations on one named
+screen count once. When fresh references disagree on the same property
+and role at a given viewport, FlutterPilot withholds that recommendation.
+The role includes nearby widget types, brightness, direction and text scale.
+Check the cited component before copying a style. Similar widget trees
+can serve different purposes.
+
+**How to read a run.** Explicit `designSpec` categories and live starting
+screen measurements take priority. The final audit checks matching roles
+and reports `designMemory.compared` and `designMemory.differences` when
+there are matches. Up to three `projectStyleDrift` findings show both
+values and the source locations. They are advisory and carry no repair
+score penalty. A reviewer can still reject an unintended change.
+Use `--no-design-memory` on `context`, `plan` or `run` to skip saved
+examples. This is independent of `visual.learn` and explicit saves.
+
+**Where examples live.** The local file
+`.dart_tool/flutterpilot/features/designs.json` holds up to 12 names per
+project. Reuse a name to replace it. The file contains measurements,
+component roles, source locations, file hashes and reference metadata.
+It excludes screenshots, field contents, labels, routes and source code.
+Selected examples can appear in run reports and team requests. Clearing
+`.dart_tool` removes the library.
+
+Each new lookup checks cited source files, the optional scope,
+`pubspec.yaml` and `pubspec.lock`. A changed or missing input marks the
+whole example stale. `design list` still lists it, and `design show`
+withholds the outdated values. Reload or rebuild and save again. Changes
+to other files, inherited themes and runtime data may go undetected.
+See the [ConverterNOW Android trial](android-field-trials.md#reusing-styles-across-sessions)
+for the measured context cost and a one-dp drift check.
 
 ### Review a screen without widget keys
 
