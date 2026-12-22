@@ -81,6 +81,45 @@ The four generated tests passed again after the storage correction. A future
 benchmark should require a fresh process for persistence criteria even when
 the app's own tests and an in-session reopening both pass.
 
+## Automated restart checks
+
+A later local run used the same repaired diagnostic app and a guarded process
+restart. No external agent was called. The server checked the device, project,
+entry point, service identity and writer before stopping the app, then required
+a different process ID and a new writer before opening History. The command
+times below include a warm rebuild, reconnection and the two checks. They
+exclude the initial launch. Each is a single observation in a debug build.
+
+| Target | Before exit | After relaunch | Total |
+| --- | --- | --- | ---: |
+| Windows desktop | 2370 m → 2.37 km | Same newest entry passed | 11.157 s |
+| Windows with the list-type bug restored temporarily | 4280 m → 4.28 km | Missing entry correctly failed | 17.088 s |
+| Android 11 x86_64 emulator, 2 GB, 360×752 logical pixels | 7830 m → 7.83 km | Same newest entry passed | 30.342 s |
+
+For the same [criteria file](fixtures/history-criteria.json), the compiled
+Windows CLI took 42.8 ms median and 47.4 ms p95 over 30 separate process
+invocations after one warmup. Each `fp feature plan criteria.json --json`
+produced the same plan used by Android. Minifying both JSON documents
+gave 504 versus 1045 UTF-8 bytes and 126 versus 256 tokens using tiktoken
+0.14.0 with the o200k_base encoding. This measures one example's input
+description and expansion only. To keep the expanded plan outside the
+model context, use `--out` and review the saved file before execution.
+
+The [Android criteria](fixtures/history-criteria.json) compiled into a plan
+with an exact keyed check on both sides. We used a read-only emulator instance
+and a distinct application ID. The new process opened with blank conversion
+fields. History retained the expected row. Both audits reported four spacing
+and eight color observations as suggestions, with no blocking findings.
+A first attempt to run the Windows control while a previous dialog was open
+failed before saving. We closed the dialog, ran the control and restored the
+original source bytes. The control did not automatically replay its write.
+
+On Windows, 22 consecutive VM queries split evenly between two start times
+one millisecond apart for a single process. Using the VM service isolate ID
+when present allowed 14 consecutive preflight checks to agree. A competing
+client was denied the writer. See [session ownership](session-workflows.md)
+when upgrading a running session.
+
 ## Other live checks
 
 * In a separate test with **scripted** local adapters on ConverterNOW, the
@@ -97,7 +136,7 @@ the app's own tests and an in-session reopening both pass.
   including a header extending 79 px to the right, and five missing names.
 
 The last two checks used instrumented lab builds. Counts can include the same
-issue at more than one width. This round used Windows. Android performance,
-frame budgets on a physical device and the other model assignments remain
+issue at more than one width. Streak and Notive ran on Windows. Profile
+performance on a physical device and the other model assignments remain
 unmeasured here. See the [workflow guide](feature-workflow.md) and
 [earlier public app checks](public-app-trials.md) for setup and limitations.

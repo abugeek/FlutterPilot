@@ -19,6 +19,7 @@ class FeatureWorkflow {
     this.implement = false,
     this.apply = false,
     this.repeatCases = false,
+    this.restart = false,
     this.repairs = 1,
     this.tests = 'none',
     this.analyze = false,
@@ -27,7 +28,7 @@ class FeatureWorkflow {
   final FeatureStore store;
   final FeatureRequest request;
   final FeatureTeam? team;
-  final bool implement, apply, repeatCases, analyze;
+  final bool implement, apply, repeatCases, analyze, restart;
   final int repairs;
   final String tests;
   final Duration timeout;
@@ -42,6 +43,11 @@ class FeatureWorkflow {
         !const {'none', 'affected', 'all'}.contains(tests)) {
       throw const FormatException(
         'Use --apply with a builder team. --implement requires --apply. Allow 0–3 repairs.',
+      );
+    }
+    if (plan.needsRestart != restart) {
+      throw const FormatException(
+        'Use --restart only with an afterRestart plan. This stops and rebuilds the current app once.',
       );
     }
     if (plan.data['performance'] != null && apply) {
@@ -74,9 +80,14 @@ class FeatureWorkflow {
     Future<FeatureJson> probe({
       bool prepare = false,
       bool reload = false,
+      String? restartDevice,
     }) async {
       final reply = await request({
         'action': 'feature',
+        if (restartDevice != null) ...{
+          'restart': true,
+          'restartDevice': restartDevice,
+        },
         'expectedInstance': ?instance,
         'expectedDevice': ?device,
         'plan': plan.data,
@@ -116,6 +127,12 @@ class FeatureWorkflow {
       if (prepared['ready'] != true) {
         throw StateError(prepared['reason'] ?? 'Readiness check failed.');
       }
+      final restartDevice = prepared['restartDevice'];
+      if (restart && (restartDevice is! String || restartDevice.isEmpty)) {
+        throw StateError(
+          'Restart not supported. Update the session worker and server.',
+        );
+      }
       instance = prepared['instance'] as String?;
       device = prepared['device'] as String?;
       if (instance == null || device == null) {
@@ -129,6 +146,9 @@ class FeatureWorkflow {
         'brief': plan.brief,
         'focus': ?plan.focus,
         'criteria': [for (final c in plan.data['cases'] as List) c['name']],
+        'controls': plan.controls,
+        if (restart)
+          'persistence': [for (final c in plan.data['afterRestart']) c['name']],
         'visual': plan.visual,
         'performance': ?plan.data['performance'],
         'app': prepared['app'],
@@ -171,7 +191,7 @@ class FeatureWorkflow {
         stage('verify');
         // If the worker exits during an action, do not trigger a second one.
         skipRollbackReload = true;
-        final evidence = await probe(reload: change);
+        final evidence = <String, dynamic>{...await probe(reload: change)};
         if (evidence['instance'] != instance || evidence['device'] != device) {
           throw StateError(
             evidence['reason'] ?? 'The app changed during review.',
@@ -195,6 +215,43 @@ class FeatureWorkflow {
         attempt['quality'] = commands;
         verifySources();
 
+        if (restart &&
+            evidence['passed'] == true &&
+            commands['passed'] == true) {
+          stage('restart');
+          skipRollbackReload = true;
+          final timer = Stopwatch()..start();
+          final fresh = await probe(restartDevice: restartDevice as String);
+          evidence['restart'] = {
+            ...fresh,
+            'elapsedMs': timer.elapsedMilliseconds,
+          };
+          final next = fresh['instance'];
+          verifySources();
+          if (fresh['restarted'] != true ||
+              fresh['previousInstance'] != instance ||
+              next is! String ||
+              next.isEmpty ||
+              next == instance ||
+              fresh['device'] != restartDevice ||
+              fresh['incomplete'] != false ||
+              fresh['passed'] is! bool) {
+            evidence['passed'] = false;
+            evidence['incomplete'] = true;
+            output['reason'] =
+                fresh['reason'] ??
+                'Fresh process verification was inconclusive.';
+            break;
+          }
+          instance = next;
+          device = restartDevice;
+          skipRollbackReload = false;
+          evidence['passed'] = fresh['passed'];
+          if (fresh['passed'] != true) {
+            evidence['failure'] =
+                fresh['failure'] ?? 'Post-restart verification failed.';
+          }
+        }
         final reviews = <String, dynamic>{};
         if (team?.reviewers.isNotEmpty == true) {
           stage('review');
@@ -226,6 +283,11 @@ class FeatureWorkflow {
           break;
         }
         output['status'] = 'failed';
+        if (evidence.containsKey('restart')) {
+          output['reason'] =
+              'Review the fresh process evidence. Restarts are never replayed.';
+          break;
+        }
         if (index == max) {
           output['reason'] = apply
               ? 'Repair budget exhausted.'

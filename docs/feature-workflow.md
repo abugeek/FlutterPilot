@@ -21,6 +21,88 @@ SDK, run `fp init` and rebuild. The session can also start the app with
 The [working ConverterNOW plan](fixtures/length-feature.json) starts on the
 English Length page. Adapt the selectors and expected values to your app.
 
+## Generate a plan
+
+Use a short criteria file to describe what a user does and what should appear.
+For instance, this app has an editor, a Save button and a label with the key
+`savedTitle` on the notes screen. In a fresh test account, choose a distinctive
+value that was absent before the test.
+
+```json
+{
+  "id": "note-title",
+  "brief": "Keep the saved title after closing and reopening the app.",
+  "criteria": [{
+    "name": "The latest title survives a restart",
+    "actions": [
+      {"enter":"title", "text":"Cedar 417"},
+      {"tap":"Save"}
+    ],
+    "expect": {"key":"savedTitle", "text":"Cedar 417"},
+    "reopen": [{"route":"/notes"}]
+  }]
+}
+```
+
+```sh
+fp feature plan criteria.json --out plan.json
+fp feature preflight plan.json --json
+fp feature run plan.json --restart --json
+```
+
+Plan generation runs offline when the input contains `criteria`. It needs
+neither a model nor a running app. Output goes to stdout by default. The
+`--out` flag creates a new file and refuses to overwrite an existing one.
+Review it before running. The example [history criteria](fixtures/history-criteria.json)
+target the [diagnostic implementation](feature-pilot-results.md) of ConverterNOW,
+which adds controls absent from the unmodified public app.
+
+* Specify 1–12 criteria. Each has a distinct name, up to 30 actions and a
+  nonempty exact keyed text expectation. Use `tap`, `wait`, `route` or `enter`
+  with `text`. The compiler waits for the target and asserts the value. Use
+  a hand-authored plan for counts, gestures, mocks and more complex checks.
+* Omit `reopen` or use null to check only the first process. An array, even
+  an empty one, requests a second check in a fresh process. An empty array
+  means the value is on the startup screen. Readback allows only routes,
+  waits and taps. A tap can still mutate data. Choose controls that open the
+  stored record and never tap Save again. All ordinary cases run first, then
+  all reopen cases run in order after **one** restart. Ensure the earlier
+  values still exist when later cases finish.
+* For agent-generated criteria, omit `criteria` and provide `id` and `brief`,
+  optionally `focus`, `references` and `visual`. Run
+  `fp feature plan brief.json --team /trusted/team.json --out plan.json`.
+  Only the `planner` role runs. It receives project context and fresh notes
+  and must return `{"criteria":[…]}`. The CLI validates and compiles the
+  answer. No builder or reviewer runs during planning. See the
+  [team adapter](../tool/feature_team/README.md) for permissions and costs.
+
+### What the restart proves
+
+Preflight acquires the writer and checks eligibility without stopping the app.
+Run with `--restart` only on disposable app data and with permission to
+close the current app. Use the same build of the CLI and server. The target
+must be a native debug build of `lib/main.dart` in the selected project, with
+the normal Flutter launch command and no custom launch.json. For a mobile
+target, start it with `launch_app(device: …)` in that session so the server
+can verify the serial against the original launch. The built-in launcher
+uses the default Flutter build settings. Avoid custom flavors and defines.
+
+The first pass must satisfy the assertions, visual audit, error scan and
+requested local quality checks. The worker then rechecks the writer and
+original process, stops that app, rebuilds and verifies a different process
+on the same target. It runs the same exact keyed text assertion in the new
+process. A manual plan can use `afterRestart` with the original case names
+and matching final assertions. Profile checks, setup and retries do not
+belong in that phase. The visual audit repeats with the same viewports and
+design spec. Pair comparisons apply to the first pass only.
+
+Check `restart` separately in the run result. A missing value fails the
+check. A lost device, writer conflict or unconfirmed launch leaves an
+incomplete run. The runner does not retry a restart, even with repairs left.
+Inspect the current state before proceeding. A pass proves the observation
+survived this process replacement. It does not identify the storage backend
+or prove which write created a preexisting value.
+
 ## Define a real outcome
 
 ```json
@@ -133,6 +215,9 @@ Use only trusted programs and an isolated app checkout. The optional
   data. It cannot undo app changes or external side effects.
 * Each adapter reads one UTF-8 JSON object on stdin, including `version` (1),
   `role`, instructions, brief, criteria names, project context and references.
+  The `controls` map groups required selector keys by action, including
+  readback controls. It omits input text, expected values and mock bodies.
+  Labels, notes, evidence and screenshots may still contain private data.
   A repair sees the previous attempt. The optional `design`, `testing` and
   `performance` reviewers run independently on the same observations and
   quality results. All must approve. Return one JSON object on stdout within

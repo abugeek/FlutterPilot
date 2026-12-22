@@ -9,11 +9,18 @@ import sys
 import tempfile
 
 ROLES = {
+    "planner": (
+        "Generate independent acceptance criteria. Use the input instructions "
+        "for the action format. Use null for reopen unless the same stored value "
+        "must survive a process restart. Describe how to open a saved value "
+        "without reproducing the input. Use synthetic data and exact keys."
+    ),
     "builder": (
         "Propose 1-24 small literal Dart replacements under lib/ in existing "
         "directories. Match each before exactly once including indentation and "
         "line endings, or use null for a new file. Reuse the project's components, "
-        "state and localization. Preserve unrelated code. Resolve the observed "
+        "state and localization. Use controls to match the required keys, placing "
+        "asserted keys directly on the associated Text or field. Preserve unrelated code. Resolve the observed "
         "failure without weakening verification. Do not modify files yourself."
     ),
     "design": (
@@ -43,6 +50,23 @@ def record(**properties):
 
 def schema(role):
     string = {"type": "string"}
+    if role == "planner":
+        read_actions = [record(**{action: string}) for action in ("route", "tap", "wait")]
+        return record(criteria={
+            "type": "array",
+            "items": record(
+                name=string,
+                actions={
+                    "type": "array",
+                    "items": {"anyOf": [*read_actions, record(enter=string, text=string)]},
+                },
+                expect=record(key=string, text=string),
+                reopen={"anyOf": [
+                    {"type": "null"},
+                    {"type": "array", "items": {"anyOf": read_actions}},
+                ]},
+            ),
+        })
     if role == "builder":
         item = record(path=string, before={"type": ["string", "null"]}, after=string)
         return record(edits={"type": "array", "items": item})
@@ -88,7 +112,7 @@ def ask(request, options):
         raise ValueError("invalid protocol")
     role = request["role"]
     instruction = ROLES[role]
-    if role != "builder":
+    if role not in ("builder", "planner"):
         instruction += (
             " Reject missing evidence. List up to 12 concrete findings, at most "
             "512 characters each. Include a reason for every rejection."

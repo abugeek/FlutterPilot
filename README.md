@@ -35,6 +35,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Connect an AI coding agent | `fp mcp install` |
 | Check the app and MCP setup | `fp doctor` |
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
+| Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
 | Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
 | Measure agent success across three public apps | [Reproducible benchmark](tool/feature_bench/README.md) |
 | Check repeated field edits or difficult states | [Verified plans](docs/fixtures/conversions-plan.json) and [fixtures](docs/fixtures/README.md) |

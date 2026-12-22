@@ -6,14 +6,27 @@ import 'dart:typed_data';
 import 'feature_probe.dart';
 import 'feature_store.dart';
 
+// The planner may describe actions and checks. It cannot add a command,
+// change the feature brief or authorize a restart.
+const plannerInstructions =
+    'Propose independent acceptance tests for the brief. Read relevant app sources. '
+    'Use stable keys, non-sensitive sample values and exact expected outcomes. '
+    'Do not run the app, write files or call other agents. Return only '
+    '{"criteria":[{"name":"short case","actions":[{"enter":"field","text":"Ada"},{"tap":"Save"}],'
+    '"expect":{"key":"result","text":"Ada"},"reopen":null}]}. '
+    'Other actions are {"wait":"key"} and {"route":"/home"}. '
+    'For persisted data, supply reopen as an array of only route, wait or tap actions '
+    'to open the saved record from a new process. Never repeat the save. '
+    'All reopen checks run after all ordinary cases. Keep each expected value intact.';
+
 /// Team executables must be explicitly selected by the CLI caller. A plan
 /// received from an app or checked into a repo cannot select an executable.
 class FeatureTeam {
   FeatureTeam(FeatureJson specification) {
-    const roles = {'builder', 'design', 'testing', 'performance'};
+    const roles = {'planner', 'builder', 'design', 'testing', 'performance'};
     if (specification.isEmpty || !specification.keys.every(roles.contains)) {
       throw const FormatException(
-        'Team roles are builder, design, testing and performance.',
+        'Team roles are planner, builder, design, testing and performance.',
       );
     }
     for (final entry in specification.entries) {
@@ -37,7 +50,8 @@ class FeatureTeam {
   }
   final commands = <String, List<String>>{};
   bool get builder => commands.containsKey('builder');
-  Iterable<String> get reviewers => commands.keys.where((r) => r != 'builder');
+  Iterable<String> get reviewers =>
+      commands.keys.where((r) => r != 'builder' && r != 'planner');
 
   Future<FeatureJson> ask(
     Directory root,
@@ -52,8 +66,10 @@ class FeatureTeam {
       input: {
         'version': 1,
         'role': role,
-        'instructions': role == 'builder'
-            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
+        'instructions': role == 'planner'
+            ? plannerInstructions
+            : role == 'builder'
+            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Check controls for required selectors and expose stable keys directly on the matching widgets. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
             : 'Review independently. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
         ...request,
       },
@@ -65,6 +81,7 @@ class FeatureTeam {
     if (value is! FeatureJson) {
       throw const FormatException('Adapter response must be a JSON object.');
     }
+    if (role == 'planner') return value;
     if (role == 'builder') {
       if (value.length != 1 || value['edits'] is! List) {
         throw const FormatException('Expected a single edits array.');

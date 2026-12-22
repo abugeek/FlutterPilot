@@ -19,7 +19,9 @@ class TeamTest(unittest.TestCase):
     @patch("codex_adapter.subprocess.run")
     def test_each_role_uses_matching_strict_schema_and_read_only(self, run):
         for role in adapter.ROLES:
-            expected = {"edits": []} if role == "builder" else {"passed": True, "findings": []}
+            expected = {"builder": {"edits": []}, "planner": {"criteria": []}}.get(
+                role, {"passed": True, "findings": []}
+            )
 
             def execute(argv, **kw):
                 self.assertEqual(argv[:4], ["codex", "exec", "--sandbox", "read-only"])

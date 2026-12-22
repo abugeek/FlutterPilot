@@ -13,13 +13,18 @@ same name. Example for a Windows installation with Python, Codex and fp on PATH:
 
 ```json
 {
+  "planner": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py"],
   "builder": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py"],
   "design": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py", "--attach-previews"],
   "testing": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py"]
 }
 ```
 
-Remove unnecessary roles to save time and quota. Add `performance` for a
+Use `fp feature plan brief.json --team team.json --out plan.json` for a
+brief with an id and description in the `brief` field. Only the planner runs
+for that command. Existing criteria are compiled locally without invoking
+the planner. Review generated actions before execution. The planner never
+runs as a reviewer. Remove unnecessary roles to save time and quota. Add `performance` for a
 profile verification with measured evidence. Use `--model` to choose the
 model and `--codex` or `--fp` to specify executables. For named sessions,
 pass the same `--session NAME` here as `--name NAME` on the feature run.

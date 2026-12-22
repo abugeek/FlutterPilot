@@ -248,24 +248,45 @@ class SessionFiles {
                   );
                   return;
                 }
-                final result = await probeFeature(
-                  FeaturePlan(request['plan']),
-                  prepare: request['prepare'] == true,
-                  expectedInstance: request['expectedInstance'] as String?,
-                  expectedDevice: request['expectedDevice'] as String?,
-                  reload: request['reload'] == true,
-                  call: mcp.call,
-                  tools: mcp.tools,
-                  project: (answer) => {
-                    'ok': !answer.isError,
-                    'text': answer.text,
-                    'result': answer.structured,
-                    if (answer.images.isNotEmpty)
-                      'artifacts': [
-                        for (final bytes in answer.images) _store(bytes, 'png'),
-                      ],
-                  },
-                );
+                final plan = FeaturePlan(request['plan']);
+                SessionJson projectAnswer(McpAnswer answer) => {
+                  'ok': !answer.isError,
+                  'text': answer.text,
+                  'result': answer.structured,
+                  if (answer.images.isNotEmpty)
+                    'artifacts': [
+                      for (final bytes in answer.images) _store(bytes, 'png'),
+                    ],
+                };
+                final result = request['restart'] == true
+                    ? await restartFeature(
+                        plan,
+                        call: (tool, args) => tool == 'launch_app'
+                            ? mcp.call(
+                                tool,
+                                args,
+                                timeout: const Duration(minutes: 11),
+                              )
+                            : mcp.call(tool, args),
+                        tools: mcp.tools,
+                        project: projectAnswer,
+                        root: project,
+                        instance: request['expectedInstance'] as String,
+                        device: request['expectedDevice'] as String,
+                        restartDevice: request['restartDevice'] as String,
+                      )
+                    : await probeFeature(
+                        plan,
+                        projectRoot: project,
+                        prepare: request['prepare'] == true,
+                        expectedInstance:
+                            request['expectedInstance'] as String?,
+                        expectedDevice: request['expectedDevice'] as String?,
+                        reload: request['reload'] == true,
+                        call: mcp.call,
+                        tools: mcp.tools,
+                        project: projectAnswer,
+                      );
                 response.write(
                   jsonEncode({
                     ...info,

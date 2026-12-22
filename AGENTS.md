@@ -34,9 +34,12 @@ for one field and `execute_action_chain(steps: ..., rows: ...)` for repeated
 edits and checks. Use `--trace` to include stage measurements in `fp stats`.
 Generate the SDK's package skills from server guidance alongside the MCP guide.
 
-For [feature plans](docs/feature-workflow.md), start with `fp feature context`,
+For [feature plans](docs/feature-workflow.md), start with `fp feature context`.
+Generate exact checks with `fp feature plan criteria.json --out plan.json`,
 then use `fp feature preflight plan.json --json` and `fp feature run plan.json --json` on a writer session. Review the
-actual findings and any uncertain state before acknowledging a run. Agent
+actual findings and any uncertain state before acknowledging a run. Persistence
+criteria with a reopen path require `--restart` to replace the app process.
+Keep reopen actions limited to finding the saved value. Agent
 teams, editing, replay and project tests each need explicit CLI flags.
 
 ## Core Principles & Recommended Workflows

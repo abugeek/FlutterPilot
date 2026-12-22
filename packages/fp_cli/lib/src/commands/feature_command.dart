@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../feature_agents.dart';
 import '../feature_probe.dart';
+import '../feature_planner.dart';
 import '../feature_store.dart';
 import '../feature_workflow.dart';
 import '../project_intelligence.dart';
@@ -17,7 +18,7 @@ class FeatureCommand extends Command<void> {
   String get name => 'feature';
   @override
   String get description =>
-      'Discover app conventions, coordinate agents and verify features. Use context, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
+      'Discover app conventions, coordinate agents and verify features. Use context, plan FILE, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
   FeatureCommand() {
     argParser
       ..addOption(
@@ -30,6 +31,10 @@ class FeatureCommand extends Command<void> {
         'name',
         defaultsTo: 'default',
         help: 'Existing fp session name for live checks.',
+      )
+      ..addOption(
+        'out',
+        help: 'Write a new feature plan to this path. Default: stdout.',
       )
       ..addOption('focus', help: 'Symbol or app file to prioritize in context.')
       ..addMultiOption(
@@ -62,6 +67,11 @@ class FeatureCommand extends Command<void> {
         help: 'Build before the first verification. Requires --apply.',
       )
       ..addOption('repairs', allowed: ['0', '1', '2', '3'], defaultsTo: '1')
+      ..addFlag(
+        'restart',
+        negatable: false,
+        help: 'Allow one verified process restart for an afterRestart plan.',
+      )
       ..addFlag(
         'repeat-cases',
         negatable: false,
@@ -114,6 +124,43 @@ class FeatureCommand extends Command<void> {
     final store = FeatureStore(root);
     final focus = args['focus'] as String?;
     switch (args.rest) {
+      case ['plan', final path]:
+        final brief = await _input(path);
+        final dest = args['out'] as String?;
+        final teamPath = args['team'] as String?;
+        if (dest != null &&
+            FileSystemEntity.typeSync(dest, followLinks: false) !=
+                FileSystemEntityType.notFound) {
+          throw StateError('Plan output exists. Choose a new path.');
+        }
+        final seconds = int.tryParse(args['timeout']) ?? 0;
+        if (seconds < 1 || seconds > 1800 || teamPath == '-') {
+          usageException(
+            'Use a timeout of 1–1800 seconds and a trusted team file by path.',
+          );
+        }
+        final team = teamPath == null || brief.containsKey('criteria')
+            ? null
+            : FeatureTeam(await _input(teamPath));
+        final plan = await generatePlan(
+          brief,
+          store,
+          team: team,
+          timeout: Duration(seconds: seconds),
+        );
+        final bytes = planBytes(plan);
+        if (dest == null) return plan.data;
+        final file = File(dest);
+        file.createSync(exclusive: true);
+        file.writeAsBytesSync(bytes, flush: true);
+        return {
+          'ok': true,
+          'plan': file.path,
+          'cases': plan.phases.length,
+          'requiresRestart': plan.needsRestart,
+          if (plan.needsRestart) 'readbackCases': plan.readback.phases.length,
+          'preflight': 'fp feature preflight "${file.path}" --json',
+        };
       case ['context']:
         final changes = (args['changed'] as List).cast<String>();
         return {
@@ -125,6 +172,8 @@ class FeatureCommand extends Command<void> {
           ),
           'memory': store.memory(focus: focus),
           'planning': {
+            'plan':
+                'fp feature plan criteria.json --out plan.json generates exact checks. Use reopen for persisted values.',
             'references':
                 'Optional. Only existing, visible controls before editing. Use steps for new controls.',
             'cases':
@@ -189,6 +238,11 @@ class FeatureCommand extends Command<void> {
             'feature': plan.id,
             'phases': plan.phases.length,
             'repeatable': plan.canRepeat,
+            if (plan.needsRestart) ...{
+              'requiresRestart': true,
+              'restartDevice': ?result?['restartDevice'],
+              'readbackCases': plan.readback.phases.length,
+            },
             'references': ?result?['references'],
             'missingReferences': ?result?['missingReferences'],
             if (!ok)
@@ -215,6 +269,7 @@ class FeatureCommand extends Command<void> {
           implement: args['implement'],
           repairs: int.parse(args['repairs']),
           repeatCases: args['repeat-cases'],
+          restart: args['restart'],
           timeout: Duration(seconds: seconds),
         );
         final result = await runner.run(plan);
@@ -237,6 +292,17 @@ class FeatureCommand extends Command<void> {
           'casesPassed': ?evidence?['cases']?['completed'],
           'totalCases': ?evidence?['cases']?['total'],
           'failure': ?evidence?['failure'],
+          if (evidence?['restart'] case final Map fresh)
+            'restart': {
+              'passed': fresh['passed'],
+              'incomplete': fresh['incomplete'],
+              'device': ?fresh['device'],
+              'elapsedMs': fresh['elapsedMs'],
+              'casesPassed': ?fresh['cases']?['completed'],
+              'totalCases': ?fresh['cases']?['total'],
+              'findings': ?fresh['visual']?['findings'],
+              'artifacts': ?fresh['visual']?['artifacts'],
+            },
           if (evidence?['visual']?['findings'] case final List findings)
             'findings': findings.take(5).toList(),
           'artifacts': ?evidence?['visual']?['artifacts'],

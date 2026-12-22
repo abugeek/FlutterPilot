@@ -15,9 +15,13 @@ Use the connected app's actual keys and labels in place of the examples.
 
 With a recent FlutterPilot CLI, use `fp feature context --focus lib/main.dart`
 to find likely components, routes and tests. Confirm matches in source.
-With a writer session and an existing feature plan, run
-`fp feature run plan.json --json`. Each case ends with a meaningful assertion.
-Use `fp feature preflight plan.json --json` to check references before editing.
+Generate a plan with `fp feature plan criteria.json --out plan.json` or use an
+existing plan. Each criterion has a name, actions and an expected keyed value.
+With a writer session, use `fp feature preflight plan.json --json` to check
+references before editing, then `fp feature run plan.json --json`.
+For persistence, give the criterion a reopen path to the same value. Use
+`--restart` only when authorized to stop and rebuild this disposable app.
+Check the post-restart result separately. Never save again in the reopen path.
 Reserve references for controls already visible. Target new controls in steps.
 Use an exact key on a plain Text to check a specific result in a list.
 Set review to true on a case to check its screen before fixture cleanup.

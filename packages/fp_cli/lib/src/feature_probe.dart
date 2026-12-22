@@ -22,6 +22,7 @@ class FeaturePlan {
       'references',
       'visual',
       'performance',
+      'afterRestart',
     };
     if (!data.keys.every(keys.contains) ||
         data['id'] is! String ||
@@ -63,6 +64,7 @@ class FeaturePlan {
     }
     validateFixture(fixture);
     validateVisualReview(visual);
+    if (needsRestart) _validateRestart();
     for (final phase in phases) {
       final args = phase['steps'].last['arguments'] as FeatureJson;
       bool named(String key) =>
@@ -108,6 +110,85 @@ class FeaturePlan {
     }
   }
 
+  bool get needsRestart => data.containsKey('afterRestart');
+
+  // Give the builder the concrete keys its tests depend on, without
+  // forwarding typed values, mock bodies or expected user data.
+  Map<String, List<String>> get controls {
+    final byTool = <String, Set<String>>{};
+    for (final phase in [...phases, if (needsRestart) ...readback.phases]) {
+      for (final step in phase['steps'] as List) {
+        final args = step['arguments'] as FeatureJson;
+        final tool = step['tool'] as String;
+        if (tool == 'press_key') continue;
+        final key = args['key'] ?? args['target'];
+        if (key is String && key.isNotEmpty && key.length <= 200) {
+          (byTool[tool] ??= {}).add(key);
+        }
+      }
+    }
+    return byTool.map((tool, keys) => MapEntry(tool, keys.toList()));
+  }
+
+  // The readback is a second, independently validated feature. It cannot
+  // set up data again, change the assertion, or request another launch.
+  FeaturePlan get readback => FeaturePlan({
+    'id': id,
+    'brief': brief,
+    'cases': data['afterRestart'],
+    'visual': {
+      for (final k in ['preview', 'viewports', 'designSpec'])
+        if (visual.containsKey(k)) k: visual[k],
+    },
+  });
+
+  void _validateRestart() {
+    if (data.containsKey('performance')) {
+      throw const FormatException(
+        'Run profile measurements separately from restart checks.',
+      );
+    }
+    final prior = {for (final c in data['cases']) c['name']: c};
+    for (final c in readback.phases) {
+      final original = prior[c['name']];
+      final steps = c['steps'] as List;
+      final expected = steps.last['arguments'] as FeatureJson;
+      final saved = original?['steps'].last['arguments'];
+      if (original == null ||
+          original.containsKey('retry') ||
+          c.length != 2 ||
+          !c.containsKey('name') ||
+          !expected.keys.every(const {'key', 'text', 'exact'}.contains) ||
+          expected['key'] is! String ||
+          expected['text'] is! String ||
+          (expected['text'] as String).trim().isEmpty ||
+          expected['exact'] != true ||
+          saved is! Map ||
+          saved.length != expected.length ||
+          !expected.entries.every((e) => saved[e.key] == e.value)) {
+        throw const FormatException(
+          'Each afterRestart case needs the original name and the same final exact key and nonempty text assertion. No setup, reviews or retries.',
+        );
+      }
+      for (final step in steps.take(steps.length - 1)) {
+        final args = step['arguments'] as FeatureJson;
+        final arg = switch (step['tool']) {
+          'navigate_to' => 'route',
+          'tap_widget' || 'wait_for' => 'key',
+          _ => null,
+        };
+        if (arg == null ||
+            args.length != 1 ||
+            args[arg] is! String ||
+            (args[arg] as String).trim().isEmpty) {
+          throw const FormatException(
+            'After restart only navigate_to(route), tap_widget(key) to open a screen and wait_for(key) can precede the exact assertion.',
+          );
+        }
+      }
+    }
+  }
+
   static final validId = RegExp(r'^[a-zA-Z0-9_-]{1,48}$');
   final FeatureJson data;
   String get id => data['id'];
@@ -127,11 +208,13 @@ class FeaturePlan {
     }
   }
 
-  bool get canRepeat => phases.every(
-    (p) =>
-        !p.keys.any(const {'settings', 'network', 'mocks'}.contains) &&
-        (p['steps'] as List).every((s) => s['tool'] == 'assert_widget'),
-  );
+  bool get canRepeat =>
+      !needsRestart &&
+      phases.every(
+        (p) =>
+            !p.keys.any(const {'settings', 'network', 'mocks'}.contains) &&
+            (p['steps'] as List).every((s) => s['tool'] == 'assert_widget'),
+      );
 }
 
 FeatureJson? _decode(String? text) {
@@ -281,6 +364,62 @@ FeatureJson? _reference(String key, McpAnswer inspected) {
   };
 }
 
+/// Never send readback steps to a target rediscovered through a port alone.
+/// Require both the launcher's attestation and an independent writer check.
+Future<FeatureJson> restartFeature(
+  FeaturePlan plan, {
+  required FixtureCall call,
+  required Future<Set<String>> Function() tools,
+  required FeatureJson Function(McpAnswer answer) project,
+  required String root,
+  required String instance,
+  required String device,
+  required String restartDevice,
+}) async {
+  FeatureJson gap(String reason) => {
+    'passed': false,
+    'incomplete': true,
+    'reason': reason,
+  };
+  if (!plan.needsRestart) return gap('Missing readback plan.');
+  final lease = await call('list_connected_devices', {'writer': 'status'});
+  final status = lease.structured;
+  if (lease.isError ||
+      status?['guardedRelaunch'] != true ||
+      status?['writer'] != 'writer' ||
+      status?['instance'] != instance ||
+      status?['device'] != device) {
+    return gap('The original writer or process changed. No restart sent.');
+  }
+  final launch = await call('launch_app', {
+    'project': root,
+    'guardInstance': instance,
+    'relaunch': true,
+  });
+  final facts = launch.structured;
+  final next = facts?['instance'];
+  if (launch.isError ||
+      facts?['restarted'] != true ||
+      facts?['previousInstance'] != instance ||
+      facts?['device'] != restartDevice ||
+      next is! String ||
+      next.isEmpty ||
+      next == instance) {
+    return gap(
+      'Fresh process unconfirmed. Inspect the app before retrying. ${launch.text.takeFeature(380)}',
+    );
+  }
+  final result = await probeFeature(
+    plan.readback,
+    call: call,
+    tools: tools,
+    project: project,
+    expectedInstance: next,
+    expectedDevice: restartDevice,
+  );
+  return {...result, 'previousInstance': instance, 'restarted': true};
+}
+
 /// Executed inside the session worker. A second shell command cannot change
 /// the selected device between an assertion and the corresponding audit.
 Future<FeatureJson> probeFeature(
@@ -290,6 +429,7 @@ Future<FeatureJson> probeFeature(
   required FeatureJson Function(McpAnswer answer) project,
   bool prepare = false,
   bool reload = false,
+  String? projectRoot,
   String? expectedInstance,
   String? expectedDevice,
 }) async {
@@ -332,6 +472,11 @@ Future<FeatureJson> probeFeature(
       'assert_widget',
     ],
     if (reload) 'hot_reload',
+    if (plan.needsRestart) ...[
+      'launch_app',
+      for (final phase in plan.readback.phases)
+        for (final step in phase['steps'] as List) step['tool'] as String,
+    ],
     if (perf != null) 'profile_frame_budget',
     for (final phase in plan.phases) ...[
       if (phase['settings'] != null) 'set_app_settings',
@@ -378,6 +523,24 @@ Future<FeatureJson> probeFeature(
   };
 
   if (prepare) {
+    if (plan.needsRestart) {
+      if (projectRoot == null || lease.structured?['guardedRelaunch'] != true) {
+        return gap('Rebuild the server for guarded process restarts.');
+      }
+      final check = await call('launch_app', {
+        'project': projectRoot,
+        'guardInstance': instance,
+      });
+      final target = check.structured?['device'];
+      if (check.isError ||
+          check.structured?['ready'] != true ||
+          check.structured?['instance'] != instance ||
+          target is! String ||
+          target.isEmpty) {
+        return gap('Restart unavailable. ${check.text.takeFeature(400)}');
+      }
+      output['restartDevice'] = target;
+    }
     final refs = <FeatureJson>[];
     final missingReferences = <String>[];
     for (final key in plan.references) {
