@@ -18,6 +18,22 @@ FlutterPilot is an AI-native runtime introspection, active control, and autonomo
 - **Zero-Code Mode**: Without `fp_sdk` the app can be inspected but not driven: only the tools that work are listed (summary, widget tree, screenshots, errors, logs, hot reload/restart, theme and debug-paint toggles, memory/HTTP profiles). `get_app_summary` says so; `fp init` adds taps, text entry, navigation and assertions.
 - **Agent-facing text is generated**: `serverInstructions`, the `flutterpilot_guide` prompt and `skills/flutterpilot/SKILL.md` all come from `packages/fp_server/guidance/` (a section shared by two of them lives in `guidance/partials/`). After editing there, run `dart run tool/generate_guidance.dart` in `packages/fp_server`; a test fails when a generated file is stale, so don't edit `lib/src/generated/guidance.g.dart` or `SKILL.md` by hand.
 
+## Long-running and shared sessions
+
+See [session workflows](docs/session-workflows.md) for measured results and limits.
+Use one writer per app and `--observer` for reviewers. Shell agents can run
+`fp session start --local <checkout>`, `fp session status`, `fp session call TOOL`,
+`fp session plan FILE`, `fp session fixture FILE` and `fp session stop`.
+Use `list_connected_devices(writer: "release")` before handing off and
+`verify_feature(resume: true)` on the same VM. Recheck the open criterion.
+Resolve uncertain writes only after inspecting the app.
+For UI work start with `inspect_widget(reference: true, key: ...)` on a
+neighboring control. Use `audit_screen_health(breakpoints: {keys: [...]})`
+to check widths around source candidates. Use `assert_widget(key: ..., text: ..., exact: true)`
+for one field and `execute_action_chain(steps: ..., rows: ...)` for repeated
+edits and checks. Use `--trace` to include stage measurements in `fp stats`.
+Generate the SDK's package skills from server guidance alongside the MCP guide.
+
 ## Core Principles & Recommended Workflows
 
 When interacting with a Flutter app using FlutterPilot:

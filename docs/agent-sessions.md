@@ -7,6 +7,14 @@ to interrupt, easy to resume and selective about what it returns. A new
 transport would leave most of the measured cost in place. A small CLI that
 reuses the same running app and session is worth prototyping for shell agents.
 
+## Implementation update
+
+The [session guide](session-workflows.md) covers the implemented workflows,
+new paired benchmarks and limits. The measurements and ranked backlog below
+describe the earlier baseline. The new implementation includes the subscription
+stream, persistent CLI, resumable verification and exact field checks.
+The blinded first-handoff experiment remains a separate research task.
+
 ## What we measured
 
 We used the public ConverterNOW checkout on its Length page. On the same
@@ -139,14 +147,11 @@ including resource subscriptions and tool-list changes. Both returned
 a subscription to the summary resource. These probes used a disconnected
 app. The missing method is a protocol dispatch gap.
 
-Implement and test the [current subscription stream](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
-with acknowledgement, filters, IDs, cancellation and cleanup. Preserve legacy
-clients. Advertise only capabilities the negotiated path serves. Run both
-protocols in CI and verify app connection changes, roots, zero-code discovery
-and dynamic tools. The [shell bridge](../packages/fp_server/tool/fp_bridge.dart)
-currently requests 2024-11-05. A passing bridge trial cannot prove modern
-compatibility. Until fixed, callers that depend on updates should explicitly
-refresh at task boundaries or use a tested legacy client.
+The follow-up implemented the [current subscription stream](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+with acknowledgement, filters, IDs, cancellation and cleanup. Legacy clients
+retain resource subscriptions. The [shell bridge](../packages/fp_server/tool/fp_bridge.dart)
+now requests 2025-11-25. See the [modern protocol tests](../packages/fp_server/test/modern_subscriptions_test.dart)
+for separate coverage of the new stream.
 
 ## How to coordinate agents today
 

@@ -1,5 +1,23 @@
 # Development benchmarks
 
+## Verified field edits
+
+Use a disposable [ConverterNOW checkout](../../../../docs/public-app-trials.md)
+instrumented with this SDK. Open the English Length page and release any
+other agent's writer lease. From the server package, use a freshly compiled
+server and run the following command. Omit `--tokens` without the optional
+Python `tiktoken` package. Optionally supply a VM URI file with `--uri-file`.
+
+```sh
+python tool/benchmarks/conversion_matrix.py --server /path/to/fp_server --app /path/to/converter --tokens
+```
+
+The script edits the meters field and checks the kilometers field. It
+reports local MCP latency and response size for four trials of 50 rows,
+then tests an intentional failure in row four. A missing failure, an extra
+edit or an incorrect final field fails the benchmark. See [results and
+scope](../../../../docs/session-workflows.md#measured-on-windows).
+
 ## Live calls and response sizes
 
 Use a **dedicated bridge** for each run. The benchmark saves two in-memory
