@@ -436,6 +436,67 @@ different components, start with suggestions and use explicit relationships
 for the design requirements you know. An internally consistent screen can
 still be visually weak.
 
+### Restore a measured style regression
+
+Use `--fix-style` when an agent should preserve the existing screen's
+repeated styles while implementing a change. Start on that screen in a
+debug build. Set `"visual":{"learn":"enforce"}` in the feature plan and
+use only `assert_widget` steps. For example, ask for a new title and
+assert the exact new text while keeping the form below it unchanged.
+
+```sh
+fp feature run plan.json --team team.json --apply --implement --fix-style --repairs 1 --agent-stats --json
+```
+
+The flag is optional. It uses one session, one viewport and at least one
+repair slot. Actions, setup, restart, reopen, fleet and candidate comparison
+are excluded. An invalid combination stops before asking the builder.
+
+Only **visible** groups contribute to the starting reference. When
+preserving a particular property matters, add `--require-style padding`.
+Repeat the option for other properties such as `type` or `radius`.
+The CLI stops before the builder runs if a requested property has no
+enforceable group. This checks the property anywhere on the screen.
+Use explicit assertions and inspect the relevant controls to verify
+a specific instance. An open keyboard may hide the group you care about.
+
+`styleCoverage.properties` lists the enforceable properties on the
+starting screen. `styleCoverage.missing` lists unmet requirements.
+`keyboardHeight` appears if the starting summary reports an open keyboard.
+
+The CLI can use the **first repair slot** for a local edit when all of the
+following hold.
+
+* The implementation passes its assertions, other visual gates, error
+  checks, configured quality checks and reviewers. The only learned
+  difference is one enforced `styleDrift`.
+* The measurements cover the same complete group of at least three
+  agreeing controls. They report the same source location and count, with
+  no missing or omitted groups.
+* The source is an existing file changed by this run. At that exact line
+  and column, reverting one literal must reconstruct the original widget
+  call exactly. The original source supplies the replacement. Neither the
+  runtime nor the agent supplies a new Dart expression for this edit.
+
+Supported cases include direct font sizes and `FontWeight.w…` values,
+simple gaps and flex spacing, fixed padding and margins, and circular
+corner radii. Expressions, shared theme references, new widgets, colors
+and other changes inside the same widget fall back to the normal builder
+when repair is allowed. An incomplete observation still stops the run.
+
+The local edit goes through normal revision checks, staging, reload and
+fresh verification. The same group must render its original value at
+the same location with its full peer count. Configured checks and reviewers
+still have to pass. On failure, normal repair limits and rollback apply.
+The local correction never adds a retry to the budget.
+
+Read `styleCorrection` in the result for the location, property, actual
+and expected values, affected count, attempt number and `remeasured`.
+Remeasurement alone does not imply the whole feature passed. Check
+`status` and `rollback`. A local correction counts as a second attempt.
+`agentStats.repairCalls` counts builder calls and `firstPass` remains false.
+See [the Notive trial](feature-pilot-results.md#correcting-a-measured-style-regression).
+
 ### Reuse design references across sessions
 
 Open a screen whose design you want to reuse. In the app directory, save it
@@ -792,6 +853,8 @@ Use only trusted programs and an isolated app checkout. The optional
   can review only. With `--apply` a builder may propose a repair after a
   confirmed failure. Add `--implement` to build before the first check.
   `--repairs` allows zero to three additional proposals, one by default.
+  An optional [local style correction](#restore-a-measured-style-regression)
+  uses the first of those slots when eligible.
   Repeated failures stop the loop. A failed action sequence requires
   `--repeat-cases` for another attempt. Use it only with disposable, repeatable
   data. It cannot undo app changes or external side effects.

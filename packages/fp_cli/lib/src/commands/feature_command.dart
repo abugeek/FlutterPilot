@@ -151,6 +151,18 @@ class FeatureCommand extends Command<void> {
         help: 'Build before the first verification. Requires --apply.',
       )
       ..addFlag(
+        'fix-style',
+        negatable: false,
+        help:
+            'Spend the first repair on restoring a single measured style regression when possible. Requires --apply --implement and visual.learn "enforce".',
+      )
+      ..addMultiOption(
+        'require-style',
+        allowed: FeatureWorkflow.styleProperties,
+        help:
+            'With --fix-style, stop before editing if the starting screen has no measured convention for a required property.',
+      )
+      ..addFlag(
         'compare-repairs',
         negatable: false,
         help:
@@ -234,6 +246,13 @@ class FeatureCommand extends Command<void> {
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
     final stats = args['agent-stats'] == true ? AgentStats() : null;
+    if ((args['require-style'] as List).isNotEmpty &&
+        args['fix-style'] != true) {
+      usageException('Use --require-style with --fix-style.');
+    }
+    if (args['fix-style'] == true && args.rest.firstOrNull != 'run') {
+      usageException('Use --fix-style with feature run.');
+    }
     final planPath = args['plan'] as String?;
     if (planPath != null &&
         (args.rest.firstOrNull != 'check' || planPath == '-')) {
@@ -560,6 +579,8 @@ class FeatureCommand extends Command<void> {
           tests: args['tests'],
           apply: args['apply'],
           implement: args['implement'],
+          fixStyle: args['fix-style'],
+          requireStyle: (args['require-style'] as List).cast<String>().toSet(),
           repairs: int.parse(args['repairs']),
           compareRepairs: args['compare-repairs'],
           repeatCases: args['repeat-cases'],
@@ -585,6 +606,8 @@ class FeatureCommand extends Command<void> {
               'firstPass': ?result['agentStats']?['firstPass'],
             },
           'comparison': ?result['comparison'],
+          'styleCorrection': ?result['styleCorrection'],
+          'styleCoverage': ?result['styleCoverage'],
           'rejectedProposals': ?result['rejectedProposals'],
           'rejected': ?last?['rejected'],
           'reloadHints': ?last?['reloadHints'],

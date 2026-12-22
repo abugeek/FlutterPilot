@@ -1073,3 +1073,68 @@ before and six after. The new list included `MinimalTitle`,
 received locally ranked components without a style rule. No new MCP tool,
 model request or persistent index was added. Reply sizes exclude any
 adapter instructions and do not measure model token usage.
+
+## Correcting a measured style regression
+
+We exercised [opt-in local correction](feature-workflow.md#restore-a-measured-style-regression)
+on a disposable Notive `8423e8d` checkout with the previously repaired
+folder dialog. The Pixel 10a API 37 debug emulator was 411 × 923 dp. We
+opened Create New Folder and asked a scripted builder to shorten the
+title to New folder. Each proposal also introduced a single unintended
+change to a repeated widget. The assertion checked the new title.
+`visual.learn` was `enforce`, with one repair slot and no reviewers.
+
+| Drift in create_folder_dialog.dart | Location | Visible controls | Restored value |
+| --- | --- | ---: | --- |
+| Emoji font size changed to 12 sp | 363:34 | 18 | 18 sp, weight 400 |
+| Emoji tile radius changed to 12 dp | 351:30 | 17 | 8 dp |
+| Color swatch padding changed to 8 dp per side | 409:26 | 11 | 4 dp per side |
+
+Each pair used the same compiled CLI and local team. In the control
+run the builder returned the reverse style edit on its second call.
+With `--fix-style` the CLI recovered the original literal locally.
+Both runs performed two verifications. We checked the resulting file
+bytes against the intended title-only change and then restored the
+starting state before each new run. Neither arm passed on the first
+attempt. Colors outside the scheme remained advisory.
+
+### Local builder cost
+
+The scripted builder recorded the size of each JSON request on stdin.
+Each arm had one warm-up followed by five measured runs per change,
+alternating execution order. Medians below include all builder requests
+for one run. Workflow time includes live verification but excludes CLI
+startup. Other tests were running on the host.
+
+| Change | Builder calls before / after | Request bytes before / after | Median workflow ms before / after |
+| --- | ---: | ---: | ---: |
+| Font size | 2 / 1 | 17,420 / 8,006 | 4,610 / 4,196 |
+| Radius | 2 / 1 | 17,407 / 8,006 | 5,690 / 5,554 |
+| Padding | 2 / 1 | 17,322 / 7,970 | 2,838 / 2,788 |
+
+The local path avoided one adapter call and about 54% of builder input
+bytes per run. No live model participated. These bytes do not measure
+token use or billing. Timings varied widely. The slowest local radius
+trial took 8,450 ms. The data cannot establish a general speedup.
+
+### Controls and coverage
+
+* When the builder proposed `fontSize: 6 + 6`, Flutter measured 12 sp.
+  The CLI declined to rewrite the expression. The normal repair builder
+  received the evidence, restored the value and passed.
+* In the first padding series, the Android keyboard grew from 336 to
+  423 dp. It covered the swatches before the reference audit. The run
+  then learned three groups instead of five and passed the title check
+  without testing swatch padding. We discarded that interrupted series
+  and repeated the entire padding comparison with the keyboard closed.
+  The first two series used an open keyboard.
+* We added `--require-style padding` and tested the guard separately with
+  a simulated 465 dp keyboard inset. Only radius and type were enforceable.
+  The run returned incomplete with zero builder calls and unchanged source.
+  With the inset cleared, the same plan restored and remeasured padding
+  on 11 controls. Requiring a property does not pin a specific widget.
+
+We restored both original app files and verified a hot restart with no
+uncaught errors. These trials establish a narrow correction path for
+existing widgets with stable source locations. They do not evaluate
+new screen composition or general visual quality.

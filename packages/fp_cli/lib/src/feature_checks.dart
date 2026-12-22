@@ -7,6 +7,7 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 
 part 'feature_layout.dart';
+part 'style_literal.dart';
 
 /// The package language version follows the SDK lower bound. For instance,
 /// parsing a Dart 3.11 project using latest syntax rejects valid parameters.
@@ -189,29 +190,8 @@ Iterable<_Risk> _risks(
   }
   if (malformed) return;
   final unit = parsed.unit;
-  final imports = [
-    for (final d in unit.directives.whereType<ImportDirective>())
-      if (const {
-        'package:flutter/material.dart',
-        'package:flutter/widgets.dart',
-        'package:flutter/cupertino.dart',
-      }.contains(d.uri.stringValue))
-        d,
-  ];
-  if (imports.isEmpty) return;
-  final local = {
-    for (final d in unit.declarations)
-      if (d is ClassDeclaration)
-        d.namePart.typeName.lexeme
-      else if (d is FunctionDeclaration)
-        d.name.lexeme
-      else if (d is GenericTypeAlias)
-        d.name.lexeme,
-  };
-  final widgets = _Widgets(imports, local, {
-    for (final d in unit.directives.whereType<ImportDirective>())
-      if (d.prefix != null) d.prefix!.name,
-  });
+  final widgets = _flutterWidgets(unit);
+  if (widgets == null) return;
   final layout = _Layout(widgets, designSpec, viewportWidth);
   final pending = <AstNode>[unit];
   while (pending.isNotEmpty) {
@@ -226,6 +206,32 @@ Iterable<_Risk> _risks(
     }
     pending.addAll(node.childEntities.whereType<AstNode>().toList().reversed);
   }
+}
+
+_Widgets? _flutterWidgets(CompilationUnit unit) {
+  final imports = [
+    for (final d in unit.directives.whereType<ImportDirective>())
+      if (const {
+        'package:flutter/material.dart',
+        'package:flutter/widgets.dart',
+        'package:flutter/cupertino.dart',
+      }.contains(d.uri.stringValue))
+        d,
+  ];
+  if (imports.isEmpty) return null;
+  final local = {
+    for (final d in unit.declarations)
+      if (d is ClassDeclaration)
+        d.namePart.typeName.lexeme
+      else if (d is FunctionDeclaration)
+        d.name.lexeme
+      else if (d is GenericTypeAlias)
+        d.name.lexeme,
+  };
+  return _Widgets(imports, local, {
+    for (final d in unit.directives.whereType<ImportDirective>())
+      if (d.prefix != null) d.prefix!.name,
+  });
 }
 
 typedef _Parent = ({String name, ArgumentList args, String slot});

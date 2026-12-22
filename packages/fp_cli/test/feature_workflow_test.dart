@@ -1247,6 +1247,206 @@ Future<void> main() async {
     },
   );
 
+  group('measured style correction', () {
+    const original =
+        "\uFEFFimport 'package:flutter/material.dart';\r\nWidget view() =>\r\n  Text('private label', style: TextStyle(fontSize:18));\r\nconst title='old';\r\n";
+    const site = 'lib/main.dart:3:3';
+    late int builderCalls, reviewCalls, measurements;
+    late String scenario;
+    late FakeTeam team;
+    setUp(() {
+      builderCalls = reviewCalls = measurements = 0;
+      scenario = 'standard';
+      source.writeAsBytesSync(utf8.encode(original));
+      app.ok = true;
+      team = FakeTeam((role, request) {
+        if (role != 'builder') {
+          reviewCalls++;
+          return {
+            'passed': !(scenario == 'review' && measurements == 1),
+            'findings': [],
+          };
+        }
+        builderCalls++;
+        if (builderCalls == 1)
+          return {
+            'edits': [
+              edit("'old'", "'new'"),
+              edit(
+                'fontSize:18',
+                scenario == 'expression' ? 'fontSize:6+6' : 'fontSize:12',
+              ),
+            ],
+          };
+        return {
+          'edits': [
+            edit(
+              scenario == 'expression' ? 'fontSize:6+6' : 'fontSize:12',
+              'fontSize:18',
+            ),
+          ],
+        };
+      }, review: true);
+    });
+    List<FeatureJson> sample(String value, {int count = 4, String at = site}) =>
+        [
+          {
+            'viewport': '390x844',
+            'truncated': false,
+            'rows': [
+              {
+                'role': 'Item/Row/Text (light ltr 16.00)',
+                'property': 'type',
+                'value': value,
+                'count': count,
+                'source': at,
+              },
+            ],
+          },
+        ];
+    Future<FeatureJson> worker(FeatureJson message) async {
+      final reply = await app.request(message);
+      if (message['action'] == 'call') return reply;
+      final result = reply['result'];
+      if (message['prepare'] == true) {
+        result['samples'] = sample('18sp/400');
+        return reply;
+      }
+      measurements++;
+      final first = measurements == 1;
+      final failed =
+          (scenario == 'assertion' && first) ||
+          (scenario == 'regression' && !first);
+      result['passed'] = !failed;
+      result['cases'] = {
+        'passed': !failed,
+        'completed': failed ? 0 : 1,
+        'total': 1,
+      };
+      result['errors'] = [];
+      result['visual'] = <String, dynamic>{
+        'passed': true,
+        'incomplete': false,
+        'findings': [],
+        'samples': sample(
+          first ? '12sp/400' : '18sp/400',
+          at: first && scenario == 'moved' ? 'lib/main.dart:3:4' : site,
+          count:
+              (first && scenario == 'partial' || !first && scenario == 'lost')
+              ? 3
+              : 4,
+        ),
+      };
+      return reply;
+    }
+
+    FeatureWorkflow runner({bool enabled = true, int budget = 1}) =>
+        FeatureWorkflow(
+          store,
+          worker,
+          apply: true,
+          implement: true,
+          fixStyle: enabled,
+          team: team,
+          repairs: budget,
+        );
+    FeaturePlan spec({bool typing = false, String mode = 'enforce'}) =>
+        FeaturePlan({
+          ...plan(typing: typing).data,
+          'visual': {'learn': mode},
+        });
+
+    test(
+      'rechecks all gates without another builder and preserves BOM and CRLF',
+      () async {
+        final r = await runner().run(spec());
+        expect(r['passed'], isTrue, reason: jsonEncode(r));
+        expect(builderCalls, 1);
+        expect(measurements, 2);
+        expect(reviewCalls, 4);
+        expect(r['attempts'].first['passed'], isFalse);
+        expect(r['styleCorrection'], {
+          'attempt': 2,
+          'property': 'type',
+          'location': site,
+          'affected': 4,
+          'actual': '12sp/400',
+          'expected': '18sp/400',
+          'remeasured': true,
+        });
+        expect(jsonEncode(r), isNot(contains('private label')));
+        expect(
+          source.readAsBytesSync(),
+          utf8.encode(original.replaceFirst("'old'", "'new'")),
+        );
+      },
+    );
+
+    test('missing required style coverage stops before the builder', () async {
+      final result = await FeatureWorkflow(
+        store,
+        worker,
+        team: team,
+        apply: true,
+        implement: true,
+        fixStyle: true,
+        requireStyle: {'padding', 'type'},
+      ).run(spec());
+      expect(result['status'], 'incomplete');
+      expect(result['styleCoverage'], {
+        'properties': ['type'],
+        'missing': ['padding'],
+      });
+      expect(builderCalls, 0);
+      expect(app.checks, 0);
+      expect(source.readAsBytesSync(), utf8.encode(original));
+    });
+
+    for (final mode in [
+      'disabled',
+      'expression',
+      'partial',
+      'moved',
+      'review',
+      'assertion',
+    ]) {
+      test('delegates $mode to the normal repair builder', () async {
+        scenario = mode;
+        final r = await runner(enabled: mode != 'disabled').run(spec());
+        expect(r['passed'], isTrue, reason: jsonEncode(r));
+        expect(builderCalls, 2);
+        expect(r, isNot(contains('styleCorrection')));
+      });
+    }
+    for (final mode in ['lost', 'regression']) {
+      test('rolls both edits back on $mode after correction', () async {
+        scenario = mode;
+        final r = await runner().run(spec());
+        expect(r['passed'], isFalse);
+        expect(builderCalls, 1);
+        expect(r['styleCorrection']['remeasured'], mode == 'regression');
+        expect(r['rollback']['restored'], isTrue);
+        expect(source.readAsBytesSync(), utf8.encode(original));
+      });
+    }
+    test(
+      'refuses replayable actions, missing enforcement and zero repair budget before connecting',
+      () async {
+        await expectLater(
+          runner().run(spec(typing: true)),
+          throwsFormatException,
+        );
+        await expectLater(
+          runner().run(spec(mode: 'suggest')),
+          throwsFormatException,
+        );
+        await expectLater(runner(budget: 0).run(spec()), throwsFormatException);
+        expect(app.log, isEmpty);
+        expect(builderCalls, 0);
+      },
+    );
+  });
+
   test('rejects an invalid plan before modifying any files', () {
     for (final bad in [
       {...plan().data, 'shell': 'hello'},

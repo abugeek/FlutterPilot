@@ -29,6 +29,8 @@ class FeatureWorkflow {
     this.useDesignMemory = true,
     this.designScope,
     this.implement = false,
+    this.fixStyle = false,
+    this.requireStyle = const {},
     this.apply = false,
     this.repeatCases = false,
     this.reopen,
@@ -47,8 +49,18 @@ class FeatureWorkflow {
   final RepairMemory? repairMemory;
   final String? saveDesign, designScope;
   final bool useDesignMemory;
-  final bool implement, apply, repeatCases, analyze, restart;
+  final bool implement, apply, repeatCases, analyze, restart, fixStyle;
   final FeatureReopen? reopen;
+  static const styleProperties = {
+    'padding',
+    'margin',
+    'type',
+    'gap',
+    'spacing',
+    'runSpacing',
+    'radius',
+  };
+  final Set<String> requireStyle;
   final int repairs;
   final bool compareRepairs;
   final String tests;
@@ -64,6 +76,27 @@ class FeatureWorkflow {
         !const {'none', 'affected', 'all'}.contains(tests)) {
       throw const FormatException(
         'Use --apply with a builder team. --implement requires --apply. Allow 0–3 repairs.',
+      );
+    }
+    if (requireStyle.isNotEmpty &&
+        (!fixStyle || !styleProperties.containsAll(requireStyle))) {
+      throw const FormatException(
+        'Use --require-style with --fix-style and a supported style property.',
+      );
+    }
+    if (fixStyle &&
+        (!implement ||
+            !apply ||
+            repairs < 1 ||
+            !plan.canRepeat ||
+            plan.visual['learn'] != 'enforce' ||
+            ((plan.visual['viewports'] as List?)?.length ?? 1) != 1 ||
+            compareRepairs ||
+            also.isNotEmpty ||
+            reopen != null ||
+            restart)) {
+      throw const FormatException(
+        'Use --fix-style with --apply --implement, at least one repair, visual.learn "enforce" and one assertion-only session and viewport.',
       );
     }
     if (reopen != null) {
@@ -317,6 +350,21 @@ class FeatureWorkflow {
       if (baseline != null) {
         design.deferTo(prepared['samples']);
         output['designBaseline'] = baseline.summary;
+        if (fixStyle) {
+          final properties = baseline.enforcedProperties;
+          final missing = requireStyle.difference(properties.toSet());
+          final keyboard = prepared['app']?['keyboard']?['height'];
+          output['styleCoverage'] = {
+            'properties': properties,
+            if (keyboard is num && keyboard > 0) 'keyboardHeight': keyboard,
+            if (missing.isNotEmpty) 'missing': missing.toList(),
+          };
+          if (missing.isNotEmpty) {
+            throw StateError(
+              'Missing repeated style evidence for ${missing.join(', ')}. Make the controls visible and check keyboard coverage before editing.',
+            );
+          }
+        }
         if (baseline.enforce && baseline.unavailable != null) {
           throw StateError(baseline.unavailable!);
         }
@@ -361,7 +409,7 @@ class FeatureWorkflow {
       if (fleet == null) output['references'] = prepared['references'];
       final originalContext = intelligence;
       final max = apply ? repairs : 0;
-      FeatureJson? measured;
+      FeatureJson? measured, candidate;
       List<FeatureJson>? rejected;
       for (var index = 0; index <= max + (compareRepairs ? 1 : 0); index++) {
         final confirm = index > max;
@@ -370,16 +418,36 @@ class FeatureWorkflow {
         final attempt = <String, dynamic>{'number': index + 1, 'passed': false};
         final previous = compareRepairs ? attempts.firstOrNull : measured;
         List? proposalEdits;
+        // At most once, immediately after the initial implementation. The
+        // local proposal consumes a normal repair slot. Never stack retries.
+        final drift = index == 1 ? candidate : null;
+        final correction = drift == null ? null : edits.styleCorrection(drift);
         attempts.add(attempt);
         if (change) {
           stage(
-            confirm
+            correction != null
+                ? 'correctStyle'
+                : confirm
                 ? 'confirm'
                 : index == 0
                 ? 'implement'
                 : 'repair',
           );
-          if (confirm) {
+          if (correction != null) {
+            proposalEdits = [correction];
+            output['styleCorrection'] = attempt['styleCorrection'] = {
+              'attempt': index + 1,
+              for (final key in [
+                'location',
+                'property',
+                'actual',
+                'expected',
+                'affected',
+              ])
+                key: drift![key],
+              'remeasured': false,
+            };
+          } else if (confirm) {
             attempt['confirming'] = comparison!.bestIndex;
             proposalEdits = comparison.bestEdits!;
           } else {
@@ -512,12 +580,26 @@ class FeatureWorkflow {
               'An edited initState may not have run on the open screen. Reopen it safely and verify before rewriting. For disposable runs use --reopen FILE --repeat-cases.';
         }
         if (fleet == null) observe(sessionName, evidence);
-        if (evidence['incomplete'] == false) baseline?.compare(evidence);
+        final restored =
+            correction != null &&
+            evidence['incomplete'] == false &&
+            baseline!.restored(evidence['visual']?['samples'], drift!);
+        if (correction != null)
+          attempt['styleCorrection']['remeasured'] = restored;
+        final difference = evidence['incomplete'] == false
+            ? baseline?.compare(evidence)
+            : null;
         skipRollbackReload = evidence['incomplete'] != false;
         attempt['evidence'] = evidence;
         verifySources();
         if (evidence['incomplete'] != false || evidence['passed'] is! bool) {
           output['reason'] = evidence['reason'] ?? 'Incomplete evidence.';
+          break;
+        }
+        if (correction != null && !restored && evidence['passed'] == true) {
+          output['status'] = 'failed';
+          output['reason'] =
+              'The original style and visible peer count could not be confirmed after correction.';
           break;
         }
         stage('checks');
@@ -592,6 +674,17 @@ class FeatureWorkflow {
           verifySources();
         }
         attempt['reviews'] = reviews;
+        if (fixStyle &&
+            index == 0 &&
+            commands['passed'] == true &&
+            reviews.values.every((r) => r['passed'] == true) &&
+            evidence['cases']?['passed'] == true &&
+            evidence['cases']['completed'] == evidence['cases']['total'] &&
+            evidence['cases']['total'] == plan.phases.length &&
+            evidence['errors'] is List &&
+            (evidence['errors'] as List).isEmpty) {
+          candidate = difference;
+        }
         // Keep the first observation in the local report only. Reviewers
         // and the next builder get the compact recheck and current evidence.
         measured = attempt.containsKey('beforeReopen')
@@ -644,7 +737,10 @@ class FeatureWorkflow {
             continue;
           }
         }
-        if (shared != null && previous != null && proposalEdits != null) {
+        if (shared != null &&
+            previous != null &&
+            proposalEdits != null &&
+            correction == null) {
           try {
             final prior = _targetEvidence(previous['evidence']);
             final signals = <String>{

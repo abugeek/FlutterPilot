@@ -485,6 +485,39 @@ class FeatureEdits {
     return outputs.keys.toList();
   }
 
+  // The same staging, source revision and rollback rules as a builder edit.
+  // This proposal stays in memory and is never included in the report.
+  FeatureJson? styleCorrection(FeatureJson drift) {
+    final site = RegExp(
+      r'^(lib/[a-zA-Z0-9_./-]+\.dart):(\d{1,8}):(\d{1,8})$',
+    ).firstMatch(drift['location'] as String);
+    if (site == null) return null;
+    final path = site[1]!;
+    final original = _original[path];
+    if (original == null || !_last.containsKey(path)) return null;
+    final file = checkedFile(root, path, source: true);
+    if (file.lengthSync() > 1024 * 1024) return null;
+    final bytes = file.readAsBytesSync();
+    if (_digest(bytes) != _last[path])
+      throw StateError('Source changed before style correction.');
+    final before = utf8.decode(bytes);
+    final manifest = checkedFile(root, 'pubspec.yaml');
+    final after = restoreStyleLiteral(
+      utf8.decode(original),
+      before,
+      line: int.parse(site[2]!),
+      column: int.parse(site[3]!),
+      property: drift['property'],
+      actual: drift['actual'],
+      expected: drift['expected'],
+      features: manifest.existsSync() && manifest.lengthSync() <= 256 * 1024
+          ? appLanguageFeatures(manifest.readAsStringSync())
+          : null,
+    );
+    if (after == null) return null;
+    return {'path': path, 'before': before, 'after': after};
+  }
+
   List<String> rollback() {
     final conflicts = <String>[];
     for (final name in _last.keys.toList().reversed) {

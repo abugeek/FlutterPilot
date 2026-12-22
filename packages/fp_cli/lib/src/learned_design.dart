@@ -116,6 +116,13 @@ class LearnedDesign {
     }
   }
 
+  // All learned properties, even when only the top eight examples fit
+  // in the agent request. Colors are always advisory.
+  List<String> get enforcedProperties => ({
+    for (final key in _rules.keys)
+      if (enforce && !_color(key.property)) key.property,
+  }.toList()..sort());
+
   _Json get summary {
     final entries = _rules.entries.toList()
       ..sort((a, b) => (b.value['count'] as int).compareTo(a.value['count']));
@@ -136,7 +143,10 @@ class LearnedDesign {
     };
   }
 
-  void compare(_Json evidence) {
+  /// Return a correction candidate only when this comparison alone failed
+  /// a complete run and the entire group changed at the same creation site.
+  _Json? compare(_Json evidence) {
+    final clean = evidence['passed'] == true && evidence['incomplete'] == false;
     final current = evidence['visual'];
     if (current is! Map) {
       if (enforce) {
@@ -145,7 +155,7 @@ class LearnedDesign {
         evidence['reason'] =
             'No visual measurements for learned design checks.';
       }
-      return;
+      return null;
     }
     final review = <String, dynamic>{...current};
     evidence['visual'] = review;
@@ -210,5 +220,41 @@ class LearnedDesign {
       ...issues.where((e) => e['severity'] == 'advisory').take(4),
       ...findings,
     ];
+    if (!enforce ||
+        !clean ||
+        incomplete ||
+        current['passed'] != true ||
+        current['incomplete'] != false ||
+        _omitted != 0 ||
+        observed.omitted != 0 ||
+        compared != _rules.length ||
+        issues.length != 1)
+      return null;
+    final drift = issues.single;
+    if (observed.groups[_driftKey(drift)]?.length != 1 ||
+        drift['severity'] != 'error' ||
+        drift['location'] is! String ||
+        drift['location'] != drift['referenceLocation'] ||
+        drift['affected'] != drift['peers'])
+      return null;
+    return drift;
+  }
+
+  _Key _driftKey(_Json drift) => (
+    viewport: drift['viewport'] as String,
+    role: drift['role'] as String,
+    property: drift['property'] as String,
+  );
+
+  bool restored(Object? samples, _Json drift) {
+    final snapshot = _Snapshot(samples);
+    final rows = snapshot.groups[_driftKey(drift)];
+    return snapshot.complete &&
+        snapshot.omitted == 0 &&
+        rows != null &&
+        rows.length == 1 &&
+        rows.single['value'] == drift['expected'] &&
+        rows.single['source'] == drift['location'] &&
+        rows.single['count'] == drift['peers'];
   }
 }

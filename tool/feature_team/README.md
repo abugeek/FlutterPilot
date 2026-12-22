@@ -88,6 +88,14 @@ Inspect the cited app code for a matching role. Respect explicit design
 rules and measured styles. The source examples refer to the original
 revision throughout repairs, so line numbers may have shifted.
 
+## Corrections between builder calls
+
+With [`--fix-style`](../../docs/feature-workflow.md#restore-a-measured-style-regression)
+the CLI can spend one repair slot restoring a measured literal from the
+original widget. Reviewers still see fresh evidence. Builder requests can
+therefore skip an attempt number. Always read the current files before
+proposing another edit.
+
 ## Handle a rejected draft
 
 A builder may receive `rejectedProposal` with issues and instructions.
