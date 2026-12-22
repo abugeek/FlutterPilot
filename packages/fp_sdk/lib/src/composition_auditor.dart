@@ -9,6 +9,7 @@ import 'type_names.dart';
 part 'composition_patterns.dart';
 part 'summary_rows.dart';
 part 'screen_composition.dart';
+part 'list_composition.dart';
 
 typedef _Json = Map<String, dynamic>;
 typedef _Type = ({double size, int weight});
@@ -102,6 +103,8 @@ class CompositionAuditor {
   final _clipped = <String, List<(Element, Rect)>>{};
   final _suggestions = <String, _Json>{};
   Element? _heading;
+  final _lists = <Element, List<(Element, Element?)>>{};
+  int _tilesLeft = 48;
   int _fieldsLeft = 48;
   int _paragraphsLeft = 128;
   int _navLeft = 128;
@@ -136,6 +139,7 @@ class CompositionAuditor {
     } else {
       _collectField(element);
     }
+    if (_tilesLeft > 0 && _isListTile(widget)) _collectTile(element);
     if (widget is Column &&
         widget.children.length >= 3 &&
         widget.children.length <= 32 &&
@@ -231,9 +235,12 @@ class CompositionAuditor {
 
   Map<String, dynamic> result() {
     _reviewFields();
+    _reviewLists();
     return {
       for (final kind in [
         'weakHierarchy',
+        'cardStack',
+        'rowAlignment',
         'unevenGaps',
         'summaryDrift',
         'textHeight',

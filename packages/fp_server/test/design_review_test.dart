@@ -101,9 +101,30 @@ void main() {
           'condition': proof,
           'anchorVisible': visible,
           'anchor': 'private',
+          'grid': {'visible': 4, 'total': 20, 'label': 'private'},
         }, 'keyboardOpen')!;
+        expect(
+          row['grid'],
+          visible == true ? {'visible': 4, 'total': 20} : null,
+        );
         expect(row['anchorVisible'], visible is bool ? visible : null);
         expect(row, isNot(contains('anchor')));
+      }
+      for (final invalid in [
+        {'visible': -1, 'total': 5},
+        {'visible': 7, 'total': 5},
+        {'visible': 129, 'total': 140},
+        {'visible': '2', 'total': 10},
+      ]) {
+        expect(
+          reviewMeasurement({
+            'window': '360x752',
+            'condition': proof,
+            'anchorVisible': true,
+            'grid': invalid,
+          }, 'keyboardOpen'),
+          isNot(contains('grid')),
+        );
       }
       expect(sample(proof), {
         'name': 'keyboardOpen',
@@ -460,6 +481,8 @@ void main() {
       'smallNavigation': 13,
       'narrowText': 14,
       'fieldAlignment': 15,
+      'cardStack': 16,
+      'rowAlignment': 17,
     };
     final hints = <Map<String, dynamic>>[];
     for (final view in ['390x810', '1180x800']) {
@@ -487,6 +510,17 @@ void main() {
       failed: 0,
       skipped: 0,
       layoutHints: hints,
+      conditions: [
+        {
+          'name': 'current',
+          'viewport': '390x810',
+          'anchorVisible': true,
+          'scale': 1,
+          'inset': 0,
+          'deviceInset': 0,
+          'grid': {'visible': 6, 'total': 20},
+        },
+      ],
       findings: counts,
       composition: [
         {

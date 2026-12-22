@@ -574,6 +574,28 @@ has no more type emphasis than the next aligned paragraph. It also looks for
 one small gap outlier among at least five repeated siblings. Both suggestions
 are advisory. Check grouping, color and the local theme before applying them.
 
+### Review repeated list rows
+
+Use `audit_screen_health(designQuality: true, preview: true)` in a debug
+build. The same checks run on feature checkpoints. Read `layoutHints`
+for the first location and measurements of each kind. The checks use
+the existing frame and never send the labels in these hints.
+
+| Advisory | What triggered it | What to try |
+| --- | --- | --- |
+| `cardStack` | At least four similar single-action ListTiles, each in its own Card, with at least 24 dp of combined vertical overhead | Preview a shared surface with dividers. Keep cards that convey grouping or independent actions. |
+| `rowAlignment` | One title box starts 3–16 dp away from at least three matching peers without leading widgets | Compare directional `contentPadding` and check for intentional nesting. |
+| `weakHierarchy` | At least three title/subtitle pairs repeat the same scaled size, weight, color and other type details | Try the suggested local TextTheme role. Check color and space in the preview before changing the title. |
+
+These are review prompts. Include a kind in `visual.failOn` to require a
+fix. Independent repair comparison also checks for increases in advisory
+counts. The scan considers up to 48 app-created Material ListTiles. It
+compares fully visible rows with matching sizes and slots, skipping
+selected, disabled and three-line tiles. Custom lists and visual effects
+outside the text style may need a separate review.
+
+See the [Notive controls and seeded variants](android-field-trials.md#list-design-checks-in-notive).
+
 ## Reuse project knowledge
 
 ```sh
@@ -671,7 +693,8 @@ fp feature run category-repairs.json --team /trusted/team.json --apply --compare
   A changed location or severity within one count can escape detection.
   Review the previews, especially when a fix changes information density.
 * Among eligible patches the smallest total number of reported issues
-  wins. A tie keeps the earlier proposal. FlutterPilot reapplies the exact
+  wins. For a tie, check [grid capacity](#keep-grid-items-in-view).
+  FlutterPilot reapplies the exact
   winner and checks it again, including the selected reviews and tests.
   If confirmation fails or no patch qualifies, it attempts rollback.
   Incomplete observations stop the run. Inspect `comparison.candidates`,
@@ -680,6 +703,36 @@ fp feature run category-repairs.json --team /trusted/team.json --apply --compare
   confirmation. Compare one screen first, then verify the selected edit
   with a separate full flow on each target. See the
   [two-emulator trial](android-field-trials.md#feature-checkpoints-and-repair-selection).
+
+### Keep grid items in view
+
+Place the checkpoint marker on an item in the first row of a vertical
+grid, as in the [category plan](fixtures/category-repairs.json).
+With a current SDK and server, the measurements include
+`"grid":{"visible":6,"total":20}` when the grid starts at scroll offset
+zero and has a known item count. The direct tool equivalent is
+`audit_screen_health(designQuality: true, condition: "largeText", anchor: "gridtile-0")`.
+Check `conditions[].grid` for an audit or the checkpoint's
+`states[].measurements[].grid` in the saved feature report.
+
+Among equally clean repairs, a later proposal wins if it retains more
+complete cells on at least one measured layout and loses none on any
+other layout or device. Credit stops at the original count for each
+sample. In all other ties the earlier proposal stays ahead. If a grid
+measurement is missing or the item total changed, skip that tie-break.
+A winner with comparable measurements must reproduce its retained
+counts during confirmation. Check `comparison.baselineGridCells` and
+each candidate's `retainedGridCells` for totals across all samples.
+`tieBreak: "retainedGridCells"` records when this rule changed the lead.
+
+The count excludes partially clipped cells and offscreen cache entries.
+The audit never builds or scrolls to another row. Horizontal, reversed,
+unknown-length and large mounted grids (over 128 children) are omitted.
+A slot can still have content obscured by an overlay. The same total
+does not prove that item identities or label quality stayed the same.
+Check the previews and run your behavior plan after selecting a repair.
+
+See [ConverterNOW at 2× text](android-field-trials.md#keeping-more-categories-visible).
 
 ### Compare repairs across devices
 

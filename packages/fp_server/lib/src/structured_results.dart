@@ -366,6 +366,12 @@ final structuredContracts = <String, StructuredSpec>{
           'name': _req(StructuredSpec.string()),
           'viewport': _req(StructuredSpec.string()),
           'anchorVisible': _opt(StructuredSpec.boolean()),
+          'grid': _opt(
+            StructuredSpec.object({
+              'visible': _req(StructuredSpec.integer()),
+              'total': _req(StructuredSpec.integer()),
+            }),
+          ),
           for (final key in ['scale', 'inset', 'deviceInset'])
             key: _req(StructuredSpec.number()),
         }),
@@ -1007,6 +1013,8 @@ const _extraAuditCounts = [
   'designMismatches',
   'compositionErrors',
   'unevenGaps',
+  'cardStack',
+  'rowAlignment',
   'weakHierarchy',
   'textHeight',
   'smallNavigation',

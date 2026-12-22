@@ -112,6 +112,21 @@ _Json _sample(String name, {int keyboard = 0, String view = '360x752'}) => {
 };
 
 void main() {
+  test('list suggestions are advisory unless explicitly required', () async {
+    final screen = _Screen()
+      ..audit = _audit(counts: {'cardStack': 1, 'rowAlignment': 1});
+    final result = await visualReview({}, screen.call);
+    expect(result['passed'], true);
+    expect(result['findings'], hasLength(2));
+    final strict = await visualReview({
+      'failOn': ['rowAlignment'],
+    }, screen.call);
+    expect(strict['passed'], false);
+    final error = (strict['findings'] as List).singleWhere(
+      (f) => f['severity'] == 'error',
+    );
+    expect(error['kind'], 'rowAlignment');
+  });
   test(
     'compact reports retain measured examples without extra calls',
     () async {

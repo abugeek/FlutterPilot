@@ -283,9 +283,17 @@ const _auditHints = {
     'Style differs from peers',
     'Check for an intentional variant before matching the repeated component.',
   ),
+  'cardStack': (
+    'Repeated single-action cards',
+    'Try the same actions on a shared surface with ListTile.divideTiles. Keep cards that communicate grouping, selection or separate actions.',
+  ),
+  'rowAlignment': (
+    'Misaligned list titles',
+    'Compare directional contentPadding and the surrounding ListTileTheme. Keep intentional indentation for child items.',
+  ),
   'weakHierarchy': (
     'Weak heading emphasis',
-    'Compare the header with the app’s other section titles. Check whether color or whitespace already distinguishes it.',
+    'Compare the title with local TextTheme roles. Check whether color or whitespace already distinguishes it.',
   ),
   'unevenGaps': (
     'Uneven gaps between peers',
@@ -365,6 +373,8 @@ const _advisory = {
   'fieldAlignment',
   'summaryDrift',
   'peerDrift',
+  'cardStack',
+  'rowAlignment',
   'weakHierarchy',
   'unevenGaps',
   'readingOrderJumps',

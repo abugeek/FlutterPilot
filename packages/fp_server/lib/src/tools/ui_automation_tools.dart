@@ -2040,6 +2040,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 'fieldAlignment': 'Misaligned form fields (review)',
                 'summaryDrift': 'Inconsistent summary rows (review)',
                 'peerDrift': 'Style differs from peers (review)',
+                'cardStack': 'Repeated single-action cards (review)',
+                'rowAlignment': 'Misaligned list titles (review)',
                 'weakHierarchy': 'Weak heading emphasis (review)',
                 'unevenGaps': 'Uneven gaps between peers (review)',
               }.entries) {
@@ -2138,6 +2140,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'clippedText',
               'coveredText',
               'unevenGaps',
+              'cardStack',
+              'rowAlignment',
               'weakHierarchy',
               'textHeight',
               'smallNavigation',
@@ -2751,10 +2755,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final body = report(data, sweep: false);
           await addPreview('Screen', data);
           final state = conditions.firstOrNull;
+          final capacity = switch (state?['grid']) {
+            {'visible': int visible, 'total': int total} =>
+              ' $visible/$total grid cells fully in view.',
+            _ => '',
+          };
           final banner =
               state != null &&
                   (anchor == null || state['anchorVisible'] == true)
-              ? "$condition verified · scale ${state['scale']} · inset ${state['inset']}dp · restored.\n"
+              ? "$condition verified · scale ${state['scale']} · inset ${state['inset']}dp · restored.$capacity\n"
               : condition != null
               ? '${gaps.join(" ")}\n'
               : '';

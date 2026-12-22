@@ -212,6 +212,13 @@ Map<String, dynamic>? reviewMeasurement(Map data, String name) {
     'inset': inset,
     'deviceInset': device,
     if (data['anchorVisible'] is bool) 'anchorVisible': data['anchorVisible'],
+    if (data['grid'] case {'visible': int visible, 'total': int total}
+        when data['anchorVisible'] == true &&
+            total >= 2 &&
+            visible >= 0 &&
+            visible <= total &&
+            visible <= 128)
+      'grid': {'visible': visible, 'total': total},
   };
 }
 

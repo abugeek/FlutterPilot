@@ -211,7 +211,7 @@ Median time fell by 35.7% and output size by 28.6% on this host.
 After adding the check for omitted states and viewports, we repeated
 six pairs with the final CLI and the other test suites finished. This
 time we also counted each raw UTF-8 JSON response with tiktoken 0.14.0
-(`o200k_base`). We summed both response counts for the sequential runs.
+using the o200k_base encoding. We summed both response counts for the sequential runs.
 
 | Invocation | Wall times in ms | Median | Output tokens per pair | Median tokens |
 | --- | --- | ---: | --- | ---: |
@@ -229,6 +229,56 @@ the source, reloaded Android 11 and skipped the lost writer. It returned
 `incomplete` with `needsInspection`. We reconnected the Pixel, checked
 both screens and the original files, and acknowledged the run without
 replaying any action.
+
+### Keeping more categories visible
+
+We next compared J with a new alternative V in the disposable ConverterNOW
+checkout. Both kept the original 18 sp label style and 55 dp icons. At 2×,
+J stacked the icon above the label in a single column. V placed it beside
+the label where the single column was at least 300 dp wide, measuring
+the tallest wrapped caption at the user's scale. Both passed the selected
+checks. The original grid had four findings across the two devices.
+
+| Fully visible slots out of 20 | Original | J | V | V confirmed |
+| --- | ---: | ---: | ---: | ---: |
+| Android 11, 1× | 6 | 6 | 6 | 6 |
+| Android 11, 2× | 6 | 3 | 5 | 5 |
+| Pixel 10a, 1× | 15 | 15 | 15 | 15 |
+| Pixel 10a, 2× | 15 | 5 | 9 | 9 |
+
+[Grid capacity](feature-workflow.md#keep-grid-items-in-view) broke the
+tie in favor of V, which kept 35 of 42 originally visible slots across
+four measurements. J kept 29. We reversed both the primary device and
+proposal order. The same repair won again. The two joint runs took
+9.105 s and 7.597 s using a local adapter with prepared edits. These
+times exclude generating the proposals.
+
+With V still applied, [the full conversion plan](fixtures/category-android.json)
+passed all three cases on each emulator. The final samples at both scales
+kept the software keyboard open at 205 dp and 336.38 dp respectively.
+Spacing and palette advisories remained on the Length screen. We restored
+both original files byte for byte. This experiment measures how much of
+the collection fits and verifies a specific interaction. It cannot
+establish user preference.
+
+### List design checks in Notive
+
+We opened the instrumented Notive Explorer on the Pixel 10a. We then
+temporarily rendered six synthetic notes in the sidebar, first with
+Notive's own `NoteListItem` and then with controlled ListTile variants.
+The seeded issues are test cases we introduced. No notes were saved.
+
+| Sidebar | New design hints |
+| --- | --- |
+| Original Explorer | None |
+| Notive note cards with subtitle, metadata and menu | None |
+| One card per simple action and one 24 dp inset among five 16 dp insets | `cardStack` measured 48 dp of total vertical overhead. `rowAlignment` found the 8 dp shift. |
+| Matching titles and subtitles, same inset outlier | `weakHierarchy` measured 14 dp at weight 400 and suggested the local `titleSmall` at 14 dp and weight 500. `rowAlignment` still fired. |
+| Aligned titles using the local title role | None |
+| Original Explorer restored byte for byte | None |
+
+This table covers only the [three list checks](feature-workflow.md#review-repeated-list-rows).
+The original screen also had existing accessibility and theme findings.
 
 ### Reloads across different clocks
 

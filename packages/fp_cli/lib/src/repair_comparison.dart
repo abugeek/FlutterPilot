@@ -19,6 +19,32 @@ class _RepairComparison {
   Map<String, _RepairSample>? best;
   List? bestEdits;
   int? bestIndex;
+  List<int>? _bestRetention;
+
+  // Compare the same grid at the same layout index on each device. A
+  // smaller viewport may need fewer cells to remain legible. Never reward
+  // fitting more cells than the baseline, or offset a loss on another screen.
+  List<int>? _retention(Map<String, _RepairSample> samples) {
+    final retained = <int>[];
+    for (final MapEntry(:key, :value) in baseline.entries) {
+      final current = samples[key];
+      if (current == null || current.layouts != value.layouts) return null;
+      for (final cell in value.grids.entries) {
+        final actual = current.grids[cell.key];
+        final original = cell.value;
+        if (actual == null || actual.total != original.total) return null;
+        retained.add(actual.visible.clamp(0, original.visible));
+      }
+    }
+    return retained.isEmpty ? null : retained;
+  }
+
+  static bool _keepsEveryGrid(List<int>? current, List<int> previous) =>
+      current != null &&
+      current.length == previous.length &&
+      previous.indexed.every((row) => current[row.$1] >= row.$2);
+
+  static int _sum(List<int> cells) => cells.fold(0, (a, b) => a + b);
 
   static int _total(Map<String, _RepairSample> samples) =>
       samples.values.fold(0, (n, sample) => n + sample.total);
@@ -39,8 +65,10 @@ class _RepairComparison {
         'Compare repairs on a measured visual failure with passing assertions.',
       );
     }
+    final original = _retention(baseline);
     summary.addAll({
       'baselineIssues': _total(baseline),
+      if (original != null) 'baselineGridCells': _sum(original),
       if (evidence.containsKey('targets'))
         'baselineBySession': {
           for (final entry in baseline.entries) entry.key: entry.value.total,
@@ -108,6 +136,14 @@ class _RepairComparison {
     }
     if (blockers.isNotEmpty) row['blocking'] = blockers.take(5).toList();
     if (attempt['passed'] != true) reason ??= 'Required checks failed.';
+    final retained = _retention(samples);
+    if (retained != null) row['retainedGridCells'] = _sum(retained);
+    if (confirm &&
+        _bestRetention != null &&
+        !_keepsEveryGrid(retained, _bestRetention!)) {
+      reason ??=
+          'Could not confirm the visible grid capacity of the selected repair.';
+    }
     if (reason != null) {
       row['reason'] = reason;
       row['eligible'] = false;
@@ -116,17 +152,30 @@ class _RepairComparison {
     row['eligible'] = true;
     if (confirm) {
       summary['selected'] = bestIndex;
-    } else if (best == null || _total(samples) < _total(best!)) {
-      best = samples;
-      bestEdits = edits;
-      bestIndex = index;
+    } else {
+      final prior = _bestRetention;
+      final tieBreak =
+          best != null &&
+          _total(samples) == _total(best!) &&
+          prior != null &&
+          retained != null &&
+          _keepsEveryGrid(retained, prior) &&
+          _sum(retained) > _sum(prior);
+      if (best == null || _total(samples) < _total(best!) || tieBreak) {
+        if (tieBreak) row['tieBreak'] = 'retainedGridCells';
+        best = samples;
+        bestEdits = edits;
+        bestIndex = index;
+        _bestRetention = retained;
+      }
     }
     return true;
   }
 }
 
 class _RepairSample {
-  _RepairSample(this.layouts, this.counts);
+  _RepairSample(this.layouts, this.counts, this.grids);
+  final Map<int, ({int visible, int total})> grids;
   final String layouts;
   final Map<(String, String, String), int> counts;
   int get total => counts.values.fold(0, (sum, count) => sum + count);
@@ -142,6 +191,7 @@ class _RepairSample {
     if (screens is! List || screens.length != plan.checkpoints.length)
       return null;
     final layouts = <Object>[];
+    final grids = <int, ({int visible, int total})>{};
     final counts = <(String, String, String), int>{};
     for (final (i, phase) in plan.checkpoints.keys.indexed) {
       final screen = screens[i];
@@ -163,6 +213,13 @@ class _RepairSample {
         final issues = state['issues'];
         if (issues is! Map) return null;
         for (final m in state['measurements'] as List) {
+          if (m['grid'] case {'visible': int visible, 'total': int total}
+              when total >= 2 &&
+                  visible >= 0 &&
+                  visible <= total &&
+                  visible <= 128) {
+            grids[layouts.length] = (visible: visible, total: total);
+          }
           layouts.add([
             phase,
             name,
@@ -178,7 +235,7 @@ class _RepairSample {
         }
       }
     }
-    return _RepairSample(jsonEncode(layouts), counts);
+    return _RepairSample(jsonEncode(layouts), counts, grids);
   }
 
   String? regression(_RepairSample prior) {

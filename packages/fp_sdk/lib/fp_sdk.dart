@@ -55,6 +55,7 @@ import 'src/redaction.dart';
 import 'src/restart_store.dart';
 import 'src/ring_buffer.dart';
 import 'src/frame_budget_profiler.dart';
+import 'src/grid_capacity.dart';
 import 'src/hit_test_utils.dart';
 import 'src/keyboard_simulator.dart';
 import 'src/layout_explorer.dart';

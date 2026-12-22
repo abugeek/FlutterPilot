@@ -94,6 +94,13 @@ one device rules out that proposal. Use `comparison.selected` only
 after every session confirms it. Then run the full behavior plan
 on each device with the selected source.
 
+On a grid, anchor a checkpoint to an item in the first row. Compare
+`measurements[].grid.visible` at matching widths and text scales.
+For equally clean proposals the runner can prefer one retaining more
+fully visible cells without a loss elsewhere. At large type, try placing
+icons beside labels before reducing the number of rows. Preserve text
+scaling and touch targets.
+
 ## Review a screen without keys
 
 Run `audit_screen_health(designQuality: true)` at the target widths with
@@ -101,6 +108,12 @@ Run `audit_screen_health(designQuality: true)` at the target widths with
 affected viewport and source. Check tight tile heights, narrow text columns,
 selection labels that stop scaling and field insets. Preserve the user's
 text size. Recheck the screen after opening an item or switching tabs.
+
+For repeated ListTiles, follow `rowAlignment` to the unusual title inset.
+Check for intentional nesting. With `weakHierarchy`, compare the title
+style to the local TextTheme suggestion. With `cardStack`, try sharing a
+surface for simple actions. Preserve meaningful sections and selection
+cues. Compare the previews before keeping any change.
 
 ## Check the layout while the viewport is active
 

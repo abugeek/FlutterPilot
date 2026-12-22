@@ -43,6 +43,8 @@ class Phone {
     0: {'textHeight': 1},
   };
   final fail = <int>{0};
+  final cells = <int, int>{};
+  final totals = <int, int>{};
   int? drift, lost, switched, missing;
   bool restore = true;
   Future<FeatureJson> send(FeatureJson q) async {
@@ -111,6 +113,8 @@ class Phone {
                     {
                       'name': 'current',
                       'anchorVisible': true,
+                      if (cells[n] case final int visible)
+                        'grid': {'visible': visible, 'total': totals[n] ?? 20},
                       'viewport': name == 'small' ? '360x752' : '411x923',
                       'scale': 1,
                       'inset': 0,
@@ -443,6 +447,62 @@ void main() {
       }
     },
   );
+  test(
+    'a tie prefers retained grid space when no other device loses',
+    () async {
+      small.cells.addAll({0: 6, 1: 3, 2: 5, 3: 5});
+      pixel.cells.addAll({0: 15, 1: 5, 2: 9, 3: 9});
+      final result = await run();
+      final c = result['comparison'];
+      expect(result['status'], 'passed', reason: result['reason']);
+      expect(c['baselineGridCells'], 21);
+      expect(c['selected'], 2);
+      expect(c['candidates'][0]['retainedGridCells'], 8);
+      expect(c['candidates'][1]['tieBreak'], 'retainedGridCells');
+      expect(c['confirmation']['retainedGridCells'], 14);
+    },
+  );
+
+  test(
+    'a gain on one phone cannot offset a loss on another in a tie',
+    () async {
+      small.cells.addAll({0: 6, 1: 4, 2: 3, 3: 4});
+      pixel.cells.addAll({0: 15, 1: 4, 2: 12, 3: 4});
+      final result = await run();
+      expect(result['comparison']['selected'], 1);
+    },
+  );
+
+  for (final cause in [
+    'different total',
+    'missing',
+    'unbounded',
+    'extra cells',
+    'more issues',
+  ]) {
+    test('tie cannot reward $cause', () async {
+      small.cells.addAll({0: 6, 1: 4, 2: 6, 3: 4});
+      if (cause == 'different total') small.totals[2] = 10;
+      if (cause == 'missing') small.cells.remove(2);
+      if (cause == 'unbounded') small.cells[2] = 100000;
+      if (cause == 'extra cells') small.cells.addAll({1: 6, 2: 10, 3: 6});
+      if (cause == 'more issues') small.counts[2] = {'textHeight': 1};
+      final result = await run();
+      expect(result['comparison']['selected'], 1);
+    });
+  }
+
+  test('failure to reproduce the selected capacity rolls back', () async {
+    small.cells.addAll({0: 6, 1: 3, 2: 5, 3: 4});
+    final result = await run();
+    expect(result['status'], 'failed');
+    expect(
+      result['comparison']['confirmation']['reason'],
+      contains('grid capacity'),
+    );
+    expect(source.readAsStringSync(), original);
+  });
+
   test('shared reviewer veto rules out a passing proposal', () async {
     team.rejectFirst = true;
     final result = await run();

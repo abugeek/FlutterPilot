@@ -2612,14 +2612,21 @@ extension _WidgetExtensions on FlutterPilot {
         // Check the screen identity inside the same temporary layout as
         // the geometry. A responsive breakpoint may replace a whole pane.
         final anchor = parameters['anchor'];
-        bool onScreen() =>
-            _findTarget(anchor!, 'visible', exact: true, unique: true) != null;
-        if (anchor != null) auditReport['anchorVisible'] = onScreen();
+        Element? locate() =>
+            _findTarget(anchor!, 'visible', exact: true, unique: true);
+        if (anchor != null) {
+          final target = locate();
+          auditReport['anchorVisible'] = target != null;
+          if (target != null && condition != null && designQuality) {
+            final grid = gridCapacity(target);
+            if (grid != null) auditReport['grid'] = grid;
+          }
+        }
         if (condition != null && parameters['conditionPreview'] == 'true') {
           final shot = await FlutterPilot._captureScreenshotData(scale: 0.5);
           if (shot != null) {
             auditReport['conditionPreview'] = base64Encode(shot.bytes);
-            if (anchor != null && !onScreen()) {
+            if (anchor != null && locate() == null) {
               auditReport['anchorVisible'] = false;
             }
           }

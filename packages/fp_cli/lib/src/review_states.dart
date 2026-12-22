@@ -82,6 +82,14 @@ List<_Json>? _verifiedStates(
       'inset': inset,
       'deviceInset': device,
       if (row['anchorVisible'] is bool) 'anchorVisible': row['anchorVisible'],
+      if (row['grid'] case {'visible': int visible, 'total': int total}
+          when anchored &&
+              row['anchorVisible'] == true &&
+              total >= 2 &&
+              visible >= 0 &&
+              visible <= total &&
+              visible <= 128)
+        'grid': {'visible': visible, 'total': total},
     });
   }
   return rows;
