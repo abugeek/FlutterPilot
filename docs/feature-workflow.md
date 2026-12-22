@@ -163,6 +163,60 @@ render. For phone widths on Windows, resize a desktop app that permits them.
   Run reports live under `.dart_tool/flutterpilot/features/`. They can include
   app text, errors, source locations and reviewer feedback. Keep them private.
 
+### Learn the starting screen's design
+
+Open a representative screen in a debug build before running the feature.
+For example, to keep the spacing and type styles of an existing conversion
+grid, use the [length plan](fixtures/length-learn.json) or add this object
+to your plan.
+
+```json
+{
+  "visual": {
+    "learn": "enforce",
+    "viewports": ["390x810", "1180x800"],
+    "preview": true
+  }
+}
+```
+
+| `visual.learn` | Behavior |
+| --- | --- |
+| `suggest` | Default with `--implement`. Share patterns with the builder and report differences for review. |
+| `enforce` | Require matching measured layout and type for the learned roles. Use when those components should remain on screen. |
+| `off` | Default without `--implement`. Skip the extra reference audit. |
+
+The run takes one extra audit before the first edit or case. With
+`viewports` it resizes the window and checks restoration. Preflight
+doesn't resize. Repairs and restart checks use the same original reference.
+Use `audit_screen_health(conventions: true)` to inspect the available
+patterns independently. A normal `designQuality` review can also flag
+one spacing, radius or type outlier among at least three matching peers.
+
+The runner groups visible app widgets by nearby widget types, control
+state when available, local Flutter theme brightness, direction, text
+scale and viewport. It learns a property when at least three instances
+agree and none in that group disagree. Explicit `designSpec` scales take
+precedence for their categories. Padding and margins use left, top, right,
+bottom order. Type uses font size in sp and weight. Measured colors are
+always advisory because focus, selection and validation can change them.
+
+The audit keeps at most 48 values per viewport, prioritizing frequent groups
+and counting omitted groups. It never uses part of a mixed group as proof.
+The builder receives up to eight examples in `designBaseline.patterns`.
+The runner checks all learned patterns from that sample. Compare `learned`,
+`compared` and `differences` under `learning` in the result. A `styleDrift`
+finding includes the viewport, actual and reference values, affected count
+and available sources. The reference belongs to this run. It is not
+silently reused as a project-wide style guide.
+
+In enforcement mode the run needs a non-color convention at each requested
+size. An unavailable or truncated sample, or the disappearance of a learned
+non-color role, makes verification incomplete. For a new screen with
+different components, start with suggestions and use explicit relationships
+for the design requirements you know. An internally consistent screen can
+still be visually weak.
+
 ### Check relationships across layouts
 
 When two fields stack on a phone and sit side by side on a desktop, test

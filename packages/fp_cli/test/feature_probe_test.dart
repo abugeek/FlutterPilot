@@ -208,6 +208,7 @@ class _Probe {
   Future<FeatureJson> run({
     FeatureJson plan = const {},
     bool prepare = false,
+    bool learn = false,
     bool reload = false,
     String? expectedInstance,
     String? expectedDevice,
@@ -216,6 +217,7 @@ class _Probe {
     call: call,
     tools: () async => tools,
     prepare: prepare,
+    learn: learn,
     reload: reload,
     expectedInstance: expectedInstance,
     expectedDevice: expectedDevice,
@@ -239,6 +241,36 @@ void _incomplete(FeatureJson answer) {
 }
 
 void main() {
+  test(
+    'only a learning run captures the reference and it skips previews and actions',
+    () async {
+      final plan = {
+        'visual': {
+          'learn': 'enforce',
+          'viewports': ['phone'],
+          'preview': true,
+        },
+      };
+      final preflight = _Probe();
+      expect((await preflight.run(plan: plan, prepare: true))['ready'], isTrue);
+      expect(preflight.names, isNot(contains('audit_screen_health')));
+      final app = _Probe();
+      expect(
+        (await app.run(plan: plan, prepare: true, learn: true))['ready'],
+        isTrue,
+      );
+      expect(
+        app.log.where((e) => e.tool == 'audit_screen_health').single.args,
+        {
+          'viewports': ['phone'],
+          'conventions': true,
+          'designQuality': true,
+        },
+      );
+      expect(app.names, isNot(contains('execute_action_chain')));
+    },
+  );
+
   test(
     'transient findings survive cleanup even when the final audit is clean',
     () async {

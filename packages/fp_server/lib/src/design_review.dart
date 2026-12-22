@@ -159,6 +159,100 @@ Iterable<Map> compositionRows(Map data, Map? spec, String? viewport) sync* {
   }
 }
 
+/// Restrict profile payloads to a closed set of measurements. In particular,
+/// never forward an app's widget text, keys, data or host paths to a builder.
+Map<String, dynamic>? conventionSample(Map data) {
+  final sample = data['conventions'];
+  final viewport = data['window']?.toString().split(' ').first;
+  if (sample is! Map ||
+      sample['truncated'] is! bool ||
+      viewport == null ||
+      !RegExp(r'^\d+x\d+$').hasMatch(viewport)) {
+    return null;
+  }
+  final rows = sample['rows'];
+  if (rows is! List || rows.length > 48) return null;
+  final result = <Map<String, dynamic>>[];
+  for (final row in rows) {
+    if (row is! Map) return null;
+    final role = row['role'];
+    final value = row['value'];
+    final property = row['property'];
+    final count = row['count'];
+    final source = row['source'];
+    if (role is! String ||
+        role.length > 160 ||
+        !RegExp(
+          r'^[\w$/]+ \((light|dark) (ltr|rtl) [\d.]+\)$',
+        ).hasMatch(role) ||
+        !const {
+          'padding',
+          'margin',
+          'gap',
+          'spacing',
+          'runSpacing',
+          'type',
+          'radius',
+          'color',
+          'fill',
+        }.contains(property) ||
+        value is! String ||
+        value.length > 96 ||
+        !RegExp(
+          r'^(#[0-9A-F]{8}|\[[\d.,-]+\]|[\d.]+(dp|sp/\d+))$',
+        ).hasMatch(value) ||
+        count is! int ||
+        count < 1) {
+      return null;
+    }
+    result.add({
+      'role': role,
+      'property': property,
+      'value': value,
+      'count': count,
+      if (source is String &&
+          source.length <= 200 &&
+          RegExp(r'^lib/[\w./-]+\.dart:\d+:\d+$').hasMatch(source))
+        'source': source,
+    });
+  }
+  return {
+    'viewport': viewport,
+    'rows': result,
+    'truncated': sample['truncated'],
+    if (sample['omitted'] is int && sample['omitted'] > 0)
+      'omitted': sample['omitted'],
+  };
+}
+
+/// Text-only MCP clients need the same signal without the full inventory.
+String conventionSummary(Map sample) {
+  if (sample['truncated'] == true) {
+    return 'Incomplete style sample. No reliable convention inferred.';
+  }
+  final groups = <(String, String), List<Map>>{};
+  for (final row in sample['rows'] as List) {
+    (groups[(row['role'] as String, row['property'] as String)] ??= []).add(
+      row,
+    );
+  }
+  final patterns = groups.values.where(
+    (rows) => rows.length == 1 && rows.first['count'] >= 3,
+  );
+  final lines = <String>[
+    if (patterns.isEmpty)
+      'No consistent group of three peers in the sample.'
+    else
+      'Repeated styles (check the component state before reuse)',
+    for (final group in patterns.take(5))
+      '- ${group.single['role'].split(' (').first} ${group.single['property']} ${group.single['value']} ×${group.single['count']} ${group.single['source'] ?? ''}'
+          .trimRight(),
+    if (sample['omitted'] != null)
+      '${sample['omitted']} other style groups omitted.',
+  ];
+  return lines.join('\n');
+}
+
 String designInventory(Map data) {
   final design = data['design'];
   final out = <String>[];

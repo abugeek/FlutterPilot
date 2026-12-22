@@ -38,6 +38,20 @@ use `inspect_widget(key: "Edit profile", style: true)`. Trace those values to
 the shared component, theme or spacing tokens before adding a new style.
 Include the app's disabled, loading and error behavior where applicable.
 
+## Learn from the starting screen
+
+Open a representative screen before `fp feature run`. With `--implement`,
+the builder sees `designBaseline` by default. The runner compares repeated
+styles at each requested width and keeps the original reference for repairs.
+Look at `styleDrift` findings for the actual value, peer value and locations.
+Prefer the app’s repeated spacing over generic grid hints. Confirm the role
+and state match. Color differences alone are advisory.
+
+Use `"visual":{"learn":"suggest"}` for a review without implementation.
+Choose `"enforce"` only when the same components must retain their styles
+through the final check and any restart. Missing measurements then block a
+pass. Choose `"off"` to skip the extra reference audit.
+
 ## Check the layout while the viewport is active
 
 Use `visual.designSpec.composition` for up to eight checks in the same audit.

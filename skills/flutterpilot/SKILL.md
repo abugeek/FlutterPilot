@@ -23,18 +23,17 @@ Start with `get_app_summary` to see the running app and its capabilities.
 
 ## Building a feature
 
-Start with the user task and an observable outcome. Inspect a related screen with
-`audit_screen_health(designQuality: true, preview: true)`. Reuse the app's theme
-and components. Plan spacing, hierarchy, color and the primary action.
-Check approved scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
-Use `designSpec.composition` for required relationships between visible keys,
-e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope a rule with
-`at` when it only applies to one requested viewport. Review suggested gaps
-and heading roles against the app before changing them.
-Use `hot_reload(review: true)` after edits or add `review: true` to
-`execute_action_chain` for a screenshot and audit. Inspect narrow widths,
-large text and failure states. Assert the outcome, fix and repeat. Use
-`profile_action` in profile mode to verify timing.
+Define an observable outcome. On a related screen run
+`audit_screen_health(conventions: true, preview: true)` for repeated styles
+and sources. Reuse the theme and components in matching states.
+Check scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+Use `designSpec.composition` for relationships between visible keys,
+e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
+viewport with `at`. Review gap and heading suggestions before editing.
+Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
+for a screenshot and audit. Check narrow widths, large text and failure
+states. Assert the outcome, fix and repeat. Verify timing with
+`profile_action` in profile mode.
 
 ## Tool Cheat Sheet for AI Agents
 

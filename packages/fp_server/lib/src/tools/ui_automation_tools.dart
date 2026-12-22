@@ -1488,6 +1488,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'query': JsonSchema.string(
             description: 'Filter by widget, key, file, or text.',
           ),
+          'conventions': JsonSchema.boolean(
+            description: 'Visible style samples by component.',
+          ),
           'designQuality': JsonSchema.boolean(
             description: 'Spacing, type, palette, radii and frames.',
           ),
@@ -1552,8 +1555,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final requestedCategory = p['category']?.toString() ?? 'all';
         final keyboard = p['keyboardInset'] != null || p['height'] != null;
         final preview = p['preview'] == true;
+        final learn = p['conventions'] == true;
         final designQuality =
-            p['designQuality'] == true || p['designSpec'] != null;
+            learn || p['designQuality'] == true || p['designSpec'] != null;
         CallToolResult invalid(String message) => CallToolResult(
           isError: true,
           content: [TextContent(text: message)],
@@ -1589,6 +1593,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
         } on FormatException catch (err) {
           return invalid(err.message);
+        }
+        final profiles = <Map<String, dynamic>>[];
+        if (learn &&
+            (routes.isNotEmpty ||
+                viewports.length > 4 ||
+                p['breakpoints'] != null)) {
+          return invalid(
+            'Capture conventions on one screen at up to four viewports.',
+          );
         }
         final composition = <Map<String, dynamic>>[];
         BreakpointPlan? plan;
@@ -1654,6 +1667,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         }
         final auditParams = {
           if (designQuality) 'designQuality': 'true',
+          if (learn) 'conventions': 'true',
           if (spec != null) 'designSpec': jsonEncode(spec),
         };
         final previewContent = <Content>[];
@@ -1867,6 +1881,17 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 (c) =>
                     "Text ${c['source'] ?? ''} intersects FloatingActionButton ${c['target'] ?? ''} by ${c['details']}",
               );
+              if (learn) {
+                final sample = conventionSample(data);
+                if (sample != null) {
+                  profiles.add(sample);
+                  if (!sweep) buffer.writeln(conventionSummary(sample));
+                } else {
+                  buffer.writeln(
+                    'Style samples unavailable. Update fp_sdk for convention learning.',
+                  );
+                }
+              }
               if (spec?['composition'] != null) {
                 final rows = compositionRows(data, spec, at);
                 final viewport = (data['window'] ?? 'unknown')
@@ -1928,6 +1953,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 design?['mismatchCount'] as int? ?? 0,
               );
               for (final entry in const {
+                'peerDrift': 'Style differs from peers (review)',
                 'weakHierarchy': 'Weak heading emphasis (review)',
                 'unevenGaps': 'Uneven gaps between peers (review)',
               }.entries) {
@@ -2021,6 +2047,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'coveredText',
               'unevenGaps',
               'weakHierarchy',
+              'peerDrift',
             ])
               if (data.containsKey(key)) key: n(key),
             if (data['composition'] is List)
@@ -2471,6 +2498,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 );
                 // Every finding, not just overflows: the matrix used to count
                 // low contrast or small targets and still print "PASS".
+                final priorProfiles = profiles.length;
                 final findings = report(data, sweep: true, at: vp);
                 final clean = findings.startsWith('No ') && exact;
                 matrixBuffer.writeln(
@@ -2480,6 +2508,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                       ? '• $label: partial (actual $actual)'
                       : '• $label: ${ov.isEmpty ? 'findings' : 'FAIL (${ov.length} overflow${ov.length == 1 ? '' : 's'})'}',
                 );
+                if (profiles.length > priorProfiles) {
+                  for (final line in conventionSummary(
+                    profiles.last,
+                  ).split('\n')) {
+                    matrixBuffer.writeln('    $line');
+                  }
+                }
                 if (!findings.startsWith('No ')) {
                   for (final line in findings.split('\n')) {
                     matrixBuffer.writeln('    $line');
@@ -2568,6 +2603,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 incomplete: incomplete,
                 loading: false,
                 composition: composition,
+                conventions: profiles,
                 reason: gaps.isEmpty ? null : gaps.join(' '),
                 status: incomplete
                     ? (audited == 0 ? 'unavailable' : 'partial')
@@ -2624,6 +2660,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               incomplete: gaps.isNotEmpty,
               loading: false,
               composition: composition,
+              conventions: profiles,
               status: gaps.isNotEmpty ? 'partial' : 'ok',
               reason: gaps.isEmpty ? null : gaps.join(' '),
             ),
@@ -2756,6 +2793,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             failed: failed,
             skipped: totalSkipped,
             composition: composition,
+            conventions: profiles,
             findings: totals,
             restored: restored,
             incomplete: incomplete,

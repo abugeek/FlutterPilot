@@ -93,10 +93,16 @@ void _validateComposition(Object? rules) {
 void validateVisualReview(_Json spec) {
   _require(
     spec.keys.every(
-      const {'preview', 'viewports', 'designSpec', 'pairs'}.contains,
+      const {'preview', 'viewports', 'designSpec', 'pairs', 'learn'}.contains,
     ),
-    'Visual review accepts preview, viewports, designSpec and pairs.',
+    'Visual review accepts preview, viewports, designSpec, pairs and learn.',
   );
+  if (spec.containsKey('learn')) {
+    _require(
+      const {'off', 'suggest', 'enforce'}.contains(spec['learn']),
+      'Use off, suggest or enforce for visual.learn.',
+    );
+  }
   if (spec.containsKey('preview')) {
     _require(spec['preview'] is bool, 'preview must be a boolean.');
   }
@@ -222,6 +228,10 @@ const _auditHints = {
     'Composition violations',
     'Compare the measured layout with the requested composition rules.',
   ),
+  'peerDrift': (
+    'Style differs from peers',
+    'Check for an intentional variant before matching the repeated component.',
+  ),
   'weakHierarchy': (
     'Weak heading emphasis',
     'Compare the header with the app’s other section titles. Check whether color or whitespace already distinguishes it.',
@@ -274,6 +284,7 @@ const _compositionAdvice = {
       'Reuse the app’s heading TextTheme role. Check inherited styles and text scaling.',
 };
 const _advisory = {
+  'peerDrift',
   'weakHierarchy',
   'unevenGaps',
   'readingOrderJumps',
@@ -418,10 +429,10 @@ String? _location(String? text) => text == null
 
 /// At most one audit, one batch visibility check and eight inspections. All
 /// measurements belong to this invocation, including after a hot reload.
-Future<_Json> visualReview(_Json spec, _Call call) async {
+Future<_Json> visualReview(_Json spec, _Call call, {bool learn = false}) async {
   validateVisualReview(spec);
   final review = _Review(call);
-  await review.audit(spec);
+  await review.audit(spec, learn);
   if (spec['pairs'] case final List pairs) {
     if (review.restored) await review.compare(pairs.cast<Map>());
   }
@@ -435,12 +446,14 @@ class _Review {
   final comparisons = <_Json>[];
   final summary = <String, dynamic>{};
   bool restored = false;
+  List? samples;
   _Review(this.call);
 
   _Json result() => {
     'passed': findings.every((item) => item['severity'] == 'advisory'),
     'incomplete': findings.any((item) => item['severity'] == 'incomplete'),
     'audit': summary,
+    'samples': ?samples,
     'comparisons': comparisons,
     'findings': findings,
     'artifacts': artifacts,
@@ -489,10 +502,11 @@ class _Review {
     return reply;
   }
 
-  Future<void> audit(_Json spec) async {
+  Future<void> audit(_Json spec, bool learn) async {
     final expected = (spec['viewports'] as List?)?.length ?? 1;
     final reply = await request('audit_screen_health', {
       'designQuality': true,
+      if (learn) 'conventions': true,
       for (final name in ['designSpec', 'preview', 'viewports'])
         if (spec.containsKey(name)) name: spec[name],
     });
@@ -504,6 +518,7 @@ class _Review {
       );
       return;
     }
+    if (learn && facts['conventions'] is List) samples = facts['conventions'];
     restored = reply['ok'] == true && facts['restored'] == true;
     final counts = facts['findings'];
     summary.addAll({

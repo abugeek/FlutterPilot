@@ -1,0 +1,35 @@
+{
+  "id": "learn-length",
+  "brief": "Match the usual spacing of conversion rows and keep the correct conversion.",
+  "focus": "lib/pages/conversion_page.dart",
+  "cases": [
+    {
+      "name": "Convert 1500 meters to kilometers",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "LENGTH.meters",
+            "text": "1500"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "LENGTH.kilometers",
+            "text": "1.5",
+            "exact": true
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "learn": "enforce",
+    "preview": true,
+    "viewports": [
+      "390x810",
+      "1180x800"
+    ]
+  }
+}

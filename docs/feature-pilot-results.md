@@ -158,6 +158,72 @@ The nearest-rank p95 is sample 29 of 30. Response bytes are UTF-8 after
 compact JSON serialization in PowerShell. They are not model token counts.
 Neither the emulator nor this short run establishes release performance.
 
+## Learning the grid from a running screen
+
+The [learning plan](fixtures/length-learn.json) uses the diagnostic Windows
+build on Length. It contains no style values, control pairs or manual
+geometry rules. In a separate scripted trial the builder changed every
+conversion row's horizontal padding from 15 dp to 20 dp. A 4 dp grid check
+alone favors the new value. The conversion assertion still passed.
+
+The pre-edit sample established six patterns across two viewports. It saw
+`[15,8,15,8]` on seven rows at 390×810 and sixteen at 1180×800. The first
+verification reported `[20,8,20,8]` at `lib/utils/utils_widgets.dart:99:12`
+in both layouts. The scripted adapter required the expected and measured
+values and source before restoring the original inset. The second attempt
+matched all six patterns and restored the original source digest. The run
+took 5.087 seconds including both passes. No model was asked to invent or
+select the repair.
+
+### Windows resize timings
+
+We ran `audit_screen_health` with `conventions` and `preview` enabled at
+390×810 and 1180×800 on the same running debug app. Each batch discarded
+one warm-up, then kept ten consecutive calls. Each call captured two PNGs
+and verified restoration to 1264×681. These are sequential local batches.
+
+| Windows resize path | Median session time | Median including CLI |
+| --- | ---: | ---: |
+| PowerShell on each resize | 2,218.5 ms | 2,240 ms |
+| Native resize and earlier polling | 1,061.5 ms | 1,081 ms |
+
+To repeat the audit, open Length in a warm debug session. Call
+`get_app_summary` to confirm the app, then pass these arguments to
+`audit_screen_health` through the same session each time.
+
+```json
+{"viewports":["390x810","1180x800"],"preview":true,"conventions":true}
+```
+
+The session timings in collection order were as follows, in milliseconds.
+
+| Path | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PowerShell | 2228 | 2189 | 2269 | 2668 | 2206 | 2220 | 2217 | 2201 | 2222 | 2177 |
+| Native | 1076 | 1049 | 1070 | 1094 | 1089 | 1053 | 1070 | 1052 | 1046 | 1050 |
+
+The median for this operation improved by **2.09×**. All ten pairs produced
+equal style profiles. Nine pairs had identical finding counts. One earlier
+PowerShell run reported a 1 px clip on the floating Clear button. We moved
+layout sampling after the existing animation wait. No repeat showed that
+clip. Up to 14 RGB pixels differed between corresponding previews. Neither
+pixel identity nor equivalent behavior on other platforms is established.
+
+The Windows server tries the visible resizable window of the target process
+and checks the viewport reported by Flutter. The prior path remains available
+for minimized, maximized and unsupported windows. The implementation accounts
+for [DPI virtualization](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowrect)
+and uses [asynchronous window positioning](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowpos).
+
+### Checks on other layouts
+
+One Streak warning was an intentional heavier selected tab. After separating
+selected and disabled states the extra warning disappeared. At 390×810 and
+1100×800 the bounded sample yielded five and two consistent patterns in
+Streak, and one and three in Notive. The narrow Notive pattern was a fill
+color only. An enforced run cannot use that alone as a layout reference.
+The earlier accessibility and overflow findings remained visible.
+
 ## Other live checks
 
 * In a separate test with **scripted** local adapters on ConverterNOW, the

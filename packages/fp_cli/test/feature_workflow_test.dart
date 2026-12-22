@@ -107,6 +107,99 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  test('enforcement stops before edits on unavailable baseline', () async {
+    final runner = FeatureWorkflow(
+      store,
+      app.request,
+      team: FakeTeam((_, _) => fail('No edit without measurements')),
+      apply: true,
+      implement: true,
+    );
+    final result = await runner.run(
+      FeaturePlan({
+        ...plan().data,
+        'visual': {'learn': 'enforce'},
+      }),
+    );
+    expect(result['status'], 'incomplete');
+    expect(result['reason'], contains('style samples'));
+    expect(app.log.single['learn'], isTrue);
+    expect(source.readAsStringSync(), 'void main() {}');
+  });
+
+  test(
+    'implementation uses the same learned pattern across a repair',
+    () async {
+      app.ok = true;
+      var attempt = 0;
+      List<FeatureJson> samples(String value) => [
+        {
+          'viewport': '390x810',
+          'truncated': false,
+          'rows': [
+            {
+              'role': 'List/Item/Text (dark ltr 16.00)',
+              'property': 'type',
+              'value': value,
+              'count': 5,
+              'source': 'lib/main.dart:1:1',
+            },
+          ],
+        },
+      ];
+      Future<FeatureJson> worker(FeatureJson message) async {
+        expect(message['learn'], true);
+        final response = await app.request(message);
+        final result = response['result'];
+        if (message['prepare'] == true) {
+          result['samples'] = samples('15sp/500');
+        } else {
+          result['visual'] = <String, dynamic>{
+            'passed': true,
+            'findings': [],
+            'samples': samples(++attempt == 1 ? '20sp/400' : '15sp/500'),
+          };
+        }
+        return response;
+      }
+
+      final team = FakeTeam((role, request) {
+        expect(
+          request['designBaseline']['patterns'].single['value'],
+          '15sp/500',
+        );
+        if (request['phase'] == 'repair') {
+          final review = request['evidence']['evidence']['visual'];
+          expect(review['findings'].single['actual'], '20sp/400');
+          expect(review.containsKey('samples'), false);
+          return {
+            'edits': [edit('changed', 'fixed')],
+          };
+        }
+        return {
+          'edits': [edit('main', 'changed')],
+        };
+      });
+      final result =
+          await FeatureWorkflow(
+            store,
+            worker,
+            team: team,
+            apply: true,
+            implement: true,
+          ).run(
+            FeaturePlan({
+              ...plan().data,
+              'visual': {'learn': 'enforce'},
+            }),
+          );
+      expect(result['status'], 'passed', reason: jsonEncode(result));
+      expect(attempt, 2);
+      expect(app.log.where((m) => m['prepare'] == true), hasLength(1));
+      expect(source.readAsStringSync(), 'void fixed() {}');
+    },
+  );
+
   test('rejects an invalid plan before modifying any files', () {
     for (final bad in [
       {...plan().data, 'shell': 'hello'},

@@ -2586,8 +2586,12 @@ extension _WidgetExtensions on FlutterPilot {
       parameters,
     ) async {
       final designQuality = parameters['designQuality'] == 'true';
+      // The contrast pass waits for resize animations. Read geometry and
+      // component styles afterwards so moving controls aren't sampled early.
+      final a11y = await AccessibilityAuditor.audit();
       final auditReport = UiHealthAuditor.audit(
         designQuality: designQuality,
+        conventions: parameters['conventions'] == 'true',
         designSpec: parameters['designSpec'] == null
             ? const {}
             : jsonDecode(parameters['designSpec']!) as Map<String, dynamic>,
@@ -2596,7 +2600,6 @@ extension _WidgetExtensions on FlutterPilot {
         auditReport['frames'] = FrameBudgetProfiler.getProfile();
         auditReport['build'] = kProfileMode ? 'profile' : 'debug';
       }
-      final a11y = await AccessibilityAuditor.audit();
       auditReport.addAll(a11y);
       auditReport['isHealthy'] =
           auditReport['isHealthy'] == true &&

@@ -375,6 +375,7 @@ Future<FeatureJson> restartFeature(
   required String instance,
   required String device,
   required String restartDevice,
+  bool learn = false,
 }) async {
   FeatureJson gap(String reason) => {
     'passed': false,
@@ -415,6 +416,7 @@ Future<FeatureJson> restartFeature(
     tools: tools,
     project: project,
     expectedInstance: next,
+    learn: learn,
     expectedDevice: restartDevice,
   );
   return {...result, 'previousInstance': instance, 'restarted': true};
@@ -428,6 +430,7 @@ Future<FeatureJson> probeFeature(
   required Future<Set<String>> Function() tools,
   required FeatureJson Function(McpAnswer answer) project,
   bool prepare = false,
+  bool learn = false,
   bool reload = false,
   String? projectRoot,
   String? expectedInstance,
@@ -572,6 +575,21 @@ Future<FeatureJson> probeFeature(
         'Open the intended screen first. For new controls, use case steps and assertions instead of references.',
       );
     }
+    if (learn) {
+      // Only a run can request this. Preflight never resizes the app.
+      // Existing issues don't invalidate a reference, missing coverage does.
+      final sample = await visualReview(
+        {'viewports': ?plan.visual['viewports']},
+        (name, args) async => project(await call(name, args)),
+        learn: true,
+      );
+      if (sample['incomplete'] == true) {
+        return gap(
+          'Reference audit incomplete. Check the original window and connection before editing.',
+        );
+      }
+      output['samples'] = sample['samples'];
+    }
     return {...output, 'references': refs, 'ready': true};
   }
 
@@ -651,6 +669,7 @@ Future<FeatureJson> probeFeature(
   final review = await visualReview(
     plan.visual,
     (name, args) async => project(await call(name, args)),
+    learn: learn,
   );
   includePhaseReviews(review, phases);
   output['visual'] = review;

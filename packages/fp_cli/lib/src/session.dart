@@ -265,6 +265,7 @@ class SessionFiles {
                 final result = request['restart'] == true
                     ? await restartFeature(
                         plan,
+                        learn: request['learn'] == true,
                         call: (tool, args) => tool == 'launch_app'
                             ? mcp.call(
                                 tool,
@@ -283,6 +284,7 @@ class SessionFiles {
                         plan,
                         projectRoot: project,
                         prepare: request['prepare'] == true,
+                        learn: request['learn'] == true,
                         expectedInstance:
                             request['expectedInstance'] as String?,
                         expectedDevice: request['expectedDevice'] as String?,

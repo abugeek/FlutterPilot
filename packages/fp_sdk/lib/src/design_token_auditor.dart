@@ -2,6 +2,7 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter/rendering.dart';
 
 import 'composition_auditor.dart';
+import 'design_conventions.dart';
 import 'hit_test_utils.dart';
 import 'source_locator.dart';
 
@@ -9,7 +10,10 @@ import 'source_locator.dart';
 /// layout pass so the design review and the layout findings share a frame.
 /// A match only means a value agrees with a token, never how it was written.
 class DesignTokenAuditor {
-  DesignTokenAuditor({this.spec = const {}});
+  DesignTokenAuditor({this.spec = const {}, this.includeSamples = false});
+
+  final bool includeSamples;
+  final _conventions = DesignConventions();
 
   final Map<String, dynamic> spec;
   late final _composition = CompositionAuditor(
@@ -93,6 +97,9 @@ class DesignTokenAuditor {
 
     void spacing(String property, double? v) {
       if (v == null || !v.isFinite || v <= 0) return;
+      if (property != 'padding' && property != 'margin') {
+        _conventions.record(element, property, '${_number(v)}dp');
+      }
       final label = _number(v);
       if (observeValue('spacing', property, v, label) || v % 4 == 0) return;
       final location = at();
@@ -108,6 +115,10 @@ class DesignTokenAuditor {
         },
       );
       row['count'] = (row['count'] as int) + 1;
+      if (row['count'] == 3) {
+        row['details'] =
+            '$property $label repeats here. Check the local spacing scale before changing it.';
+      }
     }
 
     void insets(String property, EdgeInsetsGeometry? geometry) {
@@ -115,7 +126,15 @@ class DesignTokenAuditor {
       final e = geometry.resolve(
         Directionality.maybeOf(element) ?? TextDirection.ltr,
       );
-      for (final v in {e.left, e.top, e.right, e.bottom}) {
+      final edges = [e.left, e.top, e.right, e.bottom];
+      if (edges.every((v) => v.isFinite)) {
+        _conventions.record(
+          element,
+          property,
+          '[${edges.map(_number).join(",")}]',
+        );
+      }
+      for (final v in edges.toSet()) {
         spacing(property, v);
       }
     }
@@ -124,6 +143,13 @@ class DesignTokenAuditor {
       if (c == null || c.a == 0) return;
       _checked++;
       final hex = _hex(c);
+      if (widget is! Text) {
+        _conventions.record(
+          element,
+          property == 'fill' ? 'fill' : 'color',
+          hex,
+        );
+      }
       if (observeValue('colors', property, hex, hex)) return;
       final scheme = Theme.of(element).colorScheme;
       if (_tokenFor(c, scheme) != null) return;
@@ -144,6 +170,11 @@ class DesignTokenAuditor {
         Directionality.maybeOf(element) ?? TextDirection.ltr,
       );
       final corners = {r.topLeft, r.topRight, r.bottomLeft, r.bottomRight};
+      if (corners.length == 1 &&
+          corners.first.x == corners.first.y &&
+          corners.first.x.isFinite) {
+        _conventions.record(element, 'radius', '${_number(corners.first.x)}dp');
+      }
       for (final v in {
         for (final c in corners) ...[c.x, c.y],
       }) {
@@ -183,6 +214,17 @@ class DesignTokenAuditor {
           if (size != null && size.isFinite && size > 0) {
             _sizes.add(size);
             final weight = style?.fontWeight?.value;
+            final span = paragraph.text;
+            if (span is TextSpan && (span.children?.isEmpty ?? true)) {
+              _conventions.record(
+                element,
+                'type',
+                '${_number(size)}sp/${weight ?? 400}',
+              );
+              if (style?.color case final color?) {
+                _conventions.record(element, 'color', _hex(color));
+              }
+            }
             observeValue(
               'fontSizes',
               'type',
@@ -307,6 +349,7 @@ class DesignTokenAuditor {
 
     return {
       ..._composition.result(),
+      ..._conventions.result(includeSamples: includeSamples),
       'checked': _checked,
       'coveredText': _coveredText(),
       'unthemedColors': _colors,

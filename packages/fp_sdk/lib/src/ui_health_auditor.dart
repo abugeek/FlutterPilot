@@ -38,6 +38,7 @@ class UiHealthAuditor {
   /// The list must come from this frame, before yielding to the event loop.
   static Map<String, dynamic> audit({
     bool designQuality = false,
+    bool conventions = false,
     Map<String, dynamic> designSpec = const {},
     List<Map<String, dynamic>>? interactiveElements,
   }) {
@@ -45,7 +46,9 @@ class UiHealthAuditor {
     final overflows = <Map<String, dynamic>>[];
     final cramped = <Map<String, dynamic>>[];
     final clipped = <Map<String, dynamic>>[];
-    final design = designQuality ? DesignTokenAuditor(spec: designSpec) : null;
+    final design = designQuality
+        ? DesignTokenAuditor(spec: designSpec, includeSamples: conventions)
+        : null;
     final seenFlexes = <RenderFlex>{};
     final seenViewports = <RenderViewportBase>{};
     final seenParagraphs = <RenderParagraph>{};

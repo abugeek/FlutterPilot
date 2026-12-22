@@ -19,13 +19,17 @@ ROLES = {
         "Propose 1-24 small literal Dart replacements under lib/ in existing "
         "directories. Match each before exactly once including indentation and "
         "line endings, or use null for a new file. Reuse the project's components, "
-        "state and localization. Use controls to match the required keys, placing "
+        "state and localization. Use designBaseline patterns from the same "
+        "component and viewport. Check styleDrift against its reference source "
+        "before changing a shared token. Use controls to match the required keys, placing "
         "asserted keys directly on the associated Text or field. Preserve unrelated code. Resolve the observed "
         "failure without weakening verification. Do not modify files yourself."
     ),
     "design": (
         "Review visual hierarchy, existing component conventions, responsive "
-        "spacing, text, contrast and interaction states. Distinguish measurements "
+        "spacing, text, contrast and interaction states. Prefer the measured "
+        "designBaseline to generic grid hints. Check intentional selected states "
+        "and changes in layout before rejecting drift. Distinguish measurements "
         "from visual judgments. Only claim to see images attached to this request."
     ),
     "testing": (

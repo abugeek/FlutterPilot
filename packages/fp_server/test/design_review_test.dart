@@ -5,6 +5,85 @@ import 'package:mcp_dart/mcp_dart.dart' show TextContent;
 import 'package:test/test.dart';
 
 void main() {
+  test('captures only bounded component measurements and app locations', () {
+    const row = {
+      'role': 'List/Item/Padding (dark ltr 16.00)',
+      'property': 'padding',
+      'value': '[15,8,15,8]',
+      'count': 7,
+      'source': 'lib/foo.dart:19:1',
+      'key': 'secret',
+      'text': 'private',
+    };
+    Map sample(List rows) => {
+      'window': '390x810 @1.0x',
+      'conventions': {'truncated': false, 'rows': rows},
+    };
+    final result = conventionSample(sample([row]))!;
+    expect(result['viewport'], '390x810');
+    expect(conventionSummary(result), contains('padding [15,8,15,8] ×7'));
+    expect(
+      conventionSummary(
+        conventionSample(
+          sample([
+            row,
+            {...row, 'value': '[8,8,8,8]'},
+          ]),
+        )!,
+      ),
+      contains('No consistent group'),
+    );
+    expect(
+      conventionSummary({...result, 'truncated': true}),
+      contains('Incomplete'),
+    );
+    expect(result['rows'].single, {
+      'role': row['role'],
+      'property': 'padding',
+      'value': '[15,8,15,8]',
+      'count': 7,
+      'source': 'lib/foo.dart:19:1',
+    });
+    expect(
+      conventionSample(
+        sample([
+          {...row, 'source': '/tmp/private.dart:9:1'},
+        ]),
+      )!['rows'].single,
+      isNot(contains('source')),
+    );
+    expect(conventionSample(sample(List.filled(49, row))), isNull);
+    for (final invalid in [
+      {'count': 0},
+      {'role': 'a\nb'},
+      {'property': 'text'},
+      {'value': 'secret'},
+    ]) {
+      expect(
+        conventionSample(
+          sample([
+            {...row, ...invalid},
+          ]),
+        ),
+        isNull,
+      );
+    }
+    final verdict = auditVerdict(
+      requested: 0,
+      visited: 0,
+      audited: 1,
+      failed: 0,
+      skipped: 0,
+      findings: {'peerDrift': 1},
+      restored: true,
+      incomplete: false,
+      loading: false,
+      conventions: [result],
+    );
+    expect(structuredProblems('audit_screen_health', verdict), isEmpty);
+    expect(verdict['findings']['peerDrift'], 1);
+  });
+
   test('scope applies to both evidence and missing-key checks', () {
     final spec = parseDesignSpec({
       'composition': [

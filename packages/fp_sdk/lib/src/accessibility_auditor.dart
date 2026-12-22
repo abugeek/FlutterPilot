@@ -38,8 +38,8 @@ class AccessibilityAuditor {
 
   static Future<Map<String, dynamic>> audit() async {
     final root = await _semanticsRoot();
-    final nodes = root == null ? const <_Node>[] : _inTraversalOrder(root);
     final contrast = await _lowContrast();
+    final nodes = root == null ? const <_Node>[] : _inTraversalOrder(root);
     return {
       'unlabeled': _unlabeled(nodes),
       'lowContrast': contrast.issues,

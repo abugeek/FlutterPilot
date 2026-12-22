@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'feature_agents.dart';
 import 'feature_probe.dart';
 import 'feature_store.dart';
+import 'learned_design.dart';
 import 'project_intelligence.dart';
 
 typedef FeatureRequest = Future<FeatureJson> Function(FeatureJson message);
@@ -56,6 +57,12 @@ class FeatureWorkflow {
       );
     }
 
+    final learning = plan.visual['learn'] ?? (implement ? 'suggest' : 'off');
+    if (learning != 'off' && plan.data['performance'] != null) {
+      throw const FormatException(
+        'Learn visual conventions in a debug run separate from profiling.',
+      );
+    }
     final root = store.root;
     final run = store.startId();
     final timer = Stopwatch()..start();
@@ -84,6 +91,7 @@ class FeatureWorkflow {
     }) async {
       final reply = await request({
         'action': 'feature',
+        if (learning != 'off') 'learn': true,
         if (restartDevice != null) ...{
           'restart': true,
           'restartDevice': restartDevice,
@@ -140,6 +148,20 @@ class FeatureWorkflow {
           'Missing app identity. Rebuild the server and restart the session.',
         );
       }
+      final baseline = learning == 'off'
+          ? null
+          : LearnedDesign(
+              prepared['samples'],
+              enforce: learning == 'enforce',
+              viewCount: (plan.visual['viewports'] as List?)?.length ?? 1,
+              spec: plan.visual['designSpec'],
+            );
+      if (baseline != null) {
+        output['designBaseline'] = baseline.summary;
+        if (baseline.enforce && baseline.unavailable != null) {
+          throw StateError(baseline.unavailable!);
+        }
+      }
       output['app'] = prepared['app'];
       final roleInput = {
         'id': plan.id,
@@ -150,6 +172,7 @@ class FeatureWorkflow {
         if (restart)
           'persistence': [for (final c in plan.data['afterRestart']) c['name']],
         'visual': plan.visual,
+        'designBaseline': ?baseline?.summary,
         'performance': ?plan.data['performance'],
         'app': prepared['app'],
         'references': prepared['references'],
@@ -197,6 +220,7 @@ class FeatureWorkflow {
             evidence['reason'] ?? 'The app changed during review.',
           );
         }
+        if (evidence['incomplete'] == false) baseline?.compare(evidence);
         skipRollbackReload = evidence['incomplete'] != false;
         attempt['evidence'] = evidence;
         verifySources();
@@ -222,6 +246,7 @@ class FeatureWorkflow {
           skipRollbackReload = true;
           final timer = Stopwatch()..start();
           final fresh = await probe(restartDevice: restartDevice as String);
+          if (fresh['incomplete'] == false) baseline?.compare(fresh);
           evidence['restart'] = {
             ...fresh,
             'elapsedMs': timer.elapsedMilliseconds,

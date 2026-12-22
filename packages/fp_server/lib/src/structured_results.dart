@@ -358,6 +358,25 @@ final structuredContracts = <String, StructuredSpec>{
     'status': _opt(StructuredSpec.string(oneOf: {'ok', 'unavailable'})),
   }),
   'audit_screen_health': StructuredSpec.object({
+    'conventions': _opt(
+      StructuredSpec.list(
+        StructuredSpec.object({
+          'viewport': _req(StructuredSpec.string()),
+          'truncated': _req(StructuredSpec.boolean()),
+          'omitted': _opt(StructuredSpec.integer()),
+          'rows': _req(
+            StructuredSpec.list(
+              StructuredSpec.object({
+                for (final name in ['role', 'property', 'value'])
+                  name: _req(StructuredSpec.string()),
+                'count': _req(StructuredSpec.integer()),
+                'source': _opt(StructuredSpec.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+    ),
     'composition': _opt(
       StructuredSpec.list(
         StructuredSpec.object({
@@ -907,6 +926,7 @@ const _extraAuditCounts = [
   'compositionErrors',
   'unevenGaps',
   'weakHierarchy',
+  'peerDrift',
 ];
 
 /// `audit_screen_health`'s structured result: how much of the requested sweep
@@ -933,7 +953,9 @@ Map<String, dynamic> auditVerdict({
   String? status,
   String? reason,
   List<Map<String, dynamic>>? composition,
+  List<Map<String, dynamic>>? conventions,
 }) => {
+  if (conventions != null && conventions.isNotEmpty) 'conventions': conventions,
   if (composition != null && composition.isNotEmpty) 'composition': composition,
   'requested': requested,
   'visited': visited,

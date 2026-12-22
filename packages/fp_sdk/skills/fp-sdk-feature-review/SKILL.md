@@ -13,18 +13,17 @@ Use the connected app's actual keys and labels in place of the examples.
 
 ## Building a feature
 
-Start with the user task and an observable outcome. Inspect a related screen with
-`audit_screen_health(designQuality: true, preview: true)`. Reuse the app's theme
-and components. Plan spacing, hierarchy, color and the primary action.
-Check approved scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
-Use `designSpec.composition` for required relationships between visible keys,
-e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope a rule with
-`at` when it only applies to one requested viewport. Review suggested gaps
-and heading roles against the app before changing them.
-Use `hot_reload(review: true)` after edits or add `review: true` to
-`execute_action_chain` for a screenshot and audit. Inspect narrow widths,
-large text and failure states. Assert the outcome, fix and repeat. Use
-`profile_action` in profile mode to verify timing.
+Define an observable outcome. On a related screen run
+`audit_screen_health(conventions: true, preview: true)` for repeated styles
+and sources. Reuse the theme and components in matching states.
+Check scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+Use `designSpec.composition` for relationships between visible keys,
+e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
+viewport with `at`. Review gap and heading suggestions before editing.
+Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
+for a screenshot and audit. Check narrow widths, large text and failure
+states. Assert the outcome, fix and repeat. Verify timing with
+`profile_action` in profile mode.
 
 ## Run a feature plan from the shell
 
@@ -52,6 +51,20 @@ implementation, surrounding padding, text style and fill. On older servers
 use `inspect_widget(key: "Edit profile", style: true)`. Trace those values to
 the shared component, theme or spacing tokens before adding a new style.
 Include the app's disabled, loading and error behavior where applicable.
+
+## Learn from the starting screen
+
+Open a representative screen before `fp feature run`. With `--implement`,
+the builder sees `designBaseline` by default. The runner compares repeated
+styles at each requested width and keeps the original reference for repairs.
+Look at `styleDrift` findings for the actual value, peer value and locations.
+Prefer the app’s repeated spacing over generic grid hints. Confirm the role
+and state match. Color differences alone are advisory.
+
+Use `"visual":{"learn":"suggest"}` for a review without implementation.
+Choose `"enforce"` only when the same components must retain their styles
+through the final check and any restart. Missing measurements then block a
+pass. Choose `"off"` to skip the extra reference audit.
 
 ## Check the layout while the viewport is active
 

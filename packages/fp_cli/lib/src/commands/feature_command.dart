@@ -287,6 +287,7 @@ class FeatureCommand extends Command<void> {
           'report': result['report'],
           'reason': ?result['reason'],
           'stage': result['lastStage'],
+          'learning': ?evidence?['visual']?['learning'],
           'needsInspection': ?result['needsInspection'],
           'rollback': ?result['rollback'],
           'casesPassed': ?evidence?['cases']?['completed'],
