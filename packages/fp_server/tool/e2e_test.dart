@@ -722,7 +722,7 @@ Future<void> main(List<String> args) async {
         await check(
           'audit captures and restores $condition',
           'audit_screen_health',
-          {'condition': condition, 'preview': true},
+          {'condition': condition, 'preview': true, 'anchor': 'taskStatus'},
           [
             '$condition verified',
             if (condition == 'largeText') 'scale 2',
@@ -734,6 +734,12 @@ Future<void> main(List<String> args) async {
           true,
         );
       }
+      await check(
+        'a missing screen anchor prevents a verified layout',
+        'audit_screen_health',
+        {'condition': 'current', 'anchor': 'noSuchCheckpoint'},
+        ['Review incomplete', 'Screen anchor missing'],
+      );
       await check(
         'fieldPair reports the wrong widget roles as incomplete',
         'audit_screen_health',

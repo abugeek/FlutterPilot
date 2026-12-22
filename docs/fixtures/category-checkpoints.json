@@ -1,0 +1,76 @@
+{
+  "id": "category-checkpoints",
+  "brief": "Open the first category, verify that 1500 meters equals 1.5 kilometers and check captions across the flow.",
+  "cases": [
+    {
+      "name": "Categories",
+      "steps": [
+        {
+          "tool": "navigate_to",
+          "arguments": {
+            "route": "/conversions"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-0"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Length",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "gridtile-0"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "LENGTH.meters"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Convert 1500 meters",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "LENGTH.meters",
+            "text": "1500"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "LENGTH.kilometers",
+            "text": "1.5",
+            "exact": true
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "checkpoints": true,
+    "viewports": [
+      "390x810",
+      "1180x800"
+    ],
+    "states": [
+      "largeText"
+    ],
+    "preview": true,
+    "failOn": [
+      "textHeight",
+      "narrowText"
+    ]
+  },
+  "focus": "lib/pages/initial_page.dart"
+}

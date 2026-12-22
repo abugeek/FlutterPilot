@@ -1475,18 +1475,16 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'audit_screen_health',
-      description: 'Audit layout, accessibility and design across screens.',
+      description: 'Audit layout, accessibility and design.',
       inputSchema: ToolInputSchema(
         properties: {
-          'routes': JsonSchema.array(
-            items: JsonSchema.string(),
-            description: 'Routes to sweep.',
-          ),
+          'routes': JsonSchema.array(items: JsonSchema.string()),
           'category': JsonSchema.string(
             enumValues: ['all', 'overflow', 'a11y', 'contrast', 'tokens'],
           ),
-          'query': JsonSchema.string(
-            description: 'Filter by widget, key, file, or text.',
+          'query': JsonSchema.string(description: 'Widget, key, file or text.'),
+          'anchor': JsonSchema.string(
+            description: 'Unique visible key or exact label during condition.',
           ),
           'condition': JsonSchema.string(
             enumValues: [
@@ -1497,13 +1495,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             ],
           ),
           'conventions': JsonSchema.boolean(
-            description: 'Visible style samples by component.',
+            description: 'Style samples by component.',
           ),
           'designQuality': JsonSchema.boolean(
-            description: 'Spacing, type, palette, radii and frames.',
+            description: 'Spacing, type, colors, radii, frames.',
           ),
           'designSpec': JsonSchema.object(
-            description: 'Allowed values (#RRGGBB or #AARRGGBB).',
+            description: 'Tokens (#RRGGBB or #AARRGGBB).',
             properties: {
               for (final name in ['spacing', 'fontSizes', 'radii'])
                 name: JsonSchema.array(items: JsonSchema.number()),
@@ -1539,7 +1537,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             },
           ),
           'preview': JsonSchema.boolean(
-            description: 'Screenshot here or at up to 4 sizes.',
+            description: 'Screenshots at up to 4 sizes.',
           ),
           'breakpoints': JsonSchema.object(
             description:
@@ -1547,14 +1545,12 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           ),
           'viewports': JsonSchema.array(
             items: JsonSchema.string(),
-            description: 'Viewports (phone, tablet, desktop, WxH).',
+            description: 'phone, tablet, desktop or WxH.',
           ),
           'keyboardInset': JsonSchema.number(
-            description: 'Keyboard height in dp to test and restore.',
+            description: 'Simulate keyboard height in dp.',
           ),
-          'restore': JsonSchema.boolean(
-            description: 'Restore state (default true).',
-          ),
+          'restore': JsonSchema.boolean(description: 'Default true.'),
         },
       ),
       callback: (p, e) async {
@@ -1636,6 +1632,17 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             'Use a condition on the current screen with restoration. keyboardOpen requires a real keyboard without resizing.',
           );
         }
+        final anchor = p['anchor'];
+        if (p.containsKey('anchor') &&
+            (condition == null ||
+                anchor is! String ||
+                anchor.trim().isEmpty ||
+                anchor.length > 200 ||
+                RegExp(r'[\x00-\x1f]').hasMatch(anchor))) {
+          return invalid(
+            'Use a condition and a visible anchor of 1–200 characters.',
+          );
+        }
         final conditions = <Map<String, dynamic>>[];
         var conditionRestored = true;
         final composition = <Map<String, dynamic>>[];
@@ -1701,6 +1708,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           );
         }
         final auditParams = {
+          'anchor': ?anchor as String?,
           'condition': ?condition,
           if (condition != null && preview) 'conditionPreview': 'true',
           if (designQuality) 'designQuality': 'true',
@@ -1722,6 +1730,12 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 '$label: unverified $condition. Check keyboard, text scaling and SDK version.',
               );
               return;
+            }
+            if (anchor != null && proof['anchorVisible'] != true) {
+              final reason = proof['anchorVisible'] == false
+                  ? 'Screen anchor missing or ambiguous'
+                  : 'Screen anchor unverified. Update fp_sdk';
+              gaps.add('$label: $reason during $condition.');
             }
             conditions.add(proof);
             if (!preview) return;
@@ -2737,7 +2751,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final body = report(data, sweep: false);
           await addPreview('Screen', data);
           final state = conditions.firstOrNull;
-          final banner = state != null
+          final banner =
+              state != null &&
+                  (anchor == null || state['anchorVisible'] == true)
               ? "$condition verified · scale ${state['scale']} · inset ${state['inset']}dp · restored.\n"
               : condition != null
               ? '${gaps.join(" ")}\n'
@@ -2745,7 +2761,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           return CallToolResult(
             content: [
               TextContent(
-                text: condition != null && state == null
+                text:
+                    condition != null &&
+                        (state == null ||
+                            (anchor != null && state['anchorVisible'] != true))
                     ? 'Review incomplete. ${banner.trim()}'
                     : '$banner$body',
               ),

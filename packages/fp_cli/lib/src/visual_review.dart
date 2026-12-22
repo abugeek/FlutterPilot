@@ -111,10 +111,22 @@ void validateVisualReview(_Json spec) {
         'pairs',
         'learn',
         'states',
+        'failOn',
       }.contains,
     ),
-    'Visual review accepts preview, viewports, designSpec, pairs, learn and states.',
+    'Visual review accepts preview, viewports, designSpec, pairs, learn, states and failOn.',
   );
+  if (spec.containsKey('failOn')) {
+    final kinds = spec['failOn'];
+    _require(
+      kinds is List &&
+          kinds.isNotEmpty &&
+          kinds.length <= _advisory.length &&
+          kinds.toSet().length == kinds.length &&
+          kinds.every(_advisory.contains),
+      'Use distinct advisory names for visual.failOn. Choose from ${_advisory.join(", ")}.',
+    );
+  }
   if (spec.containsKey('learn')) {
     _require(
       const {'off', 'suggest', 'enforce'}.contains(spec['learn']),
@@ -381,7 +393,7 @@ bool _validCounts(Map counts, {bool design = false}) =>
 
 /// A clean screen after fixture cleanup must never erase an issue seen in
 /// a transient state (e.g. a dialog with the keyboard open).
-void includePhaseReviews(_Json review, List phases) {
+void includePhaseReviews(_Json review, List phases, {List failOn = const []}) {
   final findings = review['findings'] as List;
   for (final phase in phases) {
     final audit = phase['review'];
@@ -402,7 +414,7 @@ void includePhaseReviews(_Json review, List phases) {
     }
     for (final MapEntry(:key, :value) in counts.entries) {
       if (value == 0) continue;
-      final advisory = _advisory.contains(key);
+      final advisory = _advisory.contains(key) && !failOn.contains(key);
       if (!advisory) review['passed'] = false;
       findings.add({
         'phase': phase['name'],
@@ -497,9 +509,16 @@ String? _location(String? text) => text == null
 
 /// One audit per condition, one batch visibility check and up to eight inspections. All
 /// measurements belong to this invocation, including after a hot reload.
-Future<_Json> visualReview(_Json spec, _Call call, {bool learn = false}) async {
+Future<_Json> visualReview(
+  _Json spec,
+  _Call call, {
+  bool learn = false,
+  String? anchor,
+}) async {
   validateVisualReview(spec);
-  if (spec.containsKey('states')) return _reviewStates(spec, call, learn);
+  if (spec.containsKey('states') || anchor != null) {
+    return _reviewStates(spec, call, learn, anchor: anchor);
+  }
   final review = _Review(call);
   await review.audit(spec, learn);
   if (spec['pairs'] case final List pairs) {
@@ -571,11 +590,17 @@ class _Review {
     return reply;
   }
 
-  Future<void> audit(_Json spec, bool learn, {String? condition}) async {
+  Future<void> audit(
+    _Json spec,
+    bool learn, {
+    String? condition,
+    String? anchor,
+  }) async {
     final expected = (spec['viewports'] as List?)?.length ?? 1;
     final reply = await request('audit_screen_health', {
       'designQuality': true,
       'condition': ?condition,
+      'anchor': ?anchor,
       if (learn) 'conventions': true,
       for (final name in ['designSpec', 'preview', 'viewports'])
         if (spec.containsKey(name)) name: spec[name],
@@ -593,6 +618,7 @@ class _Review {
         facts['conditions'],
         condition,
         spec['viewports'] as List?,
+        anchored: anchor != null,
       );
       if (measurements == null) {
         missing(
@@ -601,6 +627,19 @@ class _Review {
         );
       } else {
         summary['conditions'] = measurements;
+        if (anchor != null) {
+          for (final sample in measurements) {
+            if (sample['anchorVisible'] != true) {
+              missing(
+                'anchor',
+                sample['anchorVisible'] == false
+                    ? 'The screen marker is hidden, missing or ambiguous. Check the responsive layout.'
+                    : 'The screen marker was not verified. Check the server and SDK versions.',
+                {'viewport': sample['viewport']},
+              );
+            }
+          }
+        }
       }
     }
     if (learn && facts['conventions'] is List) samples = facts['conventions'];
@@ -687,7 +726,11 @@ class _Review {
       if (value == 0 || (key == 'compositionErrors' && rules != null)) continue;
       final example = examples[key];
       findings.add({
-        'severity': _advisory.contains(key) ? 'advisory' : 'error',
+        'severity':
+            _advisory.contains(key) &&
+                !(spec['failOn'] as List? ?? const []).contains(key)
+            ? 'advisory'
+            : 'error',
         'kind': key,
         'count': value,
         'example': ?example,

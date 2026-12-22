@@ -139,8 +139,8 @@ within the session. To check disk persistence, close the app, reopen the same
 test account in a fresh process, then run a separate plan that reads the saved
 value before writing anything. The [pilot report](feature-pilot-results.md)
 shows a bug that only appeared on restart. Set `review` on a case to
-audit its temporary screen before restoring test settings. The final visual
-audit runs after cleanup. Only choose viewports the target can actually
+audit its temporary screen before restoring test settings. By default the
+final visual audit runs after cleanup. Choose viewports the target can
 render. For phone widths on Windows, resize a desktop app that permits them.
 
 * `references` takes up to four keys visible **before** editing. It collects
@@ -162,6 +162,69 @@ render. For phone widths on Windows, resize a desktop app that permits them.
 * Inspect preview IDs with `fp session artifact ID --json` in the same session.
   Run reports live under `.dart_tool/flutterpilot/features/`. They can include
   app text, errors, source locations and reviewer feedback. Keep them private.
+
+### Review each screen in a flow
+
+An editor can overflow even if the list you return to looks fine. Separate
+opening, editing, saving and returning into named cases. End each with
+an assertion on a control that identifies that screen. In the existing
+plan or criteria file, set the following visual options.
+
+```json
+{
+  "visual": {
+    "checkpoints": true,
+    "states": ["largeText"],
+    "viewports": ["390x810", "1180x800"],
+    "preview": true,
+    "failOn": ["textHeight", "narrowText"]
+  }
+}
+```
+
+To try the [ConverterNOW plan](fixtures/category-checkpoints.json), save it
+as `plan.json` in the app directory and run `fp feature preflight plan.json --json`
+followed by `fp feature run plan.json --json` in a writer session.
+Each action runs once per attempt. The host observes the resulting screen
+at each size, without resubmitting the form or replaying navigation. The
+assertion checks the value at the action's original size. A checkpoint
+checks that the same marker is visible in each measured layout. It does
+not recheck the value at every size.
+
+* `true` derives the marker from each final assertion's key, target or exact
+  label. Choose a stable unique marker. A selector that only matches part
+  of the label or one hidden below the fold is insufficient.
+* For selected cases or count assertions, give explicit markers instead.
+  `"checkpoints":{"Open editor":"titleField"}` checks this intermediate
+  case and keeps the normal final review. A retry phase is named with
+  the suffix ` (retry)`. A restart checks the matching readback cases.
+* A selected case runs before its setup is undone. The final case owns
+  visual pairs, explicit design rules and the learned style comparison.
+  Selecting it performs that review once, before cleanup. A plan without
+  checkpoints keeps the original behavior.
+* Limit the run to 12 total samples per process, including the final
+  review, and at most four per screen. Profile performance separately.
+  With no `states`, the checkpoint checks the current layout. For less
+  output set `preview` to false.
+* Measured issues allow later functional cases to run. Missing evidence,
+  an ambiguous or hidden marker, or unconfirmed restoration stops later
+  actions and still attempts cleanup. Inspect the last screen and
+  `fp feature show RUN_ID` before acknowledging an incomplete run.
+* Read the compact `checkpoints` list for each case's status and sample
+  count. Use `phase`, `state` and `viewport` to match findings and previews.
+  The saved report includes the scale, insets, marker result and restoration
+  status. An earlier error blocks success even if the final screen passes.
+* `visual.failOn` promotes selected reported advisory categories to errors.
+  Other advisory categories keep their usual severity. Examples include
+  `textHeight`, `narrowText`, `smallNavigation`, `fieldAlignment`,
+  `clippedText`, `summaryDrift`, `unevenGaps` and `weakHierarchy`. Use a
+  current debug SDK. This changes the verdict on findings the audit can
+  measure. It cannot prove the absence of all design problems.
+
+For a direct MCP call, use `audit_screen_health` with
+`{"condition":"largeText","anchor":"titleField","preview":true}`.
+Check `conditions[].anchorVisible`, `incomplete` and `restored`. No field
+means there is no proof. The marker itself is omitted from the measurement.
 
 ### Check the keyboard and large text
 

@@ -3,6 +3,8 @@ import 'fixture.dart';
 import 'smoke.dart';
 import 'visual_review.dart';
 
+part 'feature_checkpoints.dart';
+
 typedef FeatureJson = Map<String, dynamic>;
 typedef FeatureCall = Future<FeatureJson> Function(String, FeatureJson);
 
@@ -63,13 +65,12 @@ class FeaturePlan {
       }
     }
     validateFixture(fixture);
-    validateVisualReview(visual);
+    validateVisualReview(reviewSpec);
     if (visual.containsKey('states') && data['performance'] != null) {
       throw const FormatException(
         'Run visual states in debug separately from profiling.',
       );
     }
-    if (needsRestart) _validateRestart();
     for (final phase in phases) {
       final args = phase['steps'].last['arguments'] as FeatureJson;
       bool named(String key) =>
@@ -113,6 +114,17 @@ class FeaturePlan {
         );
       }
     }
+    checkpoints = _checkpointAnchors(this);
+    if (needsRestart) _validateRestart();
+  }
+
+  late final Map<String, String> checkpoints;
+  FeatureJson get reviewSpec => {...visual}..remove('checkpoints');
+  String get lastPhaseName {
+    final phase = data['cases'].last as Map;
+    return phase.containsKey('retry')
+        ? '${phase["name"]} (retry)'
+        : phase['name'] as String;
   }
 
   bool get needsRestart => data.containsKey('afterRestart');
@@ -137,15 +149,33 @@ class FeaturePlan {
 
   // The readback is a second, independently validated feature. It cannot
   // set up data again, change the assertion, or request another launch.
-  FeaturePlan get readback => FeaturePlan({
-    'id': id,
-    'brief': brief,
-    'cases': data['afterRestart'],
-    'visual': {
-      for (final k in ['preview', 'viewports', 'designSpec', 'states'])
-        if (visual.containsKey(k)) k: visual[k],
-    },
-  });
+  FeaturePlan get readback {
+    final cases = data['afterRestart'];
+    if (cases is! List) {
+      throw const FormatException('afterRestart must be a list of cases.');
+    }
+    final selected = {
+      for (final c in cases.whereType<Map>())
+        if (checkpoints.containsKey(c['name']))
+          c['name']: checkpoints[c['name']],
+    };
+    return FeaturePlan({
+      'id': id,
+      'brief': brief,
+      'cases': cases,
+      'visual': {
+        for (final k in [
+          'preview',
+          'viewports',
+          'designSpec',
+          'states',
+          'failOn',
+        ])
+          if (visual.containsKey(k)) k: visual[k],
+        if (selected.isNotEmpty) 'checkpoints': selected,
+      },
+    });
+  }
 
   void _validateRestart() {
     if (data.containsKey('performance')) {
@@ -618,8 +648,14 @@ Future<FeatureJson> probeFeature(
   // Reuse the fixture's mandatory preflight. This confirms hot reload before
   // dispatching even the first setup action, without a second summary call.
   String? blocked;
+  Future<FeatureJson> measure(String name, FeatureJson args) async =>
+      project(await call(name, args));
+  final checkpoints = plan.checkpoints.isEmpty
+      ? null
+      : _Checkpoints(plan, measure, learn);
   final execution = await runFixture(
     plan.fixture,
+    checkpoint: checkpoints?.observe,
     tools: tools,
     call: (tool, args) async {
       final answer = await call(tool, args);
@@ -639,6 +675,7 @@ Future<FeatureJson> probeFeature(
   output['cases'] = {...?cases}..remove('text');
   if (artifacts.isNotEmpty) output['artifacts'] = artifacts;
   final phases = cases?['phases'];
+  if (checkpoints != null) output['visual'] = checkpoints.merge();
   if (cases == null ||
       phases is! List ||
       phases.isEmpty ||
@@ -646,6 +683,11 @@ Future<FeatureJson> probeFeature(
       (cases['cleanupFailures'] as List).isNotEmpty) {
     return gap(
       'Unconfirmed setup, execution or cleanup. ${execution.text.takeFeature(640)}',
+    );
+  }
+  if (checkpoints?.incomplete == true) {
+    return gap(
+      'Checkpoint incomplete at ${phases.last['name']}. Check the screen marker, layout and restoration before continuing.',
     );
   }
   final passed =
@@ -671,12 +713,22 @@ Future<FeatureJson> probeFeature(
     output['performance'] = stats;
     if (stats['incomplete'] == true) return gap('Frame sample incomplete.');
   }
-  final review = await visualReview(
-    plan.visual,
-    (name, args) async => project(await call(name, args)),
-    learn: learn,
+  final FeatureJson review;
+  if (checkpoints != null && (checkpoints.finalReview != null || !passed)) {
+    review = checkpoints.merge();
+  } else {
+    final finalScreen = await visualReview(
+      plan.reviewSpec,
+      measure,
+      learn: learn,
+    );
+    review = checkpoints?.merge(finalScreen) ?? finalScreen;
+  }
+  includePhaseReviews(
+    review,
+    phases,
+    failOn: plan.visual['failOn'] as List? ?? const [],
   );
-  includePhaseReviews(review, phases);
   output['visual'] = review;
   final errors = await call('get_errors', {});
   final health = errors.structured;

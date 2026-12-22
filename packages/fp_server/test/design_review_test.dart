@@ -95,6 +95,16 @@ void main() {
             'window': '360x752 (dpr: 2)',
             'condition': stamp,
           }, condition);
+      for (final visible in [true, false, 'true', null]) {
+        final row = reviewMeasurement({
+          'window': '360x752',
+          'condition': proof,
+          'anchorVisible': visible,
+          'anchor': 'private',
+        }, 'keyboardOpen')!;
+        expect(row['anchorVisible'], visible is bool ? visible : null);
+        expect(row, isNot(contains('anchor')));
+      }
       expect(sample(proof), {
         'name': 'keyboardOpen',
         'scale': 1,

@@ -241,6 +241,9 @@ Future<McpAnswer> runFixture(
   Object? input, {
   required FixtureCall call,
   required Future<Set<String>> Function() tools,
+  // Inspect a successful phase before its temporary settings are restored.
+  // A missing measurement must stop later actions, but never skip cleanup.
+  Future<bool> Function(String name)? checkpoint,
 }) async {
   final List<_Phase> phases;
   try {
@@ -301,6 +304,14 @@ Future<McpAnswer> runFixture(
           problems.add('Action or review failed. ${answer.text}');
         }
         if (answer.images.isNotEmpty) images.add(answer.images.first);
+        if (problems.isEmpty && checkpoint != null) {
+          tool = 'checkpoint';
+          if (!await checkpoint(phase.name)) {
+            problems.add(
+              'Checkpoint incomplete. Inspect the current screen before continuing.',
+            );
+          }
+        }
       }
     } catch (_) {
       problems.add('$tool did not return a confirmed result.');

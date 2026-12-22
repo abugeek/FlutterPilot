@@ -241,6 +241,319 @@ void _incomplete(FeatureJson answer) {
 }
 
 void main() {
+  group('case checkpoints', () {
+    const cases = [
+      {
+        'name': 'Edit',
+        'settings': {'theme': 'dark'},
+        'steps': [_tap, _check],
+      },
+      {
+        'name': 'List',
+        'steps': [
+          {
+            'tool': 'assert_widget',
+            'arguments': {'key': 'home'},
+          },
+        ],
+      },
+    ];
+    FeatureJson plan(Object? checkpoints, {bool preview = false}) => {
+      'cases': cases,
+      'visual': {
+        'checkpoints': checkpoints,
+        'preview': preview,
+        'states': ['largeText'],
+        'designSpec': {
+          'spacing': [8, 12],
+        },
+      },
+    };
+    McpAnswer audit(
+      Map args, {
+      bool? anchor = true,
+      int overflows = 0,
+      int cropped = 0,
+      bool partial = false,
+    }) => _ok(
+      {
+        'status': partial ? 'partial' : 'ok',
+        'restored': true,
+        'incomplete': partial,
+        'loading': false,
+        'failed': 0,
+        'skipped': 0,
+        'audited': 1,
+        'conditions': [
+          {
+            'name': args['condition'],
+            'viewport': '390x810',
+            'scale': args['condition'] == 'largeText' ? 2 : 1,
+            'inset': 0,
+            'deviceInset': 0,
+            'anchorVisible': ?anchor,
+          },
+        ],
+        'findings': {
+          'overflows': overflows,
+          if (cropped > 0) 'textHeight': cropped,
+          'tapTargets': 0,
+          'unlabeled': 0,
+          'lowContrast': 0,
+          'readingOrderJumps': 0,
+          'designMismatches': 0,
+        },
+      },
+      images: args['preview'] == true
+          ? [
+              [1, 2],
+            ]
+          : [],
+    );
+
+    test('only selected advisory categories block a checkpoint', () async {
+      final app = _Probe()
+        ..replace = (tool, args) => tool == 'audit_screen_health'
+            ? audit(
+                args,
+                cropped:
+                    args['anchor'] == 'result' &&
+                        args['condition'] == 'largeText'
+                    ? 2
+                    : 0,
+              )
+            : null;
+      final spec = plan(true);
+      expect((await app.run(plan: spec))['passed'], isTrue);
+      spec['visual']['failOn'] = ['smallNavigation'];
+      expect((await app.run(plan: spec))['passed'], isTrue);
+      spec['visual']['failOn'] = ['textHeight'];
+      final result = await app.run(plan: spec);
+      expect(result['passed'], isFalse);
+      expect(result['incomplete'], isFalse);
+      final issue = result['visual']['findings'].single;
+      expect(issue['severity'], 'error');
+      expect(issue['count'], 2);
+      expect(issue['phase'], 'Edit');
+      expect(
+        result['visual']['checkpoints'].first['states'].last['passed'],
+        isFalse,
+      );
+      expect(result['visual']['checkpoints'].last['passed'], isTrue);
+      for (final invalid in [
+        'textHeight',
+        [],
+        ['overflows'],
+        ['typo'],
+        ['narrowText', 'narrowText'],
+      ]) {
+        spec['visual']['failOn'] = invalid;
+        expect(() => _plan(spec), throwsFormatException);
+      }
+    });
+
+    test(
+      'measures each screen before cleanup, retains earlier defects and never replays actions',
+      () async {
+        final app = _Probe()
+          ..replace = (tool, args) => tool != 'audit_screen_health'
+              ? null
+              : audit(
+                  args,
+                  overflows:
+                      args['anchor'] == 'result' &&
+                          args['condition'] == 'largeText'
+                      ? 1
+                      : 0,
+                );
+        final answer = await app.run(plan: plan(true));
+        expect(answer['passed'], false);
+        expect(answer['incomplete'], false);
+        expect(answer['cases']['completed'], 2);
+        final visual = answer['visual'];
+        expect(visual['checkpoints'].map((c) => c['passed']), [false, true]);
+        expect(visual['findings'].single['phase'], 'Edit');
+        expect(visual['findings'].single['state'], 'largeText');
+        expect(
+          app.names.where(
+            {
+              'set_app_settings',
+              'execute_action_chain',
+              'audit_screen_health',
+            }.contains,
+          ),
+          [
+            'set_app_settings',
+            'execute_action_chain',
+            'audit_screen_health',
+            'audit_screen_health',
+            'set_app_settings',
+            'execute_action_chain',
+            'audit_screen_health',
+            'audit_screen_health',
+          ],
+        );
+        final samples = app.log
+            .where((e) => e.tool == 'audit_screen_health')
+            .map((e) => e.args)
+            .toList();
+        expect(samples.map((s) => s['anchor']), [
+          'result',
+          'result',
+          'home',
+          'home',
+        ]);
+        expect(samples.map((s) => s.containsKey('designSpec')), [
+          false,
+          false,
+          true,
+          true,
+        ]);
+        expect(jsonEncode(samples), isNot(contains('9.81')));
+      },
+    );
+    test(
+      'a map selects a distinct screen marker and leaves final review intact',
+      () async {
+        final app = _Probe()
+          ..replace = (tool, args) =>
+              tool == 'audit_screen_health' ? audit(args) : null;
+        final answer = await app.run(plan: plan({'Edit': 'panel'}));
+        expect(answer['passed'], isTrue);
+        expect(answer['visual']['checkpoints'].single['phase'], 'Edit');
+        expect(
+          app.log
+              .where((e) => e.tool == 'audit_screen_health')
+              .map((e) => e.args['anchor']),
+          ['panel', 'panel', null, null],
+        );
+      },
+    );
+    for (final value in [null, false]) {
+      test(
+        'missing or hidden anchor $value stops actions and restores settings',
+        () async {
+          final app = _Probe()
+            ..replace = (tool, args) => tool == 'audit_screen_health'
+                ? audit(args, anchor: value)
+                : null;
+          final answer = await app.run(plan: plan(true, preview: true));
+          _incomplete(answer);
+          final visual = answer['visual'];
+          expect(visual['findings'].first['kind'], 'anchor');
+          expect(visual['findings'].first['phase'], 'Edit');
+          expect(visual['artifacts'].single['phase'], 'Edit');
+          expect(
+            app.names.where((s) => s == 'execute_action_chain'),
+            hasLength(1),
+          );
+          expect(
+            app.names.where((s) => s == 'audit_screen_health'),
+            hasLength(1),
+          );
+          expect(app.log.last.args, {'theme': 'light'});
+        },
+      );
+    }
+    test(
+      'retain the failed viewport preview when later sizes were skipped',
+      () async {
+        final app = _Probe()
+          ..replace = (tool, args) => tool == 'audit_screen_health'
+              ? audit(args, anchor: false, partial: true)
+              : null;
+        final spec = plan(true, preview: true);
+        spec['visual']['viewports'] = ['390x810', '1180x800'];
+        final answer = await app.run(plan: spec);
+        _incomplete(answer);
+        final visual = answer['visual'];
+        expect(visual['findings'].first['viewport'], '390x810');
+        expect(visual['artifacts'].single, containsPair('state', 'current'));
+        expect(visual['artifacts'].single, containsPair('viewport', '390x810'));
+      },
+    );
+    for (final selected in [
+      true,
+      {'Edit': 'panel'},
+    ]) {
+      test(
+        'a duplicated preview across phases cannot certify a second screen ($selected)',
+        () async {
+          final app = _Probe()
+            ..replace = (tool, args) =>
+                tool == 'audit_screen_health' ? audit(args) : null;
+          final spec = plan(selected, preview: true);
+          spec['visual'].remove('states');
+          final answer = await app.run(plan: spec);
+          _incomplete(answer);
+          expect(answer['visual']['findings'].single['kind'], 'preview');
+          expect(answer['visual']['artifacts'], hasLength(1));
+        },
+      );
+    }
+    test('reject invalid checkpoint coverage before any app calls', () async {
+      final app = _Probe();
+      for (final value in [
+        null,
+        [],
+        {},
+        'all',
+        {'Missing': 'title'},
+        {'List': ' '},
+        {'List': 3},
+      ]) {
+        await expectLater(
+          Future.sync(() => app.run(plan: plan(value))),
+          throwsFormatException,
+        );
+      }
+      expect(() => _plan({...plan(true), ..._profile}), throwsFormatException);
+      expect(
+        () => _plan({
+          ...plan(true),
+          'cases': [
+            for (var i = 0; i < 7; i++)
+              {
+                'name': 'case $i',
+                'steps': [_check],
+              },
+          ],
+        }),
+        throwsFormatException,
+      );
+      expect(app.names, isEmpty);
+    });
+    test(
+      'retry labels and restart readback keep the correct case identities',
+      () {
+        final planned = _plan({
+          ...plan(true),
+          'cases': [
+            {
+              'name': 'Open',
+              'steps': [_check],
+              'retry': {
+                'steps': [_check],
+              },
+            },
+            {
+              'name': 'Save',
+              'steps': [_check],
+            },
+          ],
+          'afterRestart': [
+            {
+              'name': 'Save',
+              'steps': [_check],
+            },
+          ],
+        });
+        expect(planned.checkpoints.keys, ['Open', 'Open (retry)', 'Save']);
+        expect(planned.readback.checkpoints, {'Save': 'result'});
+      },
+    );
+  });
+
   test(
     'only a learning run captures the reference and it skips previews and actions',
     () async {

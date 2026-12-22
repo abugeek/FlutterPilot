@@ -28,6 +28,14 @@ checks alignment on phones and field widths on desktop. See the
 [layout checks](../feature-workflow.md#check-relationships-across-layouts)
 for how to adapt it.
 
+For a flow across several screens, run
+`fp feature run /path/to/FlutterPilot/docs/fixtures/category-checkpoints.json --json`
+on the same desktop build. This [checkpoint plan](category-checkpoints.json)
+opens the category grid, opens Length and enters 1500 meters. Expect three
+successful functional cases and a failing visual review on the pinned app.
+At doubled text size the grid cuts off the second line of some captions.
+See [checkpoint behavior](../feature-workflow.md#review-each-screen-in-a-flow).
+
 Each named case has `steps` in the `execute_action_chain` format. End
 every phase with `assert_widget`. Add optional setup and a `retry` object
 with its own setup and steps. A retry runs once, after the first phase's

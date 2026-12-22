@@ -65,6 +65,19 @@ UI imports and localization delegates first.
 A compact theme can shrink the actual target even with minimumSize set.
 Verify the measured bounds, then test the action and its result.
 
+## Keep evidence while moving through a feature
+
+Split opening, editing, saving and returning into named cases with one
+asserted outcome each. With `visual.checkpoints: true`, end each case on
+a unique visible key or exact label at every requested size. For selected
+cases use `"checkpoints":{"Open editor":"titleField"}` inside `visual`.
+Keep the whole run within 12 samples including the final screen. Read
+findings and previews by phase, state and viewport. An incomplete screen
+marker stops later actions. Inspect it before retrying a write.
+The final case owns reference pairs and explicit design rules.
+Use `visual.failOn` to make selected reported advisories block a run,
+for example `["textHeight","narrowText"]` for a caption layout.
+
 ## Review a screen without keys
 
 Run `audit_screen_health(designQuality: true)` at the target widths with

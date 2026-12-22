@@ -67,6 +67,42 @@ void main() {
   });
   tearDown(() => home.deleteSync(recursive: true));
 
+  test('a different checkpoint or viewport cannot prove a repair', () {
+    Map result(String phase, String viewport, {bool passed = false}) {
+      final review = _review(passed: passed);
+      review['visual']['checkpoints'] = [
+        {
+          'phase': phase,
+          'states': [
+            {
+              'measurements': [
+                {'viewport': viewport},
+              ],
+            },
+          ],
+        },
+      ];
+      return review;
+    }
+
+    final original = result('editor', '390x810');
+    for (final after in [
+      result('list', '390x810', passed: true),
+      result('editor', '800x640', passed: true),
+    ]) {
+      expect(memory.outcomes(original, after, _edits, passed: true), isEmpty);
+    }
+    expect(
+      memory.outcomes(
+        original,
+        result('editor', '390x810', passed: true),
+        _edits,
+        passed: true,
+      ),
+      isNotEmpty,
+    );
+  });
+
   test(
     'remembers only new markers for a measured failure and the same conditions',
     () {

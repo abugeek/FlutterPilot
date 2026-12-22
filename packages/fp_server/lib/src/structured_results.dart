@@ -365,6 +365,7 @@ final structuredContracts = <String, StructuredSpec>{
         StructuredSpec.object({
           'name': _req(StructuredSpec.string()),
           'viewport': _req(StructuredSpec.string()),
+          'anchorVisible': _opt(StructuredSpec.boolean()),
           for (final key in ['scale', 'inset', 'deviceInset'])
             key: _req(StructuredSpec.number()),
         }),

@@ -14,6 +14,20 @@ import '../session.dart';
 import '../visual_review.dart';
 import 'mcp_command.dart';
 
+// Full per-viewport measurements live in the saved evidence. Keep the
+// agent-facing summary proportional to cases, even with several states.
+List<FeatureJson> _shortCheckpoints(List checkpoints) => [
+  for (final item in checkpoints)
+    {
+      'phase': item['phase'],
+      'passed': item['passed'],
+      'incomplete': item['incomplete'],
+      'samples': [
+        for (final state in item['states']) ...?state['measurements'] as List?,
+      ].length,
+    },
+];
+
 class FeatureCommand extends Command<void> {
   @override
   String get name => 'feature';
@@ -279,6 +293,8 @@ class FeatureCommand extends Command<void> {
             'ok': ok,
             'feature': plan.id,
             'phases': plan.phases.length,
+            if (plan.checkpoints.isNotEmpty)
+              'checkpoints': plan.checkpoints.keys.toList(),
             'repeatable': plan.canRepeat,
             if (plan.needsRestart) ...{
               'requiresRestart': true,
@@ -334,6 +350,8 @@ class FeatureCommand extends Command<void> {
           'stage': result['lastStage'],
           'learning': ?evidence?['visual']?['learning'],
           'states': ?evidence?['visual']?['states'],
+          if (evidence?['visual']?['checkpoints'] case final List checkpoints)
+            'checkpoints': _shortCheckpoints(checkpoints),
           'repairHistory': ?result['repairHistory'],
           'repairHistoryUnavailable': ?result['repairHistoryUnavailable'],
           'repairSignals': ?last?['repairSignals'],
@@ -355,6 +373,8 @@ class FeatureCommand extends Command<void> {
               'failure': ?fresh['failure'],
               if (fresh['errors'] case final List errors when errors.isNotEmpty)
                 'errors': _shortErrors(errors),
+              if (fresh['visual']?['checkpoints'] case final List checkpoints)
+                'checkpoints': _shortCheckpoints(checkpoints),
               'findings': ?fresh['visual']?['findings'],
               'artifacts': ?fresh['visual']?['artifacts'],
             },

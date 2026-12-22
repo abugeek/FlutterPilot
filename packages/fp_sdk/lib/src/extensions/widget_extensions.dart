@@ -2608,10 +2608,19 @@ extension _WidgetExtensions on FlutterPilot {
             (a11y['unlabeled'] as List).isEmpty &&
             (a11y['lowContrast'] as List).isEmpty &&
             (a11y['readingOrderJumps'] as List).isEmpty;
+        // Check the screen identity inside the same temporary layout as
+        // the geometry. A responsive breakpoint may replace a whole pane.
+        final anchor = parameters['anchor'];
+        bool onScreen() =>
+            _findTarget(anchor!, 'visible', exact: true, unique: true) != null;
+        if (anchor != null) auditReport['anchorVisible'] = onScreen();
         if (condition != null && parameters['conditionPreview'] == 'true') {
           final shot = await FlutterPilot._captureScreenshotData(scale: 0.5);
           if (shot != null) {
             auditReport['conditionPreview'] = base64Encode(shot.bytes);
+            if (anchor != null && !onScreen()) {
+              auditReport['anchorVisible'] = false;
+            }
           }
         }
         return auditReport;

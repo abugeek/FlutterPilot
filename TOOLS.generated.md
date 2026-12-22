@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42540 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 42512 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -249,24 +249,25 @@ _Read-only._
 
 ## `audit_screen_health`
 
-Audit layout, accessibility and design across screens.
+Audit layout, accessibility and design.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `routes` | array | no | Routes to sweep. |
+| `routes` | array | no |  |
 | `category` | string: all \| overflow \| a11y \| contrast \| tokens | no |  |
-| `query` | string | no | Filter by widget, key, file, or text. |
+| `query` | string | no | Widget, key, file or text. |
+| `anchor` | string | no | Unique visible key or exact label during condition. |
 | `condition` | string: current \| largeText \| keyboardOpen \| simulatedKeyboard | no |  |
-| `conventions` | boolean | no | Visible style samples by component. |
-| `designQuality` | boolean | no | Spacing, type, palette, radii and frames. |
-| `designSpec` | object | no | Allowed values (#RRGGBB or #AARRGGBB). |
-| `preview` | boolean | no | Screenshot here or at up to 4 sizes. |
+| `conventions` | boolean | no | Style samples by component. |
+| `designQuality` | boolean | no | Spacing, type, colors, radii, frames. |
+| `designSpec` | object | no | Tokens (#RRGGBB or #AARRGGBB). |
+| `preview` | boolean | no | Screenshots at up to 4 sizes. |
 | `breakpoints` | object | no | ±1 dp around {widths?,inset?,keys?,height?}. Omit widths to infer. |
-| `viewports` | array | no | Viewports (phone, tablet, desktop, WxH). |
-| `keyboardInset` | number | no | Keyboard height in dp to test and restore. |
-| `restore` | boolean | no | Restore state (default true). |
+| `viewports` | array | no | phone, tablet, desktop or WxH. |
+| `keyboardInset` | number | no | Simulate keyboard height in dp. |
+| `restore` | boolean | no | Default true. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{conditions?: [{name: string, viewport: string, scale: num, inset: num, deviceInset: num}], conventions?: [{viewport: string, truncated: bool, omitted?: int, rows: [{role: string, property: string, value: string, count: int, source?: string}]}], layoutHints?: [{kind: string, viewport: string, source: string, details: string, count?: int}], composition?: [{rule: int, check: string, targetIndex?: int, referenceIndex?: int, viewport: string, passed?: bool, source?: string, reference?: string, actual?: string, expected?: string, reason?: string}], breakpoints?: {inset: int, samples: [{requested: string, actual?: string, exact: bool, bounds: [{key: string, x: num, y: num, width: num, height: num}]}]}, requested: int, visited: int, audited: int, failed: int, skipped: int, findings: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, peerDrift?: int}, restored: bool, incomplete: bool, loading: bool, status?: "ok"|"partial"|"unavailable", reason?: string}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{conditions?: [{name: string, viewport: string, anchorVisible?: bool, scale: num, inset: num, deviceInset: num}], conventions?: [{viewport: string, truncated: bool, omitted?: int, rows: [{role: string, property: string, value: string, count: int, source?: string}]}], layoutHints?: [{kind: string, viewport: string, source: string, details: string, count?: int}], composition?: [{rule: int, check: string, targetIndex?: int, referenceIndex?: int, viewport: string, passed?: bool, source?: string, reference?: string, actual?: string, expected?: string, reason?: string}], breakpoints?: {inset: int, samples: [{requested: string, actual?: string, exact: bool, bounds: [{key: string, x: num, y: num, width: num, height: num}]}]}, requested: int, visited: int, audited: int, failed: int, skipped: int, findings: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, peerDrift?: int}, restored: bool, incomplete: bool, loading: bool, status?: "ok"|"partial"|"unavailable", reason?: string}`
 
 ## `execute_action_chain`
 

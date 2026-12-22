@@ -211,6 +211,7 @@ Map<String, dynamic>? reviewMeasurement(Map data, String name) {
     'scale': scale,
     'inset': inset,
     'deviceInset': device,
+    if (data['anchorVisible'] is bool) 'anchorVisible': data['anchorVisible'],
   };
 }
 

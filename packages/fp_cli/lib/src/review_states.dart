@@ -33,8 +33,23 @@ void _validateStates(_Json spec) {
   }
 }
 
-List<_Json>? _verifiedStates(Object? data, String name, List? views) {
-  if (data is! List || data.length != (views?.length ?? 1)) return null;
+List<_Json>? _verifiedStates(
+  Object? data,
+  String name,
+  List? views, {
+  required bool anchored,
+}) {
+  if (data is! List || data.isEmpty) return null;
+  final expected = views?.length ?? 1;
+  // An anchor failure stops the matrix early. Retain its measured prefix
+  // for diagnosis, never as complete coverage. Only map previews when the
+  // sample order and count are both known.
+  if (data.length != expected &&
+      !(anchored &&
+          data.length < expected &&
+          data.last is Map &&
+          data.last['anchorVisible'] == false))
+    return null;
   final rows = <_Json>[];
   for (final (i, row) in data.indexed) {
     if (row is! Map || row['name'] != name) return null;
@@ -66,14 +81,20 @@ List<_Json>? _verifiedStates(Object? data, String name, List? views) {
       'scale': scale,
       'inset': inset,
       'deviceInset': device,
+      if (row['anchorVisible'] is bool) 'anchorVisible': row['anchorVisible'],
     });
   }
   return rows;
 }
 
-Future<_Json> _reviewStates(_Json spec, _Call call, bool learn) async {
-  final order = _stateOrder(spec['states'] as List);
-  final effective = {'preview': true, ...spec};
+Future<_Json> _reviewStates(
+  _Json spec,
+  _Call call,
+  bool learn, {
+  String? anchor,
+}) async {
+  final order = _stateOrder(spec['states'] as List? ?? const []);
+  final effective = {'preview': spec.containsKey('states'), ...spec};
   final states = <_Json>[];
   final findings = <_Json>[];
   final artifacts = <_Json>[];
@@ -81,7 +102,12 @@ Future<_Json> _reviewStates(_Json spec, _Call call, bool learn) async {
   final baseline = _Review(call);
   for (final name in order) {
     final review = name == order.first ? baseline : _Review(call);
-    await review.audit(effective, learn && review == baseline, condition: name);
+    await review.audit(
+      effective,
+      learn && review == baseline,
+      condition: name,
+      anchor: anchor,
+    );
     final samples = review.summary['conditions'] as List?;
     if (samples != null) {
       final initial = baseline.summary['conditions'] as List;

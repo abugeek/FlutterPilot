@@ -11,6 +11,9 @@ import 'feature_store.dart';
 const plannerInstructions =
     'Propose independent acceptance tests for the brief. Read relevant app sources. '
     'Use stable keys, non-sensitive sample values and exact expected outcomes. '
+    'With visual.checkpoints, end each case on a distinct user-visible state. '
+    'Check opening, editing and saving separately when applicable. Use an '
+    'expected key visible at every requested width. Do not repeat earlier actions. '
     'Do not run the app, write files or call other agents. Return only '
     '{"criteria":[{"name":"short case","actions":[{"enter":"field","text":"Ada"},{"tap":"Save"}],'
     '"expect":{"key":"result","text":"Ada"},"reopen":null}]}. '
@@ -69,8 +72,8 @@ class FeatureTeam {
         'instructions': role == 'planner'
             ? plannerInstructions
             : role == 'builder'
-            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Check controls for required selectors and expose stable keys directly on the matching widgets. Use measured findings by state. Treat repairHistory as associations to verify. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
-            : 'Review independently. Match visual.artifacts to the measured state and viewport. Only describe images you actually received. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
+            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Check controls for required selectors and expose stable keys directly on the matching widgets. Use measured findings by phase and state. Preserve screens that passed. Treat repairHistory as associations to verify. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
+            : 'Review independently. Match visual.artifacts to the measured phase, state and viewport. Only describe images you actually received. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
         ...request,
       },
     );

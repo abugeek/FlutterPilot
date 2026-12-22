@@ -132,6 +132,13 @@ class RepairMemory {
     }
 
     if (jsonEncode(samples(prior)) != jsonEncode(samples(current))) return keys;
+    List checkpointSamples(Map visual) => [
+      for (final row in visual['checkpoints'] as List? ?? const [])
+        [row['phase'], samples(row as Map)],
+    ];
+    if (jsonEncode(checkpointSamples(prior)) !=
+        jsonEncode(checkpointSamples(current)))
+      return keys;
     final keyboard = prior['states']?.first['name'] == 'keyboardOpen';
     for (final f in findings.whereType<Map>()) {
       if (!passed &&
@@ -139,6 +146,7 @@ class RepairMemory {
             (row) =>
                 row['severity'] == 'error' &&
                 row['kind'] == f['kind'] &&
+                row['phase'] == f['phase'] &&
                 row['state'] == f['state'] &&
                 row['target'] == f['target'] &&
                 row['viewport'] == f['viewport'] &&

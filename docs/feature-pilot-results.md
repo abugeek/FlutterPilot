@@ -557,3 +557,66 @@ keeps a measured example per category in compact replies. At 2× with
 both viewports and previews, the original ConverterNOW CLI reply grew
 from 1,170 to 1,766 bytes, Streak from 1,309 to 1,547 and Notive from
 1,306 to 1,751. These sizes exclude separately stored artifacts.
+
+## Checkpoints across a feature
+
+The [ConverterNOW plan](fixtures/category-checkpoints.json) opens the
+category grid, opens Length, enters 1500 meters and verifies exactly 1.5
+kilometers. Every version passed those assertions. Reviewing only the
+final screen missed a defect on the way there.
+
+We ran the [checkpoint workflow](feature-workflow.md#review-each-screen-in-a-flow)
+on December 22, 2026 against disposable copies of the
+[pinned public apps](public-app-trials.md). These were Windows debug
+builds resized to 390 × 810 and 1180 × 800 at 1× and 2× text. They used
+test data and hand-written cases. Each attempt executed actions at the
+original window size once and checked the resulting screen marker in
+each layout. This measures layout coverage. It leaves device-specific
+navigation, repeated input at each width and mobile performance untested.
+
+### Which issues changed the verdict?
+
+We reran two earlier independent ConverterNOW repairs and the original
+after restarting the app between versions. We selected `textHeight` and
+`narrowText` as blocking findings. The column counts describe the narrow
+layout at 2×.
+
+| Category grid | Focused verdict | Evidence |
+| --- | --- | --- |
+| Original | Failed | Cropped captions at both widths. At 390 dp a caption needed 84.14 dp in 47.2 dp at `lib/utils/utils_widgets.dart:294:22`. |
+| Two columns | Failed | The last letter of “Temperature” wrapped alone at 187 dp at `lib/utils/utils_widgets.dart:273:14`. |
+| One column | Passed | Neither selected issue was reported. Fewer categories fit without scrolling. |
+
+Adding `clippedText` also failed **all three** versions on a different
+screen, the empty Length form at 1180 × 800 with 2× text. The audit
+identified an input label at the bottom edge. A focused pass only
+covers the checks selected and the content visible during the run.
+
+* In **Notive** the original editor lost its Document Title marker at
+  390 dp. The run stopped with four list previews and one incomplete
+  editor preview. After applying an earlier drawer repair in the test
+  copy, both cases ran. Opening “Apollo draft” exposed a **26.6 px**
+  right overflow at `lib/widgets/common/word_style_editor.dart:845:14`
+  at 390 dp and 2×. The empty editor lacked this overflow. Both screens
+  had accessibility findings.
+* In **Streak** the To-Do and Today assertions passed. Both screens
+  had missing labels and low contrast. A narrow To-Do sample reported
+  an icon at 2.86:1 and located it at `lib/app/classic_nav_bar.dart:302:15`.
+* A negative control required ConverterNOW's desktop drawer item during
+  a narrow measurement. FlutterPilot reported incomplete evidence at
+  the first sample, stopped before the next action and restored the
+  original 1264 × 681 window.
+
+### Cost on the original ConverterNOW build
+
+| Review | Verdict | Previews | CLI JSON bytes | Wall time |
+| --- | --- | ---: | ---: | ---: |
+| Final screen only | Passed | 4 | 2,843 | 3.858 s |
+| All cases, default advisories | Passed | 12 | 4,179 | 6.478 s |
+| All cases, focused rules | Failed | 12 | 4,234 | 6.928 s |
+| Grid and final screen, focused rules, previews off | Failed | 0 | 2,765 | 4.023 s |
+
+Each row is one warm-session observation including CLI overhead. JSON
+sizes exclude separately stored images and do not measure model tokens.
+For the last row we set `"checkpoints":{"Categories":"gridtile-0"}` and
+`"preview":false`. That smaller review still caught the cropped captions.
