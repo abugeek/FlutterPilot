@@ -12,6 +12,7 @@ FlutterPilot documentation is organized into focused guides:
 - **[GETTING_STARTED.md](#getting-started-guide)** ← Start here for first-time users
 
 ### **Using FlutterPilot**
+- **[Long-running agent sessions](./agent-sessions.md)** — Measured MCP costs, team workflow and engineering priorities
 - **[AI_AGENTS.md](./AI_AGENTS.md)** — How to use with Claude, ChatGPT, Cursor
 - **[TOOLS.generated.md](../TOOLS.generated.md)** — Complete reference for the current MCP tool set
 - **[BEST_PRACTICES.md](./BEST_PRACTICES.md)** — Production patterns and recommendations
