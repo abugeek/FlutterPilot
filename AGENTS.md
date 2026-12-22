@@ -34,6 +34,11 @@ for one field and `execute_action_chain(steps: ..., rows: ...)` for repeated
 edits and checks. Use `--trace` to include stage measurements in `fp stats`.
 Generate the SDK's package skills from server guidance alongside the MCP guide.
 
+For [feature plans](docs/feature-workflow.md), start with `fp feature context`,
+then use `fp feature preflight plan.json --json` and `fp feature run plan.json --json` on a writer session. Review the
+actual findings and any uncertain state before acknowledging a run. Agent
+teams, editing, replay and project tests each need explicit CLI flags.
+
 ## Core Principles & Recommended Workflows
 
 When interacting with a Flutter app using FlutterPilot:

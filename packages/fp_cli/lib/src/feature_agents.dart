@@ -1,0 +1,239 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'feature_probe.dart';
+import 'feature_store.dart';
+
+/// Team executables must be explicitly selected by the CLI caller. A plan
+/// received from an app or checked into a repo cannot select an executable.
+class FeatureTeam {
+  FeatureTeam(FeatureJson specification) {
+    const roles = {'builder', 'design', 'testing', 'performance'};
+    if (specification.isEmpty || !specification.keys.every(roles.contains)) {
+      throw const FormatException(
+        'Team roles are builder, design, testing and performance.',
+      );
+    }
+    for (final entry in specification.entries) {
+      final argv = entry.value;
+      if (argv is! List ||
+          argv.isEmpty ||
+          argv.length > 32 ||
+          argv.any(
+            (a) =>
+                a is! String ||
+                a.isEmpty ||
+                a.length > 4096 ||
+                a.contains('\u0000'),
+          )) {
+        throw const FormatException(
+          'Each team member needs a local argv array.',
+        );
+      }
+      commands[entry.key] = argv.cast<String>();
+    }
+  }
+  final commands = <String, List<String>>{};
+  bool get builder => commands.containsKey('builder');
+  Iterable<String> get reviewers => commands.keys.where((r) => r != 'builder');
+
+  Future<FeatureJson> ask(
+    Directory root,
+    String role,
+    FeatureJson request,
+    Duration timeout,
+  ) async {
+    final answer = await _run(
+      root,
+      commands[role]!,
+      timeout,
+      input: {
+        'version': 1,
+        'role': role,
+        'instructions': role == 'builder'
+            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
+            : 'Review independently. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
+        ...request,
+      },
+    );
+    if (answer.code != 0 || answer.clipped) {
+      throw StateError('$role adapter failed or exceeded the response budget.');
+    }
+    final value = jsonDecode(answer.text);
+    if (value is! FeatureJson) {
+      throw const FormatException('Adapter response must be a JSON object.');
+    }
+    if (role == 'builder') {
+      if (value.length != 1 || value['edits'] is! List) {
+        throw const FormatException('Expected a single edits array.');
+      }
+    } else {
+      final notes = value['findings'];
+      if (value['passed'] is! bool ||
+          notes is! List ||
+          notes.length > 12 ||
+          notes.any(
+            (n) => n is! String || n.trim().isEmpty || n.length > 512,
+          ) ||
+          (value['passed'] == false && notes.isEmpty)) {
+        throw FormatException(
+          '$role must report passed and up to 12 findings. A rejection requires a reason.',
+        );
+      }
+      return {'passed': value['passed'], 'findings': notes};
+    }
+    return value;
+  }
+}
+
+Future<({int code, String text, bool clipped})> _run(
+  Directory root,
+  List<String> argv,
+  Duration timeout, {
+  FeatureJson? input,
+}) async {
+  final data = input == null ? null : utf8.encode(jsonEncode(input));
+  if (data != null && data.length > 1024 * 1024) {
+    throw const FormatException('Adapter input exceeds 1 MiB.');
+  }
+  final process = await Process.start(
+    argv.first,
+    argv.skip(1).toList(),
+    workingDirectory: root.path,
+  );
+  var exited = false;
+  process.exitCode.then((_) => exited = true);
+  final buffer = BytesBuilder(copy: false);
+  var clipped = false;
+  void capture(List<int> bytes) {
+    if (buffer.length + bytes.length > 512 * 1024) {
+      clipped = true;
+    } else if (!clipped) {
+      buffer.add(bytes);
+    }
+  }
+
+  final drain = process.stdout.forEach(capture);
+  final errors = input == null
+      ? process.stderr.forEach(capture)
+      : process.stderr.drain<void>();
+  try {
+    return await (() async {
+      if (data != null) process.stdin.add(data);
+      await process.stdin.close();
+      final code = await process.exitCode;
+      await Future.wait([drain, errors]);
+      return (
+        code: code,
+        text: utf8.decode(buffer.takeBytes(), allowMalformed: input == null),
+        clipped: clipped,
+      );
+    })().timeout(timeout);
+  } on Object {
+    // On Windows the adapter can be a launcher for an inference process.
+    // Terminate that tree before killing the parent and losing the PID link.
+    if (!exited && Platform.isWindows) {
+      try {
+        await Process.run('taskkill', [
+          '/PID',
+          '${process.pid}',
+          '/T',
+          '/F',
+        ]).timeout(const Duration(seconds: 5));
+      } on Object {
+        // Fall back to the direct child below.
+      }
+    }
+    if (!exited) process.kill();
+    rethrow;
+  }
+}
+
+/// Keep source locations and known failure categories. Test output may
+/// include app data, secret values and absolute developer paths.
+FeatureJson qualityDiagnostics(String text) {
+  final source = RegExp(
+    r'(?:^|[/\s(])((?:test|lib)/[\w./-]{1,240}\.dart:\d{1,7}:\d{1,7})\b',
+    multiLine: true,
+  );
+  final paths = source
+      .allMatches(text.replaceAll('\\', '/'))
+      .map((m) => m[1]!)
+      .where((path) => !path.contains('..'))
+      .take(30)
+      .toSet()
+      .take(6)
+      .toList();
+  final failures = [
+    for (final key in const [
+      'pumpAndSettle timed out',
+      'A RenderFlex overflowed',
+      'No MaterialLocalizations found',
+      'No Material widget found',
+      'setState() called after dispose',
+      'Multiple widgets used the same GlobalKey',
+      'Compilation failed',
+    ])
+      if (text.contains(key)) key,
+  ];
+  return {
+    if (paths.isNotEmpty) 'locations': paths,
+    if (failures.isNotEmpty) 'diagnostics': failures,
+  };
+}
+
+/// Only explicit CLI flags run project tooling. Unknown test impact falls
+/// back to the complete unit/widget suite. A missing test suite cannot pass.
+Future<FeatureJson> runQualityCommands(
+  Directory root,
+  FeatureJson intelligence, {
+  required String tests,
+  required bool analyze,
+  required Duration timeout,
+}) async {
+  final results = <FeatureJson>[];
+  Future<void> check(String kind, List<String> argv) async {
+    final result = await _run(root, argv, timeout);
+    results.add({
+      'kind': kind,
+      'passed': result.code == 0,
+      'exitCode': result.code,
+      if (kind == 'test')
+        'selection': argv.length > 3 ? argv.skip(3).toList() : 'all',
+      if (result.code != 0) ...qualityDiagnostics(result.text),
+      if (result.clipped) 'outputTruncated': true,
+      if (result.code != 0)
+        'reason':
+            'Reproduce with ${argv.join(" ")} and inspect its diagnostics.',
+    });
+  }
+
+  if (analyze) await check('analyze', ['dart', 'analyze', 'lib']);
+  if (tests != 'none') {
+    final impact = intelligence['impact'] as Map?;
+    final files = impact?['tests'];
+    final certain =
+        impact?['partial'] != true &&
+        impact?['unknown'] != true &&
+        intelligence['partial'] != true;
+    final selected = <String>[];
+    if (tests == 'affected' && certain && files is List && files.length <= 24) {
+      for (final path in files) {
+        if (path is! String ||
+            !RegExp(r'^test/[\w/.-]+_test\.dart$').hasMatch(path) ||
+            !checkedFile(root, path).existsSync()) {
+          selected.clear();
+          break;
+        }
+        selected.add(path);
+      }
+    }
+    await check('test', ['flutter', 'test', '--no-pub', ...selected]);
+  }
+  return {
+    'checks': results,
+    'passed': results.every((e) => e['passed'] == true),
+  };
+}

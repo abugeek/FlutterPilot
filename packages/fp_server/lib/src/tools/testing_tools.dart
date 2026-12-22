@@ -226,7 +226,8 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
       inputSchema: ToolInputSchema(
         properties: {
           'text': JsonSchema.string(
-            description: 'Expected text. With key, check that field.',
+            description:
+                'Expected text. With key, check the field value or directly keyed Text.',
           ),
           'exact': JsonSchema.boolean(description: 'Exact text match.'),
           'visibility': JsonSchema.string(

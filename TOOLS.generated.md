@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 41631 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 41659 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -691,7 +691,7 @@ _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `text` | string | no | Expected text. With key, check that field. |
+| `text` | string | no | Expected text. With key, check the field value or directly keyed Text. |
 | `exact` | boolean | no | Exact text match. |
 | `visibility` | string | no | present, visible (default), actionable |
 | `key` | string | no | Key, selector or label. |

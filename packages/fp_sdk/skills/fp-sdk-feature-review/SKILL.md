@@ -22,6 +22,20 @@ Use `hot_reload(review: true)` after edits or add `review: true` to
 large text and failure states. Assert the outcome, fix and repeat. Use
 `profile_action` in profile mode to verify timing.
 
+## Run a feature plan from the shell
+
+With a recent FlutterPilot CLI, use `fp feature context --focus lib/main.dart`
+to find likely components, routes and tests. Confirm matches in source.
+With a writer session and an existing feature plan, run
+`fp feature run plan.json --json`. Each case ends with a meaningful assertion.
+Use `fp feature preflight plan.json --json` to check references before editing.
+Reserve references for controls already visible. Target new controls in steps.
+Use an exact key on a plain Text to check a specific result in a list.
+Set review to true on a case to check its screen before fixture cleanup.
+Inspect incomplete results with `fp feature show RUN_ID` and check the app
+before retrying. Use trusted team programs only with explicit authorization.
+Keep edits and replay off unless the user permits them on disposable data.
+
 ## Match a neighboring screen
 
 Pick an existing control with the same role and hierarchy. Use

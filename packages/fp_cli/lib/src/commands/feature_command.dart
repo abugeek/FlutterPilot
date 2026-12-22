@@ -1,0 +1,279 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/command_runner.dart';
+import 'package:path/path.dart' as p;
+
+import '../feature_agents.dart';
+import '../feature_probe.dart';
+import '../feature_store.dart';
+import '../feature_workflow.dart';
+import '../project_intelligence.dart';
+import '../session.dart';
+import 'mcp_command.dart';
+
+class FeatureCommand extends Command<void> {
+  @override
+  String get name => 'feature';
+  @override
+  String get description =>
+      'Discover app conventions, coordinate agents and verify features. Use context, remember ID, forget ID, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
+  FeatureCommand() {
+    argParser
+      ..addOption(
+        'project-root',
+        abbr: 'p',
+        defaultsTo: '.',
+        help: 'Flutter app root.',
+      )
+      ..addOption(
+        'name',
+        defaultsTo: 'default',
+        help: 'Existing fp session name for live checks.',
+      )
+      ..addOption('focus', help: 'Symbol or app file to prioritize in context.')
+      ..addMultiOption(
+        'changed',
+        splitCommas: false,
+        help:
+            'Changed app path. Repeat for multiple paths. Defaults to Git changes.',
+      )
+      ..addOption(
+        'kind',
+        allowed: ['decision', 'pattern', 'pitfall'],
+        defaultsTo: 'decision',
+      )
+      ..addOption('scope', help: 'Tie a note to this app file revision.')
+      ..addOption('note', help: 'Non-sensitive project note to remember.')
+      ..addOption(
+        'team',
+        help:
+            'Explicit trusted local adapter argv file. Programs run with your privileges.',
+      )
+      ..addFlag(
+        'apply',
+        negatable: false,
+        help:
+            'Allow a builder to propose exact source edits. Failed changes are rolled back.',
+      )
+      ..addFlag(
+        'implement',
+        negatable: false,
+        help: 'Build before the first verification. Requires --apply.',
+      )
+      ..addOption('repairs', allowed: ['0', '1', '2', '3'], defaultsTo: '1')
+      ..addFlag(
+        'repeat-cases',
+        negatable: false,
+        help:
+            'Allow replayable UI actions after a repair on a disposable fixture.',
+      )
+      ..addOption(
+        'tests',
+        allowed: ['none', 'affected', 'all'],
+        defaultsTo: 'none',
+        help: 'Run local Flutter tests. Unknown impact falls back to all.',
+      )
+      ..addFlag(
+        'analyze',
+        negatable: false,
+        help: 'Run dart analyze lib as a gate.',
+      )
+      ..addOption(
+        'timeout',
+        defaultsTo: '180',
+        help: 'Seconds per adapter or local test command, 1–1800.',
+      )
+      ..addFlag('json', negatable: false, help: 'Print compact JSON.');
+  }
+
+  Future<FeatureJson> _input(String path) async {
+    final stream = path == '-' ? stdin : File(path).openRead();
+    final data = <int>[];
+    await for (final chunk in stream) {
+      if (data.length + chunk.length > sessionInputLimit) {
+        throw const FormatException('Input exceeds 1 MiB.');
+      }
+      data.addAll(chunk);
+    }
+    final object = jsonDecode(utf8.decode(data));
+    if (object is! FeatureJson) {
+      throw const FormatException('Expected a JSON object.');
+    }
+    return object;
+  }
+
+  Future<FeatureJson> _dispatch() async {
+    final args = argResults!;
+    final root = Directory(
+      Directory(args['project-root']).resolveSymbolicLinksSync(),
+    );
+    if (!File(p.join(root.path, 'pubspec.yaml')).existsSync()) {
+      usageException('Select a Flutter app with -p.');
+    }
+    final store = FeatureStore(root);
+    final focus = args['focus'] as String?;
+    switch (args.rest) {
+      case ['context']:
+        final changes = (args['changed'] as List).cast<String>();
+        return {
+          'ok': true,
+          ...await projectIntelligence(
+            root,
+            changes: changes.isEmpty ? null : changes,
+            focus: focus,
+          ),
+          'memory': store.memory(focus: focus),
+          'planning': {
+            'references':
+                'Optional. Only existing, visible controls before editing. Use steps for new controls.',
+            'cases':
+                'End each case with assert_widget. Set review to true to audit before cleanup.',
+            'check':
+                'fp feature preflight plan.json --json checks current references without editing or running cases.',
+          },
+        };
+      case ['remember', final id]:
+        if (args['note'] == null) {
+          usageException('Pass --note with non-sensitive text.');
+        }
+        return store.exclusive(() async {
+          store.note(
+            id,
+            text: args['note'],
+            kind: args['kind'],
+            scope: args['scope'],
+          );
+          return {'ok': true, 'saved': id};
+        });
+      case ['forget', final id]:
+        return store.exclusive(() async {
+          store.note(id);
+          return {'ok': true, 'removed': id};
+        });
+      case ['acknowledge', final id]:
+        return store.exclusive(() async {
+          store.acknowledge(id);
+          return {'ok': true, 'acknowledged': id, 'replayed': false};
+        });
+      case ['show', final id]:
+        return store.readRun(id);
+      case ['preflight' || 'run', final path]:
+        final plan = FeaturePlan(await _input(path));
+        final name = args['name'] as String;
+        final seconds = int.tryParse(args['timeout']) ?? 0;
+        final home = McpInstallCommand.homeDir;
+        if (!p.isAbsolute(home) ||
+            !FeaturePlan.validId.hasMatch(name) ||
+            seconds < 1 ||
+            seconds > 1800) {
+          usageException(
+            'Use an absolute FlutterPilot home, a valid session name and a timeout of 1–1800 seconds.',
+          );
+        }
+        final session = SessionFiles(root.path, name, home);
+        if (args.rest.first == 'preflight') {
+          final reply = await session.request({
+            'action': 'feature',
+            'plan': plan.data,
+            'prepare': true,
+          });
+          final result = reply['result'];
+          final ok =
+              reply['ok'] == true &&
+              result is FeatureJson &&
+              result['ready'] == true;
+          if (!ok) exitCode = 1;
+          return {
+            'ok': ok,
+            'feature': plan.id,
+            'phases': plan.phases.length,
+            'repeatable': plan.canRepeat,
+            'references': ?result?['references'],
+            'missingReferences': ?result?['missingReferences'],
+            if (!ok)
+              'reason':
+                  result?['reason'] ??
+                  reply['text'] ??
+                  'Check the writer session.',
+          };
+        }
+        final teamPath = args['team'] as String?;
+        if (teamPath == '-') {
+          usageException('Choose a trusted team file by path.');
+        }
+        final team = teamPath == null
+            ? null
+            : FeatureTeam(await _input(teamPath));
+        final runner = FeatureWorkflow(
+          store,
+          session.request,
+          team: team,
+          analyze: args['analyze'],
+          tests: args['tests'],
+          apply: args['apply'],
+          implement: args['implement'],
+          repairs: int.parse(args['repairs']),
+          repeatCases: args['repeat-cases'],
+          timeout: Duration(seconds: seconds),
+        );
+        final result = await runner.run(plan);
+        if (result['passed'] != true) exitCode = 1;
+        final attempts = result['attempts'] as List;
+        final last = attempts.isEmpty ? null : attempts.last;
+        final evidence = last?['evidence'];
+        return {
+          'ok': result['passed'],
+          'status': result['status'],
+          'run': result['run'],
+          'attempts': attempts.length,
+          'elapsedMs': result['elapsedMs'],
+          'files': result['files'],
+          'report': result['report'],
+          'reason': ?result['reason'],
+          'stage': result['lastStage'],
+          'needsInspection': ?result['needsInspection'],
+          'rollback': ?result['rollback'],
+          'casesPassed': ?evidence?['cases']?['completed'],
+          'totalCases': ?evidence?['cases']?['total'],
+          'failure': ?evidence?['failure'],
+          if (evidence?['visual']?['findings'] case final List findings)
+            'findings': findings.take(5).toList(),
+          'artifacts': ?evidence?['visual']?['artifacts'],
+          'performance': ?evidence?['performance'],
+          'quality': ?last?['quality'],
+          'reviews': ?last?['reviews'],
+        };
+      default:
+        usageException(description);
+    }
+  }
+
+  @override
+  Future<void> run() async {
+    final compact = argResults!['json'] == true;
+    FeatureJson result;
+    try {
+      result = await _dispatch();
+    } on UsageException {
+      rethrow;
+    } on Object catch (e) {
+      exitCode = 1;
+      result = {
+        'ok': false,
+        'reason': switch (e) {
+          FormatException() => e.message,
+          StateError() => e.message,
+          FileSystemException() =>
+            'Check project, plan and session paths, then run fp session status.',
+          _ => 'Feature command unavailable. Check arguments and app session.',
+        },
+      };
+    }
+    stdout.writeln(
+      compact
+          ? jsonEncode(result)
+          : const JsonEncoder.withIndent('  ').convert(result),
+    );
+  }
+}

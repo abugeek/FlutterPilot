@@ -187,14 +187,27 @@ extension _WidgetExtensions on FlutterPilot {
         accept: (e) => _matchesVisibility(e, mode),
       );
 
-  // Check the live editing value only, never a matching string elsewhere.
-  // The response must not include either the expected or actual field text.
-  static String? _fieldMismatch(
+  // Verify the selected value only. Never use matching text elsewhere on
+  // screen, and never echo expected or actual data in an error.
+  static String? _valueMismatch(
     Element element,
+    String target,
     String expected,
     String mode,
     bool exact,
   ) {
+    // Static labels require the exact key on the Text itself. A parent's
+    // descendants or a label-based finder must not prove a field value.
+    final widget = element.widget;
+    if (widget is Text &&
+        widget.key is ValueKey<String> &&
+        (widget.key! as ValueKey<String>).value == target &&
+        widget.data != null) {
+      final value = widget.data!;
+      return (exact ? value == expected : value.contains(expected))
+          ? null
+          : 'Label value did not match.';
+    }
     final fields = PilotWidgetInspector.fieldsUnder(element);
     if (fields.length != 1) {
       return 'Expected one text field, found ${fields.length}.';
@@ -2140,7 +2153,7 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
       if (text != null) {
-        final mismatch = _fieldMismatch(element, text, mode, exact);
+        final mismatch = _valueMismatch(element, target, text, mode, exact);
         if (mismatch != null) {
           return ServiceExtensionResponse.error(
             ServiceExtensionResponse.extensionError,
@@ -2703,7 +2716,7 @@ extension _WidgetExtensions on FlutterPilot {
                       PilotWidgetInspector.lastAmbiguity ??
                       'Widget "$target" is not $mode on screen.';
                 } else if (text != null) {
-                  problem = _fieldMismatch(element, text, mode, exact);
+                  problem = _valueMismatch(element, target, text, mode, exact);
                 }
               }
               r = problem == null

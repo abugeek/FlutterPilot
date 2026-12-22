@@ -1,0 +1,748 @@
+import 'dart:convert';
+
+typedef _Json = Map<String, dynamic>;
+typedef _Call = Future<_Json> Function(String, _Json);
+
+const _checks = {
+  'typography':
+      'Reuse the reference TextTheme and its weight, tracking and line height for the same text role.',
+  'padding':
+      'Match the reference EdgeInsets in left, top, right, bottom order. Keep border widths separate.',
+  'fill': 'Use the reference ColorScheme role in this theme and control state.',
+  'radius':
+      'Reuse the reference shape and corner radii in the component theme.',
+  'size':
+      'Compare parent constraints and minimumSize before changing the component. Check a narrow screen again.',
+};
+
+const _defaultChecks = ['typography', 'padding'];
+final _color = RegExp(r'^#(?:[a-fA-F0-9]{6}|[a-fA-F0-9]{8})$');
+final _dimensions = RegExp(r'^([1-9]\d{1,3})x([1-9]\d{1,3})$');
+const _presets = {
+  'phone': '390x844',
+  'mobile_portrait': '390x844',
+  'mobile_landscape': '844x390',
+  'tablet': '768x1024',
+  'desktop': '1280x800',
+};
+
+void _require(bool condition, String message) {
+  if (!condition) throw FormatException(message);
+}
+
+/// Validate the entire review before a tool can resize the running application.
+void validateVisualReview(_Json spec) {
+  _require(
+    spec.keys.every(
+      const {'preview', 'viewports', 'designSpec', 'pairs'}.contains,
+    ),
+    'Visual review accepts preview, viewports, designSpec and pairs.',
+  );
+  if (spec.containsKey('preview')) {
+    _require(spec['preview'] is bool, 'preview must be a boolean.');
+  }
+  if (spec.containsKey('viewports')) {
+    final views = spec['viewports'];
+    if (views is! List || views.isEmpty || views.length > 4) {
+      throw const FormatException('Specify 1–4 viewports.');
+    }
+    final seen = <String>{};
+    for (final view in views) {
+      final size = _presets[view] ?? view;
+      final m = size is String ? _dimensions.firstMatch(size) : null;
+      _require(
+        m != null &&
+            int.parse(m[1]!) <= 4096 &&
+            int.parse(m[2]!) <= 4096 &&
+            seen.add(size),
+        'Use distinct phone, tablet, desktop or WxH viewports up to 4096 dp.',
+      );
+    }
+  }
+  if (spec.containsKey('designSpec')) {
+    final rules = spec['designSpec'];
+    if (rules is! Map || rules.isEmpty) {
+      throw const FormatException('designSpec must contain approved values.');
+    }
+    for (final MapEntry(:key, :value) in rules.entries) {
+      _require(
+        const {'spacing', 'fontSizes', 'radii', 'colors'}.contains(key),
+        'Use spacing, fontSizes, radii or colors in designSpec.',
+      );
+      _require(
+        value is List &&
+            value.isNotEmpty &&
+            value.length <= 128 &&
+            value.every(
+              (v) => key == 'colors'
+                  ? v is String && _color.hasMatch(v)
+                  : v is num && v.isFinite && v >= 0,
+            ),
+        'designSpec.$key needs 1–128 ${key == 'colors' ? '#RRGGBB or #AARRGGBB colors' : 'nonnegative numbers'}.',
+      );
+    }
+  }
+  if (!spec.containsKey('pairs')) return;
+  final pairs = spec['pairs'];
+  if (pairs is! List || pairs.isEmpty || pairs.length > 4) {
+    throw const FormatException('Specify 1–4 visual pairs.');
+  }
+  for (final pair in pairs) {
+    if (pair is! Map ||
+        !pair.keys.every(const {'reference', 'target', 'checks'}.contains)) {
+      throw const FormatException(
+        'A pair accepts reference, target and checks.',
+      );
+    }
+    for (final name in ['reference', 'target']) {
+      final key = pair[name];
+      _require(
+        key is String &&
+            key.isNotEmpty &&
+            key.trim() == key &&
+            key.length <= 160 &&
+            !RegExp(r'[\x00-\x1f]').hasMatch(key),
+        'Pair $name must be an exact widget key of 1–160 characters.',
+      );
+    }
+    _require(pair['reference'] != pair['target'], 'Choose two distinct keys.');
+    if (pair.containsKey('checks')) {
+      final checks = pair['checks'];
+      _require(
+        checks is List &&
+            checks.isNotEmpty &&
+            checks.length <= _checks.length &&
+            checks.every(_checks.containsKey) &&
+            checks.toSet().length == checks.length,
+        'Choose distinct checks from ${_checks.keys.join(", ")}.',
+      );
+    }
+  }
+}
+
+// Only explicit project rules and concrete accessibility/layout failures block
+// the review. Material grid suggestions and intentional ellipses need judgment.
+const _auditHints = {
+  'overflows': (
+    'Layout overflows',
+    'Inspect the first tight ancestor. Let text wrap and recheck constraints.',
+  ),
+  'clippedElements': (
+    'Clipped interactive elements',
+    'Check the clip bounds and scroll clearance for the control.',
+  ),
+  'crampedScrollables': (
+    'Cramped scrollables',
+    'Give the scrollable space after fixed children and safe insets.',
+  ),
+  'tapTargets': (
+    'Small tap targets',
+    'Enlarge the interactive area with internal padding or minimumSize.',
+  ),
+  'lowContrast': (
+    'Low contrast text',
+    'Pair the foreground and background theme colors and measure contrast again.',
+  ),
+  'unlabeled': (
+    'Controls without a label',
+    'Add a localized tooltip or semantic label describing the action.',
+  ),
+  'designMismatches': (
+    'Outside designSpec',
+    'Choose the nearest approved token for this role in designSpec.',
+  ),
+  'readingOrderJumps': (
+    'Reading order jumps',
+    'Check screen reader order against the visual grouping.',
+  ),
+  'clippedText': (
+    'Truncated text',
+    'Check that truncation is intentional at large text sizes.',
+  ),
+  'coveredText': (
+    'Text behind a floating button',
+    'Confirm the last row can scroll above the floating action.',
+  ),
+  'offGridSpacing': (
+    'Spacing off the 4dp grid',
+    'Compare deliberate spacing with neighboring components.',
+  ),
+  'offGridRadii': (
+    'Corner radii off the 4dp grid',
+    'Check whether the shape comes from a shared component.',
+  ),
+  'outsideScheme': (
+    'Outside the ColorScheme',
+    'Check whether the color is a deliberate brand exception.',
+  ),
+};
+const _advisory = {
+  'readingOrderJumps',
+  'clippedText',
+  'coveredText',
+  'offGridSpacing',
+  'offGridRadii',
+  'outsideScheme',
+};
+
+bool _validCounts(Map counts, {bool design = false}) =>
+    counts.keys.toSet().containsAll([
+      'overflows',
+      'tapTargets',
+      'unlabeled',
+      'lowContrast',
+      'readingOrderJumps',
+      if (design) 'designMismatches',
+    ]) &&
+    counts.entries.every(
+      (entry) =>
+          _auditHints.containsKey(entry.key) &&
+          entry.value is int &&
+          entry.value >= 0,
+    );
+
+/// A clean screen after fixture cleanup must never erase an issue seen in
+/// a transient state (e.g. a dialog with the keyboard open).
+void includePhaseReviews(_Json review, List phases) {
+  final findings = review['findings'] as List;
+  for (final phase in phases) {
+    final audit = phase['review'];
+    if (audit == null) continue;
+    final counts = audit['findings'];
+    if (counts is! Map ||
+        !_validCounts(counts) ||
+        audit['incomplete'] != false) {
+      review['passed'] = false;
+      review['incomplete'] = true;
+      findings.add({
+        'phase': phase['name'],
+        'severity': 'incomplete',
+        'kind': 'coverage',
+        'advice': 'This case did not return complete visual evidence.',
+      });
+      continue;
+    }
+    for (final MapEntry(:key, :value) in counts.entries) {
+      if (value == 0) continue;
+      final advisory = _advisory.contains(key);
+      if (!advisory) review['passed'] = false;
+      findings.add({
+        'phase': phase['name'],
+        'kind': key,
+        'count': value,
+        'severity': advisory ? 'advisory' : 'error',
+        'advice': _auditHints[key]!.$2,
+      });
+    }
+  }
+}
+
+String _short(String value, [int max = 180]) =>
+    value.length <= max ? value : '${value.substring(0, max)}…';
+
+// The structured verdict determines pass/fail. Extract at most one example
+// per category, keeping the first affected viewport and dropping quoted copy.
+Map<String, String> _examples(String report) {
+  final examples = <String, String>{};
+  var viewport = '';
+  String? pending;
+  for (final raw in const LineSplitter().convert(_short(report, 32000))) {
+    final line = raw.trim();
+    if (line.startsWith('• ')) {
+      viewport = '${_short(line.split(':').first, 50)} ';
+      pending = null;
+    } else if (pending != null) {
+      final value = line
+          .replaceFirst(RegExp(r'^- '), '')
+          .replaceAll(RegExp(r'"[^"]*"'), '…');
+      if (value.isNotEmpty) examples[pending] = _short('$viewport$value');
+      pending = null;
+    } else if (line.endsWith('):')) {
+      for (final entry in _auditHints.entries) {
+        if (!examples.containsKey(entry.key) &&
+            line.startsWith(entry.value.$1)) {
+          pending = entry.key;
+          break;
+        }
+      }
+    }
+  }
+  return examples;
+}
+
+// The app supplies its own approved values. Never turn a generic Material
+// suggestion into the expected design or choose a color by numeric distance.
+_Json _details(String key, String? example, Map? rules) {
+  if (example == null) return {};
+  if (key == 'tapTargets' || key == 'lowContrast') {
+    final m =
+        (key == 'tapTargets'
+                ? RegExp(
+                    r'Tap target ([\d.]+x[\d.]+) is smaller than (\d+x\d+)',
+                  )
+                : RegExp(r'contrast ([\d.]+:1) .*needs ([\d.]+:1)'))
+            .firstMatch(example);
+    if (m != null) return {'actual': m[1], 'minimum': m[2]};
+  }
+  if (key != 'designMismatches' || rules == null) return {};
+  final m = RegExp(
+    r' (padding|spacing|runSpacing|margin|gap|radius|type|text color|fill) '
+    r'(#[0-9A-F]{8}|[\d.]+)(?:sp(?:/\d+)?)?(?: \(×\d+\))?$',
+  ).firstMatch(example);
+  if (m == null) return {};
+  final group = switch (m[1]) {
+    'type' => 'fontSizes',
+    'radius' => 'radii',
+    'fill' || 'text color' => 'colors',
+    _ => 'spacing',
+  };
+  final values = rules[group];
+  if (values is! List) return {};
+  final options = values.toList();
+  final observed = num.tryParse(m[2]!);
+  if (observed != null && observed.isFinite && group != 'colors') {
+    options.sort(
+      (a, b) => (a - observed).abs().compareTo((b - observed).abs()),
+    );
+  }
+  return {
+    'property': m[1],
+    'actual': observed ?? m[2],
+    'approved': options.take(4).toList(),
+    if (options.length > 4) 'approvedCount': options.length,
+  };
+}
+
+String? _location(String? text) => text == null
+    ? null
+    : RegExp(r'lib[/\\][\w./\\-]+\.dart:\d+(?::\d+)?').firstMatch(text)?[0];
+
+/// At most one audit, one batch visibility check and eight inspections. All
+/// measurements belong to this invocation, including after a hot reload.
+Future<_Json> visualReview(_Json spec, _Call call) async {
+  validateVisualReview(spec);
+  final review = _Review(call);
+  await review.audit(spec);
+  if (spec['pairs'] case final List pairs) {
+    if (review.restored) await review.compare(pairs.cast<Map>());
+  }
+  return review.result();
+}
+
+class _Review {
+  final _Call call;
+  final findings = <_Json>[];
+  final artifacts = <Object>[];
+  final comparisons = <_Json>[];
+  final summary = <String, dynamic>{};
+  bool restored = false;
+  _Review(this.call);
+
+  _Json result() => {
+    'passed': findings.every((item) => item['severity'] == 'advisory'),
+    'incomplete': findings.any((item) => item['severity'] == 'incomplete'),
+    'audit': summary,
+    'comparisons': comparisons,
+    'findings': findings,
+    'artifacts': artifacts,
+  };
+
+  void missing(String kind, String advice, [_Json details = const {}]) =>
+      findings.add({
+        'severity': 'incomplete',
+        'kind': kind,
+        'advice': advice,
+        ...details,
+      });
+
+  Future<_Json> request(String tool, _Json args) async {
+    final reply = await call(tool, args);
+    final files = reply['artifacts'];
+    if (files is List) {
+      for (final file in files.take(5)) {
+        final id = file is Map ? file['id'] : file;
+        if (id is! String ||
+            id.isEmpty ||
+            id.length > 128 ||
+            artifacts.length >= 14 ||
+            (file is Map &&
+                file.containsKey('bytes') &&
+                (file['bytes'] is! int || file['bytes'] <= 0))) {
+          continue;
+        }
+        artifacts.add(
+          file is Map
+              ? {
+                  'id': id,
+                  if (file['bytes'] is int) 'bytes': file['bytes'],
+                  if (file['path'] is String) 'path': _short(file['path'], 512),
+                }
+              : id,
+        );
+      }
+    }
+    if (reply['truncated'] == true || reply['incomplete'] == true) {
+      missing(
+        tool,
+        'Retrieve the complete session result before using these measurements.',
+      );
+    }
+    return reply;
+  }
+
+  Future<void> audit(_Json spec) async {
+    final expected = (spec['viewports'] as List?)?.length ?? 1;
+    final reply = await request('audit_screen_health', {
+      'designQuality': true,
+      for (final name in ['designSpec', 'preview', 'viewports'])
+        if (spec.containsKey(name)) name: spec[name],
+    });
+    final facts = reply['result'];
+    if (facts is! Map) {
+      missing(
+        'audit',
+        'No structured audit. Check the connected app and server versions.',
+      );
+      return;
+    }
+    restored = reply['ok'] == true && facts['restored'] == true;
+    final counts = facts['findings'];
+    summary.addAll({
+      'expected': expected,
+      'audited': facts['audited'] is int ? facts['audited'] : 0,
+      'restored': facts['restored'] == true,
+      if (facts['status'] is String) 'status': _short(facts['status'], 24),
+      if (facts['loading'] == true) 'loading': true,
+      for (final key in ['failed', 'skipped'])
+        if (facts[key] is int && facts[key] != 0) key: facts[key],
+      if (spec.containsKey('viewports')) 'viewports': spec['viewports'],
+    });
+    if (!restored ||
+        facts['truncated'] == true ||
+        facts['status'] != 'ok' ||
+        facts['incomplete'] != false ||
+        facts['loading'] != false ||
+        facts['failed'] != 0 ||
+        facts['skipped'] != 0 ||
+        facts['audited'] != expected) {
+      missing(
+        'audit',
+        'Check layout coverage and the original viewport. Repeat on a settled screen with real constraints.',
+        {if (facts['reason'] is String) 'reason': _short(facts['reason'])},
+      );
+    }
+    if (spec['preview'] == true) {
+      final shots = artifacts
+          .map((a) => a is Map ? a['id'] : a)
+          .whereType<String>()
+          .where((id) => id.endsWith('.png'))
+          .toSet()
+          .length;
+      summary['previews'] = shots;
+      if (shots != expected) {
+        missing('preview', 'Capture one preview per requested viewport.', {
+          'expected': expected,
+          'actual': shots,
+        });
+      }
+    }
+    if (counts is! Map || !_validCounts(counts, design: true)) {
+      missing(
+        'coverage',
+        'Design or accessibility counts are missing or invalid. Check the SDK and rerun the audit.',
+      );
+      return;
+    }
+    final examples = _examples(reply['text'] is String ? reply['text'] : '');
+    for (final MapEntry(:key, :value) in counts.entries) {
+      if (value == 0) continue;
+      final example = examples[key];
+      findings.add({
+        'severity': _advisory.contains(key) ? 'advisory' : 'error',
+        'kind': key,
+        'count': value,
+        'example': ?example,
+        'location': ?_location(example),
+        ..._details(key, example, spec['designSpec']),
+        'advice': _auditHints[key]!.$2,
+      });
+    }
+  }
+
+  Future<void> compare(List<Map> pairs) async {
+    final keys = <String>{
+      for (final pair in pairs) ...[pair['reference'], pair['target']],
+    };
+    // Inspection can scroll to a missing key. Check the current screen first.
+    final visible = await request('assert_widget', {
+      'asserts': [
+        for (final key in keys) {'key': key, 'visibility': 'visible'},
+      ],
+    });
+    final result = visible['result'];
+    if (visible['ok'] != true ||
+        result is! Map ||
+        result['incomplete'] == true ||
+        result['truncated'] == true ||
+        result['passed'] != true ||
+        result['total'] != keys.length ||
+        result['passedCount'] != keys.length) {
+      missing(
+        'visibility',
+        'Show both controls on the same screen and confirm exact widget keys before comparing.',
+        {'keys': keys.toList()},
+      );
+      return;
+    }
+
+    final widgets = <String, Map>{};
+    for (final key in keys) {
+      final reply = await request('inspect_widget', {
+        'key': key,
+        'style': true,
+        'layout': true,
+      });
+      final data = _inspection(reply);
+      final widget = data?['widget'];
+      if (data == null || widget is! Map || widget['key'] != key) {
+        missing(
+          'inspection',
+          'No exact inspection. Use a unique explicit key on the rendered component.',
+          {'target': key},
+        );
+        continue;
+      }
+      widgets[key] = data;
+      final issues = data['issues'];
+      if (issues is List && issues.isNotEmpty) {
+        findings.add({
+          'severity': 'error',
+          'kind': 'layout',
+          'target': key,
+          'location': ?_source(data),
+          if (issues.first is String) 'example': _short(issues.first),
+          'advice':
+              'Check the first constraining ancestor in inspect_widget(layout: true).',
+        });
+      }
+    }
+    for (final pair in pairs) {
+      final reference = widgets[pair['reference']];
+      final target = widgets[pair['target']];
+      if (reference == null || target == null) continue;
+      final details = {
+        'target': pair['target'],
+        'reference': pair['reference'],
+        'location': ?_source(target),
+        'referenceLocation': ?_source(reference),
+      };
+      final matched = <String>[];
+      final checks = (pair['checks'] as List? ?? _defaultChecks).cast<String>();
+      for (final check in checks) {
+        final expected = _measure(reference, check);
+        final actual = _measure(target, check);
+        if (expected == null || actual == null) {
+          missing(
+            check,
+            'Select a narrower widget with fully measured $check. Mixed, missing or capped styles cannot be compared.',
+            {
+              ...details,
+              'unmeasured': [
+                if (expected == null) pair['reference'],
+                if (actual == null) pair['target'],
+              ],
+            },
+          );
+          continue;
+        }
+        final differences = {
+          ...expected.keys,
+          ...actual.keys,
+        }.where((k) => !_equal(expected[k], actual[k])).toList();
+        if (differences.isEmpty) {
+          matched.add(check);
+        } else {
+          // Show the first actionable difference and count the rest. A form
+          // can contain dozens of runs. Do not include any user-entered text.
+          final property = differences.first;
+          findings.add({
+            'severity': 'error',
+            'kind': check,
+            ...details,
+            'property': property,
+            'expected': expected[property],
+            'actual': actual[property],
+            'differences': differences.length,
+            'advice': _checks[check],
+          });
+        }
+      }
+      comparisons.add({...details, 'matched': matched, 'checks': checks});
+    }
+  }
+}
+
+String? _source(Map data) {
+  final source = data['source'];
+  return source is Map && source['loc'] is String
+      ? _short(source['loc'])
+      : null;
+}
+
+// inspect_widget returns JSON as text. Some clients also expose these fields
+// directly. Never parse a truncated text prefix as a successful inspection.
+Map? _inspection(_Json reply) {
+  if (reply['ok'] != true) return null;
+  dynamic data = reply['result'];
+  if (data is! Map || !data.containsKey('widget')) {
+    final raw = reply['text'];
+    if (raw is! String || raw.length > 65536) return null;
+    try {
+      data = jsonDecode(raw);
+    } on FormatException {
+      return null;
+    }
+  }
+  if (data is! Map ||
+      data['error'] != null ||
+      data['incomplete'] == true ||
+      data['truncated'] == true ||
+      (data['issues'] != null && data['issues'] is! List)) {
+    return null;
+  }
+  return data;
+}
+
+bool _equal(Object? a, Object? b) {
+  if (a is List && b is List) {
+    return a.length == b.length && a.indexed.every((e) => e.$2 == b[e.$1]);
+  }
+  return a == b;
+}
+
+bool _number(Object? value) => value is num && value.isFinite;
+
+bool _insets(Object? value) =>
+    value is List && value.length == 4 && value.every(_number);
+
+/// Compare measured properties in paint-tree order. A related component with
+/// different copy can match. Missing data is never an empty successful match.
+_Json? _measure(Map data, String check) {
+  if (check == 'size') {
+    // LayoutExplorer preserves fractional dp. SourceLocator bounds round.
+    final layout = data['layout'];
+    if (layout is List && layout.isNotEmpty && layout.first is String) {
+      final size = RegExp(
+        r'  (\d+(?:\.\d+)?)×(\d+(?:\.\d+)?)  ',
+      ).firstMatch(_short(layout.first, 512));
+      if (size != null) {
+        final w = num.tryParse(size[1]!);
+        final h = num.tryParse(size[2]!);
+        if (w == null ||
+            h == null ||
+            !w.isFinite ||
+            !h.isFinite ||
+            w <= 0 ||
+            h <= 0) {
+          return null;
+        }
+        return {'width': w, 'height': h};
+      }
+    }
+    final bounds = data['widget']['bounds'];
+    if (bounds is! Map ||
+        !_number(bounds['w']) ||
+        !_number(bounds['h']) ||
+        bounds['w'] <= 0 ||
+        bounds['h'] <= 0) {
+      return null;
+    }
+    return {'width': bounds['w'], 'height': bounds['h']};
+  }
+  final style = data['style'];
+  if (style is! Map ||
+      style['truncated'] == true ||
+      style['incomplete'] == true) {
+    return null;
+  }
+  if ((check == 'fill' || check == 'radius') &&
+      style['note'] is String &&
+      style['note'].contains('CustomPaint')) {
+    return null;
+  }
+  final out = <String, dynamic>{};
+  final String field = switch (check) {
+    'typography' => 'text',
+    'padding' => 'padding',
+    _ => 'boxes',
+  };
+  final rows = style[field];
+  if (rows != null && (rows is! List || rows.length > 8)) return null;
+  for (final (i, row) in (rows as List? ?? const []).indexed) {
+    if (row is! Map) return null; // Includes "+N more" from StyleExplorer.
+    switch (check) {
+      case 'typography':
+        if (row['mixed'] == true ||
+            !_number(row['size']) ||
+            !_number(row['weight'])) {
+          return null;
+        }
+        for (final name in [
+          'size',
+          'weight',
+          'font',
+          'height',
+          'letterSpacing',
+          'scaled',
+          'italic',
+          'decoration',
+          'color',
+        ]) {
+          if (!row.containsKey(name)) continue;
+          final value = row[name];
+          final valid = switch (name) {
+            'font' || 'decoration' => value is String && value.length <= 96,
+            'color' => value is String && _color.hasMatch(value),
+            'italic' => value is bool,
+            _ => _number(value),
+          };
+          if (!valid) return null;
+          out['text[$i].$name'] = value;
+        }
+      case 'padding':
+        if (!_insets(row['ltrb'])) return null;
+        out['padding[$i].ltrb'] = row['ltrb'];
+      case 'fill':
+        if (row.containsKey('gradient')) return null; // No direction/stops.
+        if (row.containsKey('color')) {
+          if (row['color'] is! String || !_color.hasMatch(row['color'])) {
+            return null;
+          }
+          out['boxes[$i].color'] = row['color'];
+        }
+      case 'radius':
+        if (row.containsKey('radius')) {
+          if (!_number(row['radius']) && !_insets(row['radius'])) return null;
+          out['boxes[$i].radius'] = row['radius'];
+        }
+        if (row.containsKey('shape')) {
+          if (row['shape'] is! String || row['shape'].length > 80) return null;
+          out['boxes[$i].shape'] = row['shape'];
+        }
+    }
+  }
+  if (out.isNotEmpty) return out;
+  final around = style['paddingAround'];
+  if (check == 'padding' && around is Map && _insets(around['ltrb'])) {
+    return {'paddingAround.ltrb': around['ltrb']};
+  }
+  final behind = style['behind'];
+  if (check == 'fill' &&
+      behind is Map &&
+      behind['color'] is String &&
+      !behind.containsKey('gradient') &&
+      _color.hasMatch(behind['color'])) {
+    return {'behind.color': behind['color']};
+  }
+  return null;
+}

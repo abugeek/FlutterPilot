@@ -1,0 +1,860 @@
+import 'dart:convert';
+
+import 'package:fp_cli/src/feature_probe.dart';
+import 'package:fp_cli/src/smoke.dart';
+import 'package:test/test.dart';
+
+const _check = {
+  'tool': 'assert_widget',
+  'arguments': {'key': 'result', 'text': '9.81', 'exact': true},
+};
+
+const _tap = {
+  'tool': 'tap_widget',
+  'arguments': {'key': 'convert'},
+};
+
+const _profile = {
+  'performance': {'minFrames': 40, 'maxJankPercent': 5},
+};
+
+FeaturePlan _plan([FeatureJson more = const {}]) => FeaturePlan({
+  'id': 'convert',
+  'brief': 'Convert and confirm the displayed value.',
+  'cases': [
+    {
+      'name': 'decimal',
+      'steps': [_check],
+    },
+  ],
+  ...more,
+});
+
+McpAnswer _ok(
+  FeatureJson facts, {
+  String text = '',
+  List<List<int>> images = const [],
+}) => McpAnswer(false, text, images, facts);
+
+McpAnswer _summary({
+  bool connected = true,
+  String build = 'debug',
+  String device = 'default',
+  String text = '',
+  int errorCount = 0,
+}) => _ok({
+  'connected': connected,
+  'errorCount': errorCount,
+  if (connected) ...{
+    'device': device,
+    'platform': 'android',
+    'route': '/convert',
+    'buildMode': build,
+  },
+  'text': text,
+}, text: text);
+
+McpAnswer _errors(List<FeatureJson> errors) => _ok({
+  'count': errors.length,
+  'hasErrors': errors.isNotEmpty,
+  'errors': errors,
+});
+
+McpAnswer _frames(FeatureJson data) => McpAnswer(
+  false,
+  'Frame Budget & Jank Profile:\n${jsonEncode(data)}\nProfile build.',
+  [],
+);
+
+const _sample = {
+  'sampleCount': 40,
+  'frameBudgetMs': 8.33,
+  'uiOverruns': 1,
+  'rasterOverruns': 1,
+  'highLatencyCount': 9,
+  'jankCount': 2,
+  'jankPercentage': 5.0,
+};
+
+McpAnswer _reference(String key) => McpAnswer(
+  false,
+  jsonEncode({
+    'widget': {'key': key, 'type': 'Text'},
+    'source': {'loc': 'lib/converter.dart:46:9', 'type': 'Text'},
+    'style': {
+      'text': [
+        {'size': 18, 'weight': 600, 'text': 'Current draft'},
+      ],
+    },
+    'reference': {
+      'calls': [
+        {
+          'constructor': 'Text',
+          'example': 'lib/converter.dart:46',
+          'parameters': ['style'],
+        },
+      ],
+      'nearbyCandidates': {},
+      'widthCandidates': [],
+    },
+  }),
+  [],
+);
+
+/// Responses mirror the structured verdicts the MCP server returns. Keep the
+/// real fixture, visual review and response projection on the execution path.
+class _Probe {
+  final tools = {
+    'list_connected_devices',
+    'hot_reload',
+    'profile_frame_budget',
+    'execute_action_chain',
+    'assert_widget',
+    'tap_widget',
+    'inspect_widget',
+    'get_errors',
+    'audit_screen_health',
+    'simulate_network',
+    'set_app_settings',
+  };
+  final log = <({String tool, FeatureJson args})>[];
+  List<String> get names => log.map((e) => e.tool).toList();
+  McpAnswer? Function(String, FeatureJson)? replace;
+  String build = 'debug';
+  FeatureJson counts = {
+    'overflows': 0,
+    'tapTargets': 0,
+    'unlabeled': 0,
+    'lowContrast': 0,
+    'readingOrderJumps': 0,
+  };
+
+  Future<McpAnswer> call(String tool, FeatureJson args) async {
+    log.add((tool: tool, args: args));
+    return replace?.call(tool, args) ??
+        switch (tool) {
+          'get_app_summary' => _summary(build: build),
+          'list_connected_devices' => McpAnswer(
+            false,
+            'Active app writer lease: writer.',
+            [],
+            {'instance': 'x', 'device': 'default', 'writer': 'writer'},
+          ),
+          'hot_reload' => McpAnswer(false, '✓ Reloaded.', []),
+          'assert_widget' => _ok({
+            'passed': true,
+            'check': 'key',
+            'expected': args['key'],
+            'found': 1,
+          }),
+          'inspect_widget' => _reference(args['key']),
+          'execute_action_chain' => _ok(
+            {
+              'passed': true,
+              'completedSteps': args['steps'].length,
+              'totalSteps': args['steps'].length,
+              if (args['review'] == true)
+                'review': {'incomplete': false, 'findings': counts},
+            },
+            images: args['review'] == true
+                ? [
+                    [1, 2, 3],
+                  ]
+                : [],
+          ),
+          'profile_frame_budget' =>
+            args['reset'] == true
+                ? _frames({
+                    'status': 'no_frames_recorded',
+                    'sampleCount': 0,
+                    'jankPercentage': 0.0,
+                    'frameBudgetMs': 8.33,
+                  })
+                : _frames(_sample),
+          'get_errors' => _errors([]),
+          'audit_screen_health' => _ok({
+            'status': 'ok',
+            'requested': 0,
+            'visited': 0,
+            'audited': 1,
+            'failed': 0,
+            'skipped': 0,
+            'restored': true,
+            'incomplete': false,
+            'loading': false,
+            'findings': {
+              'overflows': 0,
+              'tapTargets': 0,
+              'unlabeled': 0,
+              'lowContrast': 0,
+              'readingOrderJumps': 0,
+              'designMismatches': 0,
+            },
+          }),
+          'set_app_settings' => McpAnswer(false, '✓ Applied', []),
+          'simulate_network' => McpAnswer(
+            false,
+            jsonEncode({
+              'status': 'success',
+              'condition': args['condition'] ?? 'normal',
+              if (args['restore'] == true) 'restored': true,
+            }),
+            [],
+          ),
+          _ => throw StateError('Unexpected tool $tool'),
+        };
+  }
+
+  Future<FeatureJson> run({
+    FeatureJson plan = const {},
+    bool prepare = false,
+    bool reload = false,
+    String? expectedInstance,
+    String? expectedDevice,
+  }) => probeFeature(
+    _plan(plan),
+    call: call,
+    tools: () async => tools,
+    prepare: prepare,
+    reload: reload,
+    expectedInstance: expectedInstance,
+    expectedDevice: expectedDevice,
+    project: (answer) => {
+      'ok': !answer.isError,
+      'text': answer.text,
+      'result': answer.structured,
+      if (answer.images.isNotEmpty)
+        'artifacts': [
+          for (final bytes in answer.images)
+            {'id': 'fixture.png', 'bytes': bytes.length},
+        ],
+    },
+  );
+}
+
+void _incomplete(FeatureJson answer) {
+  expect(answer['passed'], isFalse, reason: '$answer');
+  expect(answer['incomplete'], isTrue);
+  expect(answer['reason'], isNotEmpty);
+}
+
+void main() {
+  test(
+    'transient findings survive cleanup even when the final audit is clean',
+    () async {
+      final app = _Probe();
+      final plan = {
+        'cases': [
+          {
+            'name': 'dialog',
+            'steps': [_check],
+            'review': true,
+          },
+        ],
+      };
+      app.counts['lowContrast'] = 1;
+      final answer = await app.run(plan: plan);
+      expect(answer['passed'], false);
+      expect(answer['incomplete'], false);
+      expect(answer['visual']['findings'].single['phase'], 'dialog');
+      app.counts['lowContrast'] = 0;
+      app.counts['readingOrderJumps'] = 1;
+      expect((await app.run(plan: plan))['passed'], true);
+      app.counts.remove('overflows');
+      expect((await app.run(plan: plan))['incomplete'], true);
+    },
+  );
+
+  test('the writer instance is pinned and checked before dispatch', () async {
+    final app = _Probe();
+    final ready = await app.run(prepare: true);
+    expect(ready['instance'], 'x');
+    expect(ready['device'], 'default');
+    _incomplete(
+      await app.run(expectedInstance: 'other', expectedDevice: 'default'),
+    );
+    _incomplete(await app.run(expectedInstance: 'x', expectedDevice: 'other'));
+    expect(app.names, isNot(contains('execute_action_chain')));
+    final answer = await app.run(
+      expectedInstance: 'x',
+      expectedDevice: 'default',
+    );
+    expect(answer['passed'], isTrue);
+    expect(answer['instance'], 'x');
+    expect(answer['device'], 'default');
+    expect(app.log[app.names.indexOf('execute_action_chain') - 1].args, {
+      'writer': 'status',
+    });
+
+    app.log.clear();
+    app.replace = (t, a) =>
+        t == 'list_connected_devices' && a['writer'] == 'status'
+        ? _ok({
+            'instance': 'replacement',
+            'device': 'default',
+            'writer': 'writer',
+          })
+        : null;
+    await expectLater(app.run(reload: true), throwsStateError);
+    expect(app.names, isNot(contains('hot_reload')));
+    expect(app.names, isNot(contains('execute_action_chain')));
+  });
+
+  test(
+    'a stale warning is permitted only before an intentional hot reload',
+    () async {
+      const stale =
+          '• Route: /\n• Code: lib/page.dart changed. Call hot_reload.';
+      final app = _Probe()
+        ..replace = (t, _) =>
+            t == 'get_app_summary' ? _summary(text: stale) : null;
+      _incomplete(await app.run());
+      _incomplete(await app.run(prepare: true));
+      expect(app.names, isNot(contains('list_connected_devices')));
+      _incomplete(await app.run(reload: true));
+      expect(app.names, contains('hot_reload'));
+      expect(app.names, isNot(contains('execute_action_chain')));
+
+      app.log.clear();
+      app.replace = (t, a) => t == 'get_app_summary' && a['setup'] == true
+          ? _summary(text: stale)
+          : null;
+      final current = await app.run(reload: true);
+      expect(current['passed'], isTrue, reason: '$current');
+      expect(
+        app.names,
+        containsAllInOrder([
+          'hot_reload',
+          'get_app_summary',
+          'execute_action_chain',
+        ]),
+      );
+      app.log.clear();
+      app.replace = (t, a) =>
+          t == 'get_app_summary' && app.names.contains('execute_action_chain')
+          ? _summary(text: stale)
+          : null;
+      _incomplete(await app.run());
+      expect(app.names, contains('execute_action_chain'));
+    },
+  );
+
+  test(
+    'inactive, paused, starting and disconnected devices stop before actions',
+    () async {
+      for (final warning in [
+        '• App inactive: a system dialog is covering the app.',
+        '• App window: paused (not visible).',
+        '• Starting: main() has not called runApp yet.',
+        '• Device: Android phone is locked.',
+      ]) {
+        final app = _Probe()
+          ..replace = (t, _) =>
+              t == 'get_app_summary' ? _summary(text: warning) : null;
+        _incomplete(await app.run(reload: true));
+        expect(app.names, ['get_app_summary']);
+      }
+    },
+  );
+
+  test(
+    'missing source evidence is incomplete and reference text is omitted',
+    () async {
+      final app = _Probe();
+      final plan = {
+        'references': ['original'],
+      };
+      final ready = await app.run(plan: plan, prepare: true);
+      expect(jsonEncode(ready), isNot(contains('Current draft')));
+      expect(ready['references'].single['style']['text'].single['weight'], 600);
+      final data = jsonDecode(_reference('original').text) as Map;
+      for (final body in [
+        '{...',
+        jsonEncode({...data, 'source': null}),
+        jsonEncode({
+          ...data,
+          'reference': {'calls': []},
+        }),
+        jsonEncode({
+          ...data,
+          'reference': {'note': 'App sources unavailable.'},
+        }),
+      ]) {
+        app.replace = (t, _) =>
+            t == 'inspect_widget' ? McpAnswer(false, body, []) : null;
+        _incomplete(await app.run(plan: plan, prepare: true));
+      }
+    },
+  );
+
+  test(
+    'malformed or late error evidence cannot produce a clean result',
+    () async {
+      final app = _Probe();
+      for (final errors in [
+        {'hasErrors': false, 'count': 1, 'errors': []},
+        {'hasErrors': true, 'count': 0, 'errors': []},
+        {
+          'hasErrors': true,
+          'count': 1,
+          'errors': ['unstructured'],
+        },
+        {
+          'hasErrors': true,
+          'count': 1,
+          'errors': [
+            {'beforeReload': true},
+          ],
+        },
+        {'hasErrors': false, 'count': 0, 'errors': [], 'status': 'partial'},
+      ]) {
+        app.replace = (t, _) => t == 'get_errors' ? _ok(errors) : null;
+        _incomplete(await app.run());
+      }
+      app.replace = (t, _) =>
+          t == 'get_app_summary' && app.names.contains('get_errors')
+          ? _summary(errorCount: 1)
+          : null;
+      _incomplete(await app.run());
+    },
+  );
+
+  test(
+    'old profile samples and impossible counters never satisfy a budget',
+    () async {
+      expect(
+        () => _plan({
+          'performance': {'minFrames': 121, 'maxJankPercent': 10},
+        }),
+        throwsFormatException,
+      );
+      final app = _Probe()..build = 'profile';
+      app.replace = (t, a) => t == 'profile_frame_budget' && a['reset'] == true
+          ? _frames(_sample)
+          : null;
+      _incomplete(await app.run(plan: _profile));
+      expect(app.names, isNot(contains('execute_action_chain')));
+      for (final stats in [
+        {..._sample, 'uiOverruns': -1},
+        {..._sample, 'rasterOverruns': 3},
+        {..._sample, 'jankPercentage': -5},
+        {..._sample, 'sampleCount': 121},
+        {..._sample, 'jankPercentage': 0},
+        {..._sample, 'highLatencyCount': 41},
+        {
+          ..._sample,
+          'note': 'App window is not visible, so new frames are not profiled.',
+        },
+      ]) {
+        app.replace = (t, a) =>
+            t == 'profile_frame_budget' && a.isEmpty ? _frames(stats) : null;
+        _incomplete(await app.run(plan: _profile));
+      }
+      expect(
+        frameVerdict({
+          'maxJankPercent': 5,
+        }, 'Frame Budget & Jank Profile:\n{...')['incomplete'],
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'plan rejects executable input, unsupported predicates and unchecked retries',
+    () {
+      for (final extra in <FeatureJson>[
+        {'id': '../wrong'},
+        {
+          'commands': ['touch x'],
+        },
+        {'team': {}},
+        {
+          'references': [''],
+        },
+        {
+          'performance': {'maxJankPercent': 101},
+        },
+        {
+          'visual': {
+            'pairs': [
+              {'reference': 'x', 'target': 'x'},
+            ],
+          },
+        },
+        for (final args in [
+          {},
+          {'count': 1},
+          {'text': 'OK', 'enabled': true},
+          {'key': 'x', 'target': 'y'},
+          {'key': 'x', 'visibility': 'none'},
+          {'key': 'x', 'exact': true},
+          {'type': 'Text', 'count': -1},
+        ])
+          {
+            'cases': [
+              {
+                'name': 'empty',
+                'steps': [
+                  {'tool': 'assert_widget', 'arguments': args},
+                ],
+              },
+            ],
+          },
+        {
+          'cases': [
+            {
+              'name': 'retry',
+              'steps': [_check],
+              'retry': {
+                'steps': [_tap],
+              },
+            },
+          ],
+        },
+      ]) {
+        expect(() => _plan(extra), throwsFormatException, reason: '$extra');
+      }
+      expect(_plan().canRepeat, isTrue);
+      expect(
+        _plan({
+          'cases': [
+            {
+              'name': 'retry',
+              'steps': [_check],
+              'retry': {
+                'steps': [_tap, _check],
+              },
+            },
+          ],
+        }).canRepeat,
+        isFalse,
+      );
+      expect(
+        _plan({
+          'cases': [
+            {
+              'name': 'scaled',
+              'settings': {'textScale': 2},
+              'steps': [_check],
+            },
+          ],
+        }).canRepeat,
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'prepare requires visible, identity-matched references before any edit',
+    () async {
+      final app = _Probe();
+      final plan = {
+        'references': ['original'],
+      };
+      final ready = await app.run(plan: plan, prepare: true);
+      expect(ready['ready'], isTrue);
+      expect(
+        ready['references'].single['source']['loc'],
+        'lib/converter.dart:46:9',
+      );
+      expect(app.log.first.args, {'setup': true});
+      expect(
+        app.log.firstWhere((e) => e.tool == 'list_connected_devices').args,
+        {'writer': 'acquire'},
+      );
+      expect(app.log.firstWhere((e) => e.tool == 'assert_widget').args, {
+        'key': 'original',
+        'visibility': 'visible',
+      });
+      expect(app.log.last.args, {'key': 'original', 'reference': true});
+      expect(app.names, isNot(contains('execute_action_chain')));
+
+      app.replace = (tool, _) =>
+          tool == 'inspect_widget' ? _reference('similar') : null;
+      _incomplete(await app.run(plan: plan, prepare: true));
+      app.log.clear();
+      app.replace = (tool, _) =>
+          tool == 'assert_widget' ? _ok({'passed': false}) : null;
+      final absent = await app.run(
+        plan: {
+          'references': ['history.save', 'history.open'],
+        },
+        prepare: true,
+      );
+      _incomplete(absent);
+      expect(absent['missingReferences'], ['history.save', 'history.open']);
+      expect(absent['reason'], contains('new controls'));
+      expect(app.names, isNot(contains('inspect_widget')));
+      expect(app.names, isNot(contains('execute_action_chain')));
+    },
+  );
+
+  test(
+    'disconnect, missing dependencies and conflicts stop before actions',
+    () async {
+      final app = _Probe();
+      app.replace = (t, _) =>
+          t == 'get_app_summary' ? _summary(connected: false) : null;
+      _incomplete(await app.run());
+      expect(app.names, ['get_app_summary']);
+      app.replace = null;
+      app.tools.remove('audit_screen_health');
+      _incomplete(await app.run());
+      expect(app.names, isNot(contains('list_connected_devices')));
+      app.tools.add('audit_screen_health');
+      for (final blocked in ['list_connected_devices', 'hot_reload']) {
+        app.replace = (t, _) =>
+            t == blocked ? McpAnswer(true, 'refused', []) : null;
+        _incomplete(await app.run(reload: true));
+        expect(app.names.last, blocked);
+      }
+      expect(app.names, isNot(contains('execute_action_chain')));
+    },
+  );
+
+  test(
+    'successful reload runs each phase once and exports fixture images',
+    () async {
+      final app = _Probe();
+      final answer = await app.run(
+        reload: true,
+        plan: {
+          'cases': [
+            {
+              'name': 'convert',
+              'steps': [_tap, _check],
+              'review': true,
+              'retry': {
+                'steps': [_check],
+              },
+            },
+          ],
+        },
+      );
+      expect(answer['passed'], isTrue, reason: '$answer');
+      expect(answer['incomplete'], isFalse);
+      expect(answer['cases']['completed'], 2);
+      expect(answer['artifacts'].single, {'id': 'fixture.png', 'bytes': 3});
+      expect(answer['app'].containsKey('text'), isFalse);
+      expect(
+        app.names,
+        containsAllInOrder([
+          'hot_reload',
+          'execute_action_chain',
+          'execute_action_chain',
+          'audit_screen_health',
+          'get_errors',
+          'get_app_summary',
+        ]),
+      );
+    },
+  );
+
+  test(
+    'cleanup runs in reverse on failure, incomplete cleanup stops review',
+    () async {
+      final app = _Probe();
+      final plan = {
+        'cases': [
+          {
+            'name': 'offline',
+            'network': 'offline',
+            'settings': {'textScale': 2},
+            'steps': [_check],
+          },
+        ],
+      };
+      app.replace = (t, a) {
+        if (t == 'execute_action_chain')
+          return McpAnswer(true, 'Value mismatch', [], {
+            'passed': false,
+            'completedSteps': 0,
+            'totalSteps': 1,
+            'failedStep': 1,
+          });
+        if (t == 'simulate_network' && a['restore'] == true)
+          return McpAnswer(true, 'No reply', []);
+        return null;
+      };
+      final answer = await app.run(plan: plan);
+      _incomplete(answer);
+      expect(answer['cases']['cleanupFailures'], isNotEmpty);
+      final cleanup = app.log
+          .where((e) => e.tool != 'list_connected_devices')
+          .toList();
+      expect(cleanup[cleanup.length - 2].args, {'restore': true});
+      expect(app.log.last.args, {'textScale': 0});
+      expect(app.names, isNot(contains('audit_screen_health')));
+    },
+  );
+
+  test(
+    'a confirmed assertion failure is repairable and is never replayed here',
+    () async {
+      final app = _Probe();
+      app.replace = (t, _) => t == 'execute_action_chain'
+          ? McpAnswer(true, 'Wrong value', [], {
+              'passed': false,
+              'completedSteps': 0,
+              'totalSteps': 1,
+              'failedStep': 1,
+              'failureReason': 'Wrong value',
+            })
+          : null;
+      final answer = await app.run();
+      expect(answer['passed'], isFalse);
+      expect(answer['incomplete'], isFalse);
+      expect(answer['failure'], contains('Wrong value'));
+      expect(app.names.where((t) => t == 'execute_action_chain'), hasLength(1));
+    },
+  );
+
+  test(
+    'partially executed, refused or unreviewed phases cannot pass',
+    () async {
+      for (final reply in <FeatureJson>[
+        {'passed': true, 'completedSteps': 0, 'totalSteps': 1},
+        {
+          'passed': true,
+          'completedSteps': 1,
+          'totalSteps': 1,
+          'review': {'incomplete': true},
+        },
+        for (final status in ['refused', 'unavailable'])
+          {
+            'passed': false,
+            'completedSteps': 0,
+            'failedStep': 1,
+            'status': status,
+          },
+      ]) {
+        final app = _Probe()
+          ..replace = (t, _) => t == 'execute_action_chain' ? _ok(reply) : null;
+        _incomplete(
+          await app.run(
+            plan: {
+              'cases': [
+                {
+                  'name': 'checked',
+                  'steps': [_check],
+                  'review': true,
+                },
+              ],
+            },
+          ),
+        );
+      }
+    },
+  );
+
+  test(
+    'partial visual audits, unavailable errors and device changes invalidate a passing flow',
+    () async {
+      for (final tool in [
+        'audit_screen_health',
+        'get_errors',
+        'get_app_summary',
+      ]) {
+        final app = _Probe();
+        app.replace = (t, _) =>
+            t == tool && app.names.contains('execute_action_chain')
+            ? switch (t) {
+                'get_app_summary' => _summary(device: 'second'),
+                'get_errors' => _ok({
+                  'status': 'unavailable',
+                  'hasErrors': false,
+                  'count': 0,
+                  'errors': [],
+                }),
+                _ => _ok({'status': 'partial', 'incomplete': true}),
+              }
+            : null;
+        _incomplete(await app.run());
+      }
+    },
+  );
+
+  test(
+    'stale errors before reload are excluded, current exceptions block the feature',
+    () async {
+      final app = _Probe();
+      final errors = <FeatureJson>[
+        {'beforeReload': true, 'kind': 'exception', 'message': 'old failure'},
+      ];
+      app.replace = (t, _) => t == 'get_errors' ? _errors(errors) : null;
+      expect((await app.run())['passed'], isTrue);
+      errors.add({
+        'beforeReload': false,
+        'kind': 'overflow',
+        'message': 'overflowed by 9 pixels',
+      });
+      final result = await app.run();
+      expect(result['passed'], isFalse);
+      expect(result['errors'].single['kind'], 'overflow');
+      expect(result['incomplete'], isFalse);
+    },
+  );
+
+  test(
+    'frame gate requires a profile target, a reset and a sufficient stage sample',
+    () async {
+      final app = _Probe();
+      _incomplete(await app.run(plan: _profile));
+      expect(app.names, isNot(contains('execute_action_chain')));
+      app.build = 'profile';
+      app.replace = (t, a) => t == 'profile_frame_budget' && a['reset'] == true
+          ? McpAnswer(true, 'unavailable', [])
+          : null;
+      _incomplete(await app.run(plan: _profile));
+      expect(app.names, isNot(contains('execute_action_chain')));
+      for (final stats in [
+        {..._sample, 'sampleCount': 39},
+        {'sampleCount': 40, 'jankPercentage': 0},
+      ]) {
+        app.replace = (t, a) =>
+            t == 'profile_frame_budget' && a.isEmpty ? _frames(stats) : null;
+        _incomplete(await app.run(plan: _profile));
+      }
+    },
+  );
+
+  test(
+    'measure only between reset and read, with equality allowed at the jank limit',
+    () async {
+      final app = _Probe()..build = 'profile';
+      final result = await app.run(plan: _profile);
+      expect(result['passed'], isTrue, reason: '$result');
+      expect(result['performance']['highLatencyCount'], 9);
+      expect(
+        app.names,
+        containsAllInOrder([
+          'profile_frame_budget',
+          'execute_action_chain',
+          'profile_frame_budget',
+          'audit_screen_health',
+        ]),
+      );
+      expect(
+        app.log
+            .where((e) => e.tool == 'profile_frame_budget')
+            .map((e) => e.args),
+        [
+          {'reset': true},
+          {},
+        ],
+      );
+      app.replace = (t, a) => t == 'profile_frame_budget' && a.isEmpty
+          ? _frames({
+              ..._sample,
+              'jankCount': 3,
+              'jankPercentage': 7.5,
+              'rasterOverruns': 2,
+            })
+          : null;
+      final failed = await app.run(plan: _profile);
+      expect(failed['passed'], isFalse);
+      expect(failed['incomplete'], isFalse);
+      expect(failed['performance']['jankPercentage'], 7.5);
+    },
+  );
+}

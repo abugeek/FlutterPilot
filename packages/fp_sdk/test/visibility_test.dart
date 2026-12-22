@@ -150,6 +150,9 @@ void main() {
             key: const ValueKey('form'),
             children: [
               const Text('wrong'),
+              const Text('2.5 km', key: ValueKey('history.output.0')),
+              const Text('1.5 km', key: ValueKey('history.output.1')),
+              const SizedBox(key: ValueKey('container'), child: Text('label')),
               TextFormField(
                 key: const ValueKey('distance'),
                 initialValue: '1.5',
@@ -178,6 +181,12 @@ void main() {
       return !direct.isError();
     }
 
+    expect(await check('history.output.0', '2.5 km'), isTrue);
+    expect(await check('history.output.0', '1.5 km'), isFalse);
+    expect(await check('history.output.0', '2.5'), isFalse);
+    expect(await check('history.output.0', '2.5', exact: false), isTrue);
+    expect(await check('container', 'label'), isFalse);
+    expect(await check('wrong', 'wrong'), isFalse);
     expect(await check('distance', '1.5'), isTrue);
     expect(await check('distance', '1.'), isFalse);
     expect(await check('distance', '1.', exact: false), isTrue);

@@ -1,0 +1,402 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:fp_cli/src/feature_agents.dart';
+import 'package:fp_cli/src/feature_probe.dart';
+import 'package:fp_cli/src/feature_store.dart';
+import 'package:fp_cli/src/feature_workflow.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+FeaturePlan plan({bool typing = false}) => FeaturePlan({
+  'id': 'check',
+  'brief': 'Verify a label',
+  'cases': [
+    {
+      'name': 'save',
+      'steps': [
+        if (typing)
+          {
+            'tool': 'enter_text',
+            'arguments': {'key': 'Title', 'text': 'value'},
+          },
+        {
+          'tool': 'assert_widget',
+          'arguments': {'text': 'Done'},
+        },
+      ],
+    },
+  ],
+});
+
+FeatureJson edit(String before, String after) => {
+  'path': 'lib/main.dart',
+  'before': before,
+  'after': after,
+};
+
+class FakeTeam extends FeatureTeam {
+  FakeTeam(this.reply, {bool review = false})
+    : super({
+        'builder': ['unused'],
+        if (review) 'design': ['unused'],
+        if (review) 'testing': ['unused'],
+      });
+  final FeatureJson Function(String, FeatureJson) reply;
+  @override
+  Future<FeatureJson> ask(
+    Directory root,
+    String role,
+    FeatureJson request,
+    Duration timeout,
+  ) async => reply(role, request);
+}
+
+class App {
+  final log = <FeatureJson>[];
+  bool ok = false, incomplete = false, changed = false, disconnect = false;
+  int get checks => log
+      .where((s) => s['action'] == 'feature' && s['prepare'] == false)
+      .length;
+  Future<FeatureJson> request(FeatureJson body) async {
+    log.add(body);
+    if (body['prepare'] == true) {
+      return {
+        'ok': true,
+        'result': {
+          'ready': true,
+          'instance': 'abc',
+          'device': 'd',
+          'app': {'connected': true},
+          'references': [],
+        },
+      };
+    }
+    expect(body['expectedInstance'], 'abc');
+    expect(body['expectedDevice'], 'd');
+    if (body['action'] == 'call') return {'ok': true};
+    if (disconnect) throw StateError('connection lost');
+    return {
+      'ok': true,
+      'result': {
+        'instance': changed ? 'elsewhere' : 'abc',
+        'device': 'd',
+        'passed': ok,
+        'incomplete': incomplete,
+        'visual': {
+          'findings': ok ? [] : ['mismatch'],
+        },
+      },
+    };
+  }
+}
+
+void main() {
+  late Directory root;
+  late File source;
+  late FeatureStore store;
+  late App app;
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('fp-workflow-');
+    File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('name: mock\n');
+    source = File(p.join(root.path, 'lib', 'main.dart'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('void main() {}');
+    app = App();
+    store = FeatureStore(root);
+  });
+  tearDown(() => root.deleteSync(recursive: true));
+
+  test('rejects an invalid plan before modifying any files', () {
+    for (final bad in [
+      {...plan().data, 'shell': 'hello'},
+      {...plan().data, 'cases': []},
+      {
+        ...plan().data,
+        'visual': {'unknown': 1},
+      },
+      {
+        ...plan().data,
+        'performance': {'minFrames': 10},
+      },
+      {
+        ...plan().data,
+        'cases': [
+          {
+            'name': 'x',
+            'steps': [
+              {'tool': 'assert_widget', 'arguments': <String, dynamic>{}},
+            ],
+          },
+        ],
+      },
+    ]) {
+      expect(() => FeaturePlan(bad), throwsFormatException);
+    }
+  });
+
+  test(
+    'source notes expire on edit, explicit notes replace by ID, history is bounded',
+    () async {
+      await store.exclusive(() async {
+        store.note(
+          'space',
+          text: 'Use the shared gutter.',
+          scope: 'lib/main.dart',
+        );
+        expect(store.memory()['notes'].single['stale'], false);
+        source.writeAsStringSync('updated');
+        expect(store.memory()['notes'].single['stale'], true);
+        store.note('space', text: 'Check older devices', kind: 'pitfall');
+        expect(store.memory()['notes'], hasLength(1));
+        expect(
+          () => store.note('secret', text: 'password=hidden'),
+          throwsFormatException,
+        );
+        expect(
+          () => store.note('escape', text: 'x', scope: '../note'),
+          throwsFormatException,
+        );
+        store.note('space');
+        expect(store.memory()['notes'], isEmpty);
+        for (var i = 0; i < 25; i++) {
+          store.record({'number': i});
+        }
+        expect(store.memory()['history'], hasLength(20));
+        expect(store.memory()['history'].first['number'], 24);
+      });
+    },
+  );
+
+  test(
+    'interrupted run requires explicit acknowledgement, never replays',
+    () async {
+      await store.exclusive(() async {
+        store.begin('run-prior');
+        store.checkpoint('run-prior', {'stage': 'verify'});
+      });
+      final runner = FeatureWorkflow(store, app.request);
+      await expectLater(runner.run(plan()), throwsStateError);
+      expect(app.log, isEmpty);
+      expect(() => store.acknowledge('run-unrelated'), throwsStateError);
+      expect(store.readRun('run-prior')['stage'], 'verify');
+      store.acknowledge('run-prior');
+      app.ok = true;
+      expect((await runner.run(plan()))['passed'], true);
+      expect(store.pending, isNull);
+    },
+  );
+
+  test(
+    'preflight all anchors, paths and revisions, no clobber on rollback',
+    () {
+      final editor = FeatureEdits(root);
+      final base = sourceRevision(root);
+      for (final bad in [
+        'lib/../outside.dart',
+        'lib/../lib/main.dart',
+        'lib/x.g.dart',
+        'test/widget_test.dart',
+        'lib\\\\main.dart',
+        '/lib/main.dart',
+        'lib/main.dart:other',
+      ]) {
+        expect(
+          () => editor.apply([
+            edit('main', 'changed'),
+            {...edit('bad', 'new'), 'path': bad},
+          ], base),
+          throwsFormatException,
+        );
+        expect(source.readAsStringSync(), 'void main() {}');
+      }
+      expect(
+        () => editor.apply([edit('main', 'new'), edit('missing', 'new')], base),
+        throwsFormatException,
+      );
+      expect(source.readAsStringSync(), 'void main() {}');
+      editor.apply([
+        edit('main', 'first'),
+        {'path': 'lib/new.dart', 'before': null, 'after': 'class Page {}'},
+      ], base);
+      expect(
+        () => editor.apply([edit('first', 'second')], base),
+        throwsStateError,
+      );
+      source.writeAsStringSync('user edit');
+      expect(editor.rollback(), ['lib/main.dart']);
+      expect(source.readAsStringSync(), 'user edit');
+      expect(File(p.join(root.path, 'lib', 'new.dart')).existsSync(), false);
+    },
+  );
+
+  test(
+    'one implementation and one repair share facts but reviews stay independent',
+    () async {
+      final seen = <String>[];
+      final team = FakeTeam((role, request) {
+        seen.add(role);
+        if (role == 'builder') {
+          final repairing = request['phase'] == 'repair';
+          if (repairing)
+            expect(request['evidence']['reviews']['design']['passed'], false);
+          app.ok = true;
+          return {
+            'edits': [repairing ? edit('one', 'two') : edit('main', 'one')],
+          };
+        }
+        expect(request['evidence']['reviews'], isNull);
+        final accept = role == 'testing' || request['attempt'] == 2;
+        return {
+          'passed': accept,
+          'findings': accept ? [] : ['layout'],
+        };
+      }, review: true);
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        implement: true,
+      ).run(plan());
+      expect(result['status'], 'passed');
+      expect(source.readAsStringSync(), 'void two() {}');
+      expect(seen, [
+        'builder',
+        'design',
+        'testing',
+        'builder',
+        'design',
+        'testing',
+      ]);
+      expect(app.checks, 2);
+      expect(store.readRun(result['run'])['passed'], true);
+      expect(store.pending, isNull);
+      expect(jsonEncode(store.memory()), isNot(contains('layout')));
+    },
+  );
+
+  test(
+    'an unchanged diagnostic stops the loop and rolls back the builder',
+    () async {
+      final team = FakeTeam(
+        (role, input) => {
+          'edits': [edit('main', 'replaced')],
+        },
+      );
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        repairs: 3,
+      ).run(plan());
+      expect(app.checks, 2);
+      expect(result['status'], 'failed');
+      expect(result['reason'], contains('same failure'));
+      expect(result['rollback']['reloaded'], isTrue);
+      expect(source.readAsStringSync(), 'void main() {}');
+    },
+  );
+
+  test('a mutating case is not replayed without an explicit option', () async {
+    final team = FakeTeam((_, _) => fail('builder should not run'));
+    final result = await FeatureWorkflow(
+      store,
+      app.request,
+      team: team,
+      apply: true,
+      repairs: 3,
+    ).run(plan(typing: true));
+    expect(result['status'], 'failed');
+    expect(result['reason'], contains('repeat-cases'));
+    expect(app.checks, 1);
+  });
+
+  for (final problem in ['changed', 'disconnect', 'incomplete']) {
+    test(
+      '$problem evidence cannot trigger a repair or a stale reload',
+      () async {
+        app
+          ..ok = true
+          ..changed = problem == 'changed'
+          ..disconnect = problem == 'disconnect'
+          ..incomplete = problem == 'incomplete';
+        final team = FakeTeam(
+          (_, _) => {
+            'edits': [edit('main', 'trial')],
+          },
+        );
+        final result = await FeatureWorkflow(
+          store,
+          app.request,
+          team: team,
+          apply: true,
+          implement: true,
+          repeatCases: true,
+        ).run(plan(typing: true));
+        expect(result['status'], 'incomplete');
+        expect(app.checks, 1);
+        expect(app.log.last['action'], 'feature');
+        expect(source.readAsStringSync(), 'void main() {}');
+        expect(store.pending, result['run']);
+        expect(result['needsInspection'], true);
+      },
+    );
+  }
+
+  test('test failure hints identify the source without echoing app data', () {
+    final facts = qualityDiagnostics(
+      'pumpAndSettle timed out\nuser=private\n'
+      '#2 test.<fn> (file:///C:/Users/private/app/test/history_test.dart:124:9)\n'
+      r'error - lib\ui\card.dart:43:2 - sensitive text',
+    );
+    expect(facts, {
+      'locations': ['test/history_test.dart:124:9', 'lib/ui/card.dart:43:2'],
+      'diagnostics': ['pumpAndSettle timed out'],
+    });
+  });
+
+  test('an unresponsive reviewer cannot stall verification', () async {
+    final script = File(p.join(root.path, 'stalled.dart'))
+      ..writeAsStringSync(
+        'Future<void> main() => Future<void>.delayed(const Duration(minutes: 2));',
+      );
+    final team = FeatureTeam({
+      'testing': [Platform.resolvedExecutable, script.path],
+    });
+    await expectLater(
+      team.ask(root, 'testing', {}, const Duration(seconds: 1)),
+      throwsA(isA<TimeoutException>()),
+    );
+  });
+
+  test('a malformed adapter reply cannot approve an implementation', () async {
+    final script = File(p.join(root.path, 'reviewer.dart'))
+      ..writeAsStringSync('''
+import 'dart:io';
+import 'dart:convert';
+Future<void> main()async{
+ final data=jsonDecode(await utf8.decodeStream(stdin));
+ print(jsonEncode({'passed':data['role']=='testing','findings':[]}));
+}
+''');
+    final team = FeatureTeam({
+      for (final role in ['design', 'testing'])
+        role: [Platform.resolvedExecutable, script.path],
+    });
+    expect(
+      (await team.ask(
+        root,
+        'testing',
+        {},
+        const Duration(seconds: 20),
+      ))['passed'],
+      true,
+    );
+    await expectLater(
+      team.ask(root, 'design', {}, const Duration(seconds: 20)),
+      throwsFormatException,
+    );
+  });
+}

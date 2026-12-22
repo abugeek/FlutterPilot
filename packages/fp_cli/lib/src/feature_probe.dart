@@ -1,0 +1,540 @@
+import 'dart:convert';
+import 'fixture.dart';
+import 'smoke.dart';
+import 'visual_review.dart';
+
+typedef FeatureJson = Map<String, dynamic>;
+typedef FeatureCall = Future<FeatureJson> Function(String, FeatureJson);
+
+// FrameBudgetProfiler exposes a rolling window of this many samples.
+const _maxFrames = 120;
+
+/// Feature files describe checks only. Executable agents, local test commands,
+/// permissions to edit files and repeat actions are never read from them.
+class FeaturePlan {
+  FeaturePlan(this.data) {
+    const keys = {
+      'id',
+      'brief',
+      'focus',
+      'cases',
+      'restoreTheme',
+      'references',
+      'visual',
+      'performance',
+    };
+    if (!data.keys.every(keys.contains) ||
+        data['id'] is! String ||
+        !validId.hasMatch(id) ||
+        data['brief'] is! String ||
+        brief.trim().isEmpty ||
+        brief.length > 4000 ||
+        (data.containsKey('focus') &&
+            (data['focus'] is! String || focus!.length > 250)) ||
+        (data.containsKey('visual') && data['visual'] is! FeatureJson)) {
+      throw const FormatException(
+        'Use a short id, brief, cases and optional focus, references, restoreTheme, visual or performance.',
+      );
+    }
+    if (data.containsKey('references')) {
+      final list = data['references'];
+      if (list is! List ||
+          list.length > 4 ||
+          list.any((v) => v is! String || v.trim().isEmpty || v.length > 160)) {
+        throw const FormatException('Use up to four reference keys.');
+      }
+    }
+    if (data.containsKey('performance')) {
+      final spec = data['performance'];
+      if (spec is! FeatureJson ||
+          !spec.keys.every(const {'minFrames', 'maxJankPercent'}.contains) ||
+          spec['maxJankPercent'] is! num ||
+          !(spec['maxJankPercent'] as num).isFinite ||
+          spec['maxJankPercent'] < 0 ||
+          spec['maxJankPercent'] > 100 ||
+          (spec.containsKey('minFrames') &&
+              (spec['minFrames'] is! int ||
+                  spec['minFrames'] < 1 ||
+                  spec['minFrames'] > _maxFrames))) {
+        throw const FormatException(
+          'Performance needs maxJankPercent (0–100) and optional minFrames (1–$_maxFrames).',
+        );
+      }
+    }
+    validateFixture(fixture);
+    validateVisualReview(visual);
+    for (final phase in phases) {
+      final args = phase['steps'].last['arguments'] as FeatureJson;
+      bool named(String key) =>
+          args[key] is String && (args[key] as String).trim().isNotEmpty;
+      final field = named('key') || named('target');
+      final count = named('type') && args['count'] is int && args['count'] >= 0;
+      if (!args.keys.every(
+            const {
+              'key',
+              'target',
+              'text',
+              'exact',
+              'visibility',
+              'enabled',
+              'type',
+              'count',
+            }.contains,
+          ) ||
+          !(field || named('text') || count) ||
+          (args.containsKey('key') && !named('key')) ||
+          (args.containsKey('target') && !named('target')) ||
+          (args.containsKey('key') && args.containsKey('target')) ||
+          (args.containsKey('text') && args['text'] is! String) ||
+          (args.containsKey('enabled') &&
+              (!field ||
+                  args['enabled'] is! bool ||
+                  args.containsKey('text') ||
+                  args.containsKey('visibility'))) ||
+          (args.containsKey('exact') &&
+              (args['exact'] is! bool || !args.containsKey('text'))) ||
+          (args.containsKey('visibility') &&
+              !const {
+                'present',
+                'visible',
+                'actionable',
+              }.contains(args['visibility'])) ||
+          ((args.containsKey('type') || args.containsKey('count')) &&
+              (!count || args.length != 2))) {
+        throw const FormatException(
+          'Each case must end with a specific widget, field, text or count assertion.',
+        );
+      }
+    }
+  }
+
+  static final validId = RegExp(r'^[a-zA-Z0-9_-]{1,48}$');
+  final FeatureJson data;
+  String get id => data['id'];
+  String get brief => data['brief'];
+  String? get focus => data['focus'];
+  List<String> get references =>
+      ((data['references'] as List?) ?? []).cast<String>();
+  FeatureJson get visual => data['visual'] ?? <String, dynamic>{};
+  FeatureJson get fixture => {
+    'cases': data['cases'],
+    if (data.containsKey('restoreTheme')) 'restoreTheme': data['restoreTheme'],
+  };
+  Iterable<FeatureJson> get phases sync* {
+    for (final phase in data['cases'] as List) {
+      yield phase as FeatureJson;
+      if (phase['retry'] case final FeatureJson r) yield r;
+    }
+  }
+
+  bool get canRepeat => phases.every(
+    (p) =>
+        !p.keys.any(const {'settings', 'network', 'mocks'}.contains) &&
+        (p['steps'] as List).every((s) => s['tool'] == 'assert_widget'),
+  );
+}
+
+FeatureJson? _decode(String? text) {
+  if (text == null || text.length > 65536) return null;
+  try {
+    final data = jsonDecode(text);
+    return data is FeatureJson ? data : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+FeatureJson? _frameStats(String text) => _decode(
+  const LineSplitter()
+      .convert(text)
+      .where((s) => s.startsWith('{'))
+      .firstOrNull,
+);
+
+FeatureJson frameVerdict(FeatureJson settings, String text) {
+  final stats = _frameStats(text);
+  final count = stats?['sampleCount'];
+  final jank = stats?['jankCount'];
+  final percentage = stats?['jankPercentage'];
+  final budget = stats?['frameBudgetMs'];
+  final ui = stats?['uiOverruns'];
+  final raster = stats?['rasterOverruns'];
+  final latency = stats?['highLatencyCount'];
+  // A frame can overrun both stages. Their union must cover the measured
+  // jank count. Long end-to-end latency is a separate measurement.
+  if (stats == null ||
+      stats['status'] != null ||
+      count is! int ||
+      count < 1 ||
+      count < (settings['minFrames'] ?? 30) ||
+      count > _maxFrames ||
+      budget is! num ||
+      !budget.isFinite ||
+      budget <= 0 ||
+      percentage is! num ||
+      !percentage.isFinite ||
+      percentage < 0 ||
+      percentage > 100 ||
+      jank is! int ||
+      jank < 0 ||
+      jank > count ||
+      (percentage - jank / count * 100).abs() > 0.000001 ||
+      ui is! int ||
+      ui < 0 ||
+      ui > jank ||
+      raster is! int ||
+      raster < 0 ||
+      raster > jank ||
+      ui + raster < jank ||
+      latency is! int ||
+      latency < 0 ||
+      latency > count ||
+      (stats['note'] is String &&
+          stats['note'].contains('window is not visible'))) {
+    return {
+      'passed': false,
+      'incomplete': true,
+      'reason': 'Insufficient profile frames or no stage counters.',
+    };
+  }
+  return {
+    'passed': percentage <= settings['maxJankPercent'],
+    'incomplete': false,
+    for (final key in [
+      'sampleCount',
+      'jankCount',
+      'frameBudgetMs',
+      'jankPercentage',
+      'uiOverruns',
+      'rasterOverruns',
+      'highLatencyCount',
+    ])
+      key: ?stats[key],
+  };
+}
+
+// The app summary exposes lifecycle and stale-code warnings as lines. An
+// intentional edit may be stale until reload, never when we run the cases.
+String? _appWarning(
+  McpAnswer summary, {
+  bool allowStale = false,
+  required bool profiling,
+}) {
+  final facts = summary.structured;
+  if (summary.isError || facts?['connected'] != true) {
+    return 'A connected app is required.';
+  }
+  final desktop = const {
+    'macos',
+    'windows',
+    'linux',
+  }.contains(facts?['platform']);
+  for (final line in const LineSplitter().convert(summary.text)) {
+    if ((!allowStale && line.startsWith('• Code:')) ||
+        line.startsWith('• Device:') ||
+        line.startsWith('• Starting:') ||
+        line.startsWith('• App inactive:') ||
+        (line.startsWith('• App window:') && (!desktop || profiling))) {
+      return line.takeFeature(420);
+    }
+  }
+  return null;
+}
+
+/// Keep style measurements and source hints without relaying field content.
+FeatureJson? _reference(String key, McpAnswer inspected) {
+  final data = _decode(inspected.text);
+  final widget = data?['widget'];
+  final source = data?['source'];
+  final reference = data?['reference'];
+  final style = data?['style'];
+  if (inspected.isError ||
+      data == null ||
+      data['error'] != null ||
+      widget is! Map ||
+      widget['key'] != key ||
+      source is! Map ||
+      source['loc'] is! String ||
+      source['loc'].isEmpty ||
+      reference is! Map ||
+      reference['calls'] is! List ||
+      !(reference['calls'] as List).any(
+        (e) =>
+            e is Map &&
+            e['constructor'] is String &&
+            e['constructor'].isNotEmpty &&
+            e['example'] is String &&
+            e['example'].isNotEmpty,
+      )) {
+    return null;
+  }
+  if (style is Map && style['text'] is List) {
+    for (final run in (style['text'] as List).whereType<Map>()) {
+      run.remove('text');
+    }
+  }
+  return {
+    'key': key,
+    'source': source,
+    'reference': reference,
+    if (style is Map) 'style': style,
+  };
+}
+
+/// Executed inside the session worker. A second shell command cannot change
+/// the selected device between an assertion and the corresponding audit.
+Future<FeatureJson> probeFeature(
+  FeaturePlan plan, {
+  required FixtureCall call,
+  required Future<Set<String>> Function() tools,
+  required FeatureJson Function(McpAnswer answer) project,
+  bool prepare = false,
+  bool reload = false,
+  String? expectedInstance,
+  String? expectedDevice,
+}) async {
+  final output = <String, dynamic>{};
+  FeatureJson gap(String reason) => {
+    ...output,
+    'passed': false,
+    'incomplete': true,
+    'reason': reason,
+  };
+  final summary = await call('get_app_summary', {'setup': true});
+  final facts = summary.structured;
+  final perf = plan.data['performance'] as FeatureJson?;
+  String? screenProblem(McpAnswer answer, {bool allowStale = false}) {
+    final warning = _appWarning(
+      answer,
+      allowStale: allowStale,
+      profiling: perf != null,
+    );
+    if (warning != null) return warning;
+    final now = answer.structured;
+    if (now?['device'] != facts?['device'] ||
+        now?['buildMode'] != facts?['buildMode']) {
+      return 'The target changed during verification.';
+    }
+    return null;
+  }
+
+  final warning = screenProblem(summary, allowStale: reload && !prepare);
+  if (warning != null) return gap(warning);
+  output['app'] = {...?facts}..remove('text');
+  final available = await tools();
+  final requiredTools = {
+    'list_connected_devices',
+    'execute_action_chain',
+    'get_errors',
+    'audit_screen_health',
+    if (plan.references.isNotEmpty || plan.visual['pairs'] != null) ...[
+      'inspect_widget',
+      'assert_widget',
+    ],
+    if (reload) 'hot_reload',
+    if (perf != null) 'profile_frame_budget',
+    for (final phase in plan.phases) ...[
+      if (phase['settings'] != null) 'set_app_settings',
+      if (phase['network'] != null) 'simulate_network',
+      if (phase['mocks'] != null) 'mock_http_response',
+      for (final step in phase['steps'] as List) step['tool'] as String,
+    ],
+  };
+  final missing = requiredTools.difference(available);
+  if (missing.isNotEmpty) return gap('Missing tools: ${missing.join(", ")}.');
+  if (perf != null && facts?['buildMode'] != 'profile') {
+    return gap(
+      'Frame budgets need a profile build on a representative target.',
+    );
+  }
+  final lease = await call('list_connected_devices', {'writer': 'acquire'});
+  if (lease.isError) return gap(lease.text);
+  final instance = lease.structured?['instance'];
+  final device = lease.structured?['device'];
+  if (instance is! String ||
+      instance.isEmpty ||
+      device is! String ||
+      lease.structured?['writer'] != 'writer' ||
+      (expectedInstance != null &&
+          (instance != expectedInstance || device != expectedDevice))) {
+    return gap(
+      'The writer target changed or lacks a session identity. Reconnect before continuing.',
+    );
+  }
+  output['instance'] = instance;
+  output['device'] = device;
+  final invoke = call;
+  call = (name, args) async {
+    // A VM can disappear even while the worker holds the request queue.
+    // Refuse to send an edit, cleanup or evidence request to a replacement.
+    final check = await invoke('list_connected_devices', {'writer': 'status'});
+    if (check.isError ||
+        check.structured?['instance'] != instance ||
+        check.structured?['device'] != device ||
+        check.structured?['writer'] != 'writer') {
+      throw StateError('The target changed during verification.');
+    }
+    return invoke(name, args);
+  };
+
+  if (prepare) {
+    final refs = <FeatureJson>[];
+    final missingReferences = <String>[];
+    for (final key in plan.references) {
+      final located = await call('assert_widget', {
+        'key': key,
+        'visibility': 'visible',
+      });
+      if (located.isError || located.structured?['passed'] != true) {
+        missingReferences.add(key);
+        continue;
+      }
+      final inspected = await call('inspect_widget', {
+        'key': key,
+        'reference': true,
+      });
+      if (inspected.isError) return gap('Cannot inspect reference "$key".');
+      final reference = _reference(key, inspected);
+      if (reference == null) {
+        return gap(
+          'Check the key and debug creation site for reference "$key".',
+        );
+      }
+      refs.add(reference);
+    }
+    if (missingReferences.isNotEmpty) {
+      output['missingReferences'] = missingReferences;
+      return gap(
+        'References must be visible before editing. Could not verify: ${missingReferences.join(", ")}. '
+        'Open the intended screen first. For new controls, use case steps and assertions instead of references.',
+      );
+    }
+    return {...output, 'references': refs, 'ready': true};
+  }
+
+  if (reload) {
+    final result = await call('hot_reload', {});
+    if (result.isError) {
+      return gap(
+        'Reload failed. Inspect the build before continuing. ${result.text.takeFeature(800)}',
+      );
+    }
+  }
+  if (perf != null) {
+    final reset = await call('profile_frame_budget', {'reset': true});
+    final window = _frameStats(reset.text);
+    if (reset.isError ||
+        window?['sampleCount'] != 0 ||
+        window?['status'] != 'no_frames_recorded') {
+      return gap('Frame counters could not be reset.');
+    }
+  }
+  // Reuse the fixture's mandatory preflight. This confirms hot reload before
+  // dispatching even the first setup action, without a second summary call.
+  String? blocked;
+  final execution = await runFixture(
+    plan.fixture,
+    tools: tools,
+    call: (tool, args) async {
+      final answer = await call(tool, args);
+      if (tool == 'get_app_summary') {
+        blocked = screenProblem(answer);
+        if (blocked != null) return McpAnswer(true, blocked!, []);
+      }
+      return answer;
+    },
+  );
+  if (blocked != null) return gap(blocked!);
+  final cases = execution.structured;
+  final artifacts = <dynamic>[];
+  if (execution.images.isNotEmpty) {
+    artifacts.addAll(project(execution)['artifacts'] ?? []);
+  }
+  output['cases'] = {...?cases}..remove('text');
+  if (artifacts.isNotEmpty) output['artifacts'] = artifacts;
+  final phases = cases?['phases'];
+  if (cases == null ||
+      phases is! List ||
+      phases.isEmpty ||
+      cases['cleanupFailures'] is! List ||
+      (cases['cleanupFailures'] as List).isNotEmpty) {
+    return gap(
+      'Unconfirmed setup, execution or cleanup. ${execution.text.takeFeature(640)}',
+    );
+  }
+  final passed =
+      !execution.isError &&
+      cases['passed'] == true &&
+      cases['completed'] == plan.phases.length;
+  if (!passed) {
+    final last = phases.last;
+    if (last is! Map ||
+        last['failedStep'] is! int ||
+        last['status'] == 'unavailable' ||
+        last['status'] == 'refused') {
+      return gap(
+        'Case outcome uncertain. Inspect the app before retrying. ${execution.text.takeFeature(640)}',
+      );
+    }
+    output['failure'] = execution.text.takeFeature(800);
+  }
+  if (perf != null) {
+    final frames = await call('profile_frame_budget', {});
+    if (frames.isError) return gap('Frame profile unavailable.');
+    final stats = frameVerdict(perf, frames.text);
+    output['performance'] = stats;
+    if (stats['incomplete'] == true) return gap('Frame sample incomplete.');
+  }
+  final review = await visualReview(
+    plan.visual,
+    (name, args) async => project(await call(name, args)),
+  );
+  includePhaseReviews(review, phases);
+  output['visual'] = review;
+  final errors = await call('get_errors', {});
+  final health = errors.structured;
+  final entries = health?['errors'];
+  if (errors.isError ||
+      health == null ||
+      entries is! List ||
+      (health['status'] != null && health['status'] != 'ok') ||
+      health['count'] != entries.length ||
+      health['hasErrors'] != entries.isNotEmpty ||
+      entries.any(
+        (e) =>
+            e is! Map ||
+            e['beforeReload'] is! bool ||
+            e['message'] is! String ||
+            e['kind'] is! String,
+      )) {
+    return gap('Error check unavailable.');
+  }
+  final actual = entries
+      .cast<Map>()
+      .where((e) => e['beforeReload'] != true)
+      .toList();
+  output['errors'] = actual.take(8).toList();
+  final after = await call('get_app_summary', {});
+  final endWarning = screenProblem(after);
+  if (endWarning != null) return gap(endWarning);
+  final finalCount = after.structured?['errorCount'];
+  if (finalCount is! int || finalCount < 0 || finalCount > actual.length) {
+    return gap(
+      'Error evidence changed during verification. Inspect get_errors again.',
+    );
+  }
+  if (review['incomplete'] != false) return gap('Visual evidence incomplete.');
+  return {
+    ...output,
+    'passed':
+        passed &&
+        review['passed'] == true &&
+        actual.isEmpty &&
+        (perf == null || output['performance']['passed'] == true),
+    'incomplete': false,
+  };
+}
+
+extension FeatureBound on String {
+  String takeFeature(int max) => length <= max ? this : '${substring(0, max)}…';
+}

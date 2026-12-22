@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 
 import 'fixture.dart';
+import 'feature_probe.dart';
 import 'smoke.dart';
 
 typedef SessionJson = Map<String, dynamic>;
@@ -104,7 +105,11 @@ class SessionFiles {
       );
       req.add(utf8.encode(jsonEncode(body)));
       final response = await req.close().timeout(
-        Duration(minutes: body['action'] == 'fixture' ? 30 : 6),
+        Duration(
+          minutes: const {'fixture', 'feature'}.contains(body['action'])
+              ? 30
+              : 6,
+        ),
       );
       final text = await utf8
           .decodeStream(response)
@@ -223,6 +228,7 @@ class SessionFiles {
           } else if (request is Map &&
               (request['action'] == 'status' ||
                   request['action'] == 'fixture' ||
+                  request['action'] == 'feature' ||
                   (request['action'] == 'call' &&
                       request['tool'] is String &&
                       request['arguments'] is SessionJson))) {
@@ -230,6 +236,64 @@ class SessionFiles {
             try {
               final status = request['action'] == 'status';
               final watch = Stopwatch()..start();
+              if (request['action'] == 'feature') {
+                if (config['observer'] == true ||
+                    request['plan'] is! SessionJson) {
+                  response.write(
+                    jsonEncode({
+                      'ok': false,
+                      'text':
+                          'Feature checks need a writer session and a plan.',
+                    }),
+                  );
+                  return;
+                }
+                final result = await probeFeature(
+                  FeaturePlan(request['plan']),
+                  prepare: request['prepare'] == true,
+                  expectedInstance: request['expectedInstance'] as String?,
+                  expectedDevice: request['expectedDevice'] as String?,
+                  reload: request['reload'] == true,
+                  call: mcp.call,
+                  tools: mcp.tools,
+                  project: (answer) => {
+                    'ok': !answer.isError,
+                    'text': answer.text,
+                    'result': answer.structured,
+                    if (answer.images.isNotEmpty)
+                      'artifacts': [
+                        for (final bytes in answer.images) _store(bytes, 'png'),
+                      ],
+                  },
+                );
+                response.write(
+                  jsonEncode({
+                    ...info,
+                    'ok': true,
+                    'result': result,
+                    'ms': watch.elapsedMilliseconds,
+                  }),
+                );
+                return;
+              }
+              if (request['expectedInstance'] != null) {
+                final pin = await mcp.call('list_connected_devices', {
+                  'writer': 'status',
+                });
+                if (pin.isError ||
+                    pin.structured?['instance'] !=
+                        request['expectedInstance'] ||
+                    pin.structured?['device'] != request['expectedDevice'] ||
+                    pin.structured?['writer'] != 'writer') {
+                  response.write(
+                    jsonEncode({
+                      'ok': false,
+                      'text': 'Target changed. No action sent.',
+                    }),
+                  );
+                  return;
+                }
+              }
               final answer = request['action'] == 'fixture'
                   ? (config['observer'] == true
                         ? McpAnswer(

@@ -87,8 +87,9 @@ List<_Change> _setup(_Json phase, String restoreTheme) {
   }
   if (phase.containsKey('mocks')) {
     final mocks = phase['mocks'];
-    if (mocks is! List || mocks.isEmpty || mocks.length > 8)
+    if (mocks is! List || mocks.isEmpty || mocks.length > 8) {
       throw const FormatException('Expected 1–8 mocks.');
+    }
     final patterns = <String>[];
     for (final item in mocks) {
       final mock = _object(item, {
@@ -143,6 +144,11 @@ List<_Change> _setup(_Json phase, String restoreTheme) {
 
 /// Parse every phase before the first MCP call. Setup and cleanup have their
 /// own allowlist. The server still preflights every action chain itself.
+/// Validate all phases before running a builder or touching the app.
+void validateFixture(Object? input) {
+  _parse(input);
+}
+
 List<_Phase> _parse(Object? input) {
   final spec = _object(input, {'cases', 'restoreTheme'}, 'fixture');
   final cases = spec['cases'];
@@ -151,8 +157,9 @@ List<_Phase> _parse(Object? input) {
     restoreTheme == 'light' || restoreTheme == 'dark',
     'Invalid restoreTheme.',
   );
-  if (cases is! List || cases.isEmpty || cases.length > 12)
+  if (cases is! List || cases.isEmpty || cases.length > 12) {
     throw const FormatException('Expected 1–12 cases.');
+  }
   final phases = <_Phase>[];
   final names = <String>{};
   var totalSteps = 0;
@@ -173,8 +180,9 @@ List<_Phase> _parse(Object? input) {
       throw const FormatException('Use a distinct, short case name.');
     }
     final steps = phase['steps'];
-    if (steps is! List || steps.isEmpty || steps.length > 32)
+    if (steps is! List || steps.isEmpty || steps.length > 32) {
       throw const FormatException('Expected 1–32 steps per phase.');
+    }
     totalSteps += steps.length;
     _require(totalSteps <= 128, 'Maximum 128 total steps.');
     for (final item in steps) {
@@ -251,12 +259,13 @@ Future<McpAnswer> runFixture(
       for (final step in phase.steps) step['tool'] as String,
     ],
   }.difference(await tools());
-  if (missing.isNotEmpty)
+  if (missing.isNotEmpty) {
     return McpAnswer(
       true,
       'Unavailable tools: ${missing.join(", ")}. No fixture changes sent.',
       [],
     );
+  }
 
   final reports = <_Json>[];
   final images = <List<int>>[];
@@ -307,14 +316,19 @@ Future<McpAnswer> runFixture(
         } catch (_) {
           // Keep restoring the other settings even if the server disconnected.
         }
-        if (!restored)
+        if (!restored) {
           cleanup.add('${change.tool} (${change.undo.keys.first})');
+        }
       }
     }
     final ok = problems.isEmpty && cleanup.isEmpty;
     reports.add({
       'name': phase.name,
       'passed': ok,
+      if (result?.structured?['failedStep'] case final int failedStep)
+        'failedStep': failedStep,
+      if (result?.structured?['status'] case final String status)
+        'status': status,
       if (result?.structured?['review'] case final Map review) 'review': review,
     });
     if (!ok) break;

@@ -1,0 +1,103 @@
+# Feature workflow field notes
+
+On December 22, 2026 we ran one live Codex pilot with
+[ConverterNOW 4.7.1](https://github.com/ferraridamiano/ConverterNOW/tree/0b5da2bea1756beab13eb5c852307cac3f8b15ab)
+on Windows in debug mode. **The original handoff did not complete.**
+The [27-assignment study](../tool/feature_bench/README.md) is a separate
+balanced comparison. There is no comparative speedup, first-pass rate or
+blind design score from one pilot.
+
+## What happened
+
+The task was to implement responsive conversion history with save, restore,
+deletion, persistence and regression coverage. The operator prepared a fresh
+Git archive with generated assets, bundled exchange rates, FlutterPilot
+instrumentation and separate Windows preferences. It ran `fp feature context`
+and supplied the project summary and relevant public Dart files to the Codex
+CLI (0.179.0, default model, read-only). The operator requested a single
+structured proposal with edits, tests and a plan. It drove FlutterPilot on
+the agent's behalf. There were no follow-up model calls or corrections.
+
+| Measure | Result |
+| --- | ---: |
+| Reported input tokens | 30,846 |
+| Reported output tokens, including reasoning | 7,665 |
+| Total | 38,511 |
+| Model call | 160.2 s |
+| End to end, including dependency setup, inspection, launch and teardown | 240.0 s |
+| Proposed changes | 16 edits across 4 app files, plus one test file |
+| Feature preflight | 372 ms |
+| Edits applied to lib by the pilot | 0 |
+
+The plan required `history.save` and `history.open` to be visible before
+implementation. Those buttons were part of the proposed feature. Preflight
+correctly stopped the operation. The harness recorded a submission with
+unchanged app sources and an added test. The submission did not satisfy
+the task. The CLI default model alias and unblinded operator make this an
+exploratory pilot. It is excluded from the paired study.
+
+## Separate diagnostic reproduction
+
+We applied the exact proposal to another local copy. Its analyzer reported
+three informational deprecations and no errors. Two tests passed. Both
+widget tests timed out waiting for the dialog to settle. On the running app,
+saving a conversion raised a missing MaterialLocalizations error. A viewport
+audit alone reported no layout violations even though the dialog was broken.
+
+| Finding | Change and evidence |
+| --- | --- |
+| References were confused with future controls | `fp feature context` describes the distinction. `fp feature preflight` lists unavailable references together before a builder runs. |
+| The dialog used a different Material library from the app | Project context now lists observed UI imports and warns about this combination. Using the app's material_ui import in the diagnostic dialog and tests fixed localization. |
+| An async write queue retained a completed future across test environments | The diagnostic copy releases the completed tail when no newer write is pending. The four generated tests passed, including 2× text with a simulated keyboard at widths of 390 and 1180. FlutterPilot now passes recognized failure categories and source positions to the builder for local checks. |
+| A history row was a keyed Text, while key plus text required an editable field | The SDK now checks a directly keyed plain Text. A matching value elsewhere, an ancestor wrapping the label, or an obscured field cannot satisfy that assertion. Direct and chained checks share this behavior. |
+
+With those corrections already in place, the **original three case sequences**
+passed in 4.143 seconds. They saved two conversions, checked the newest result
+at index zero, restored the older value, deleted one entry and checked the
+remaining result after reopening history. The final screen rendered at
+390×810 and 1180×800, then returned to its original size with zero uncaught
+errors. The previews showed a single 1500 m → 1.5 km row. Spacing, corner
+radius and color hints remained for human review. These are local checks
+on a repaired implementation. They do not establish model quality.
+
+## Persistence needed its own test
+
+Closing and reopening the dialog passed. **Stopping the Windows app and
+starting it again failed.** The saved row was on disk. The proposed reader
+required a runtime List<String> and discarded the list returned after a
+restart. In the separate diagnostic copy we accepted a list and validated its
+entries as strings before decoding them. No new model requests were made.
+
+Two independent runs then passed on consecutive process launches. Times cover
+the feature checks after startup. Both runs also audited the final screen at
+the two widths.
+
+| Checks | Result | Time |
+| --- | ---: | ---: |
+| Recover the previous length, save 25 °C → 77 °F above it, restore length from the temperature page | 3/3 | 3.528 s |
+| Recover both entries on another launch, restore temperature, remove it and retain the original length | 3/3 | 3.201 s |
+
+The four generated tests passed again after the storage correction. A future
+benchmark should require a fresh process for persistence criteria even when
+the app's own tests and an in-session reopening both pass.
+
+## Other live checks
+
+* In a separate test with **scripted** local adapters on ConverterNOW, the
+  builder introduced a 20 dp width mismatch. The visual check reported 430
+  versus 450 dp at `lib/utils/utils_widgets.dart:106:20`. A repair returned
+  the controls to equal widths. Both passes took 2.584 seconds together.
+  With zero repairs allowed, the failed run restored the original source
+  digest and reloaded in 1.686 seconds. These are single observations.
+* On [Streak](https://github.com/InlitX/streak/tree/77ce29413bf8b9d0d65eb83ffd08acb8d642fa01)
+  the Today check passed. The two-width audit flagged small tap targets
+  including a 120×6 gesture area, and a missing accessible name.
+* On [Notive](https://github.com/crindalwalt/project_notive/tree/8423e8d7c877bbca374ff9f0a36dc65b3859f95f)
+  the document title check passed. The audit reported two overflow observations,
+  including a header extending 79 px to the right, and five missing names.
+
+The last two checks used instrumented lab builds. Counts can include the same
+issue at more than one width. This round used Windows. Android performance,
+frame budgets on a physical device and the other model assignments remain
+unmeasured here. See the [workflow guide](feature-workflow.md) and
+[earlier public app checks](public-app-trials.md) for setup and limitations.

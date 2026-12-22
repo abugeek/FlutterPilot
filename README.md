@@ -35,6 +35,8 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Connect an AI coding agent | `fp mcp install` |
 | Check the app and MCP setup | `fp doctor` |
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
+| Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
+| Measure agent success across three public apps | [Reproducible benchmark](tool/feature_bench/README.md) |
 | Check repeated field edits or difficult states | [Verified plans](docs/fixtures/conversions-plan.json) and [fixtures](docs/fixtures/README.md) |
 | Inspect UI without changing the app | Connect the server without `fp_sdk`; only inspection tools are available |
 | Add integrations manually | Add `fp_sdk` and only the plugins your app uses |

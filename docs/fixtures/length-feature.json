@@ -1,0 +1,42 @@
+{
+  "id": "length-fields",
+  "brief": "Keep meters and kilometers aligned across the conversion grid. Confirm that 1500 m produces 1.5 km.",
+  "focus": "lib/pages/conversion_page.dart",
+  "references": [
+    "LENGTH.meters"
+  ],
+  "cases": [
+    {
+      "name": "Convert 1500 meters to kilometers",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "LENGTH.meters",
+            "text": "1500"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "LENGTH.kilometers",
+            "text": "1.5",
+            "exact": true
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "preview": true,
+    "pairs": [
+      {
+        "reference": "LENGTH.meters",
+        "target": "LENGTH.kilometers",
+        "checks": [
+          "size"
+        ]
+      }
+    ]
+  }
+}

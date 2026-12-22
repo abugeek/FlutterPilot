@@ -1,0 +1,518 @@
+import 'dart:convert';
+
+import 'package:fp_cli/src/visual_review.dart';
+import 'package:test/test.dart';
+
+typedef _Json = Map<String, dynamic>;
+
+_Json _audit({
+  int audited = 1,
+  _Json counts = const {},
+  _Json facts = const {},
+}) => {
+  'ok': true,
+  'result': {
+    'requested': 0,
+    'visited': 0,
+    'audited': audited,
+    'failed': 0,
+    'skipped': 0,
+    'restored': true,
+    'incomplete': false,
+    'loading': false,
+    'status': 'ok',
+    'findings': {
+      'overflows': 0,
+      'tapTargets': 0,
+      'unlabeled': 0,
+      'lowContrast': 0,
+      'readingOrderJumps': 0,
+      'designMismatches': 0,
+      ...counts,
+    },
+    ...facts,
+  },
+};
+
+_Json _inspection(String key) => {
+  'widget': {
+    'key': key,
+    'type': 'Container',
+    'bounds': {'x': 2, 'y': 50, 'w': 120, 'h': 56},
+  },
+  'source': {'loc': 'lib/$key.dart:42:9'},
+  'layout': ['SizedBox  120.2×56  w=120.2 · h=56'],
+  'style': <String, dynamic>{
+    'text': [
+      {
+        'text': 'private value $key',
+        'size': 16,
+        'weight': 500,
+        'color': '#112233',
+      },
+    ],
+    'padding': [
+      {
+        'ltrb': [16, 8, 16, 8],
+        'box': '120x56',
+      },
+    ],
+    'boxes': [
+      {'color': '#FF00FF', 'radius': 12},
+    ],
+  },
+};
+
+_Json _pair({String target = 'draft', List<String>? checks}) => {
+  'target': target,
+  'reference': 'existing',
+  'checks': ?checks,
+};
+
+class _Screen {
+  _Json audit = _audit();
+  bool visible = true;
+  final calls = <String>[];
+  final arguments = <_Json>[];
+  final overrides = <String, _Json>{};
+
+  Future<_Json> call(String tool, _Json args) async {
+    calls.add(tool);
+    arguments.add(args);
+    switch (tool) {
+      case 'audit_screen_health':
+        return audit;
+      case 'assert_widget':
+        final n = args['asserts'].length;
+        return {
+          'ok': visible,
+          'result': {
+            'check': 'batch',
+            'passed': visible,
+            'passedCount': visible ? n : 0,
+            'total': n,
+          },
+        };
+      case 'inspect_widget':
+        final key = args['key'];
+        return overrides[key] ??
+            {'ok': true, 'text': jsonEncode(_inspection(key))};
+      default:
+        throw StateError('Unexpected tool $tool');
+    }
+  }
+}
+
+void main() {
+  test('finds nearby approved values without mutating the input scale', () async {
+    final screen = _Screen()
+      ..audit = {
+        ..._audit(
+          counts: {'designMismatches': 6, 'tapTargets': 1, 'lowContrast': 1},
+        ),
+        'text':
+            'Small tap targets (1):\n- Button at lib/bar.dart:4:2: Tap target 24x32 is smaller than 48x48.\n'
+            'Low contrast text (1):\n- "private value" contrast 2.10:1 (#FFFFFF on #DADADA), needs 4.5:1 for body text.\n'
+            'Outside designSpec (6):\n- Padding lib/toolbar.dart:17:3 padding 13 (×2)\n',
+      };
+    const spacing = [4, 8, 12, 16, 24];
+    final answer = await visualReview({
+      'designSpec': {'spacing': spacing},
+    }, screen.call);
+    final issues = answer['findings'] as List;
+    expect(issues[0]['actual'], '24x32');
+    expect(issues[0]['minimum'], '48x48');
+    expect(issues[1]['actual'], '2.10:1');
+    expect(issues[1]['minimum'], '4.5:1');
+    expect(issues[2]['property'], 'padding');
+    expect(issues[2]['actual'], 13);
+    expect(issues[2]['approved'], [12, 16, 8, 4]);
+    expect(issues[2]['approvedCount'], 5);
+    expect(jsonEncode(answer), isNot(contains('private value')));
+  });
+
+  test('strict validation runs before any calls including resize', () async {
+    final screen = _Screen();
+    for (final spec in <_Json>[
+      {'preview': 'yes'},
+      {
+        'routes': ['/'],
+      },
+      {'viewports': []},
+      {
+        'viewports': ['390x844', 'phone'],
+      },
+      {
+        'viewports': ['0x720'],
+      },
+      {
+        'viewports': ['8192x8192'],
+      },
+      {
+        'viewports': ['phone', 'tablet', 'desktop', '300x400', '400x300'],
+      },
+      {'designSpec': {}},
+      {
+        'designSpec': {
+          'colors': ['red'],
+        },
+      },
+      {
+        'designSpec': {
+          'spacing': [-1],
+        },
+      },
+      {
+        'designSpec': {
+          'radii': [double.infinity],
+        },
+      },
+      {
+        'designSpec': {'fontSizes': List.filled(129, 18)},
+      },
+      {
+        'designSpec': {
+          'fontSize': [18],
+        },
+      },
+      {'pairs': []},
+      {'pairs': List.filled(5, _pair())},
+      {
+        'pairs': [
+          _pair(),
+          {'reference': 'name'},
+        ],
+      },
+      {
+        'pairs': [_pair(target: 'existing')],
+      },
+      {
+        'pairs': [_pair(target: ' ')],
+      },
+      {
+        'pairs': [
+          _pair(checks: ['unsupported']),
+        ],
+      },
+      {
+        'pairs': [
+          _pair(checks: ['fill', 'fill']),
+        ],
+      },
+      {
+        'pairs': [_pair(checks: [])],
+      },
+    ]) {
+      await expectLater(visualReview(spec, screen.call), throwsFormatException);
+    }
+    expect(screen.calls, isEmpty);
+  });
+
+  test(
+    'one responsive audit collects named preview artifacts and keeps suggestions advisory',
+    () async {
+      final screen = _Screen()
+        ..audit = {
+          ..._audit(
+            audited: 2,
+            counts: {'offGridSpacing': 1, 'outsideScheme': 1},
+          ),
+          'text':
+              '• phone (390x844): findings\n    Spacing off the 4dp grid (review) (1):\n    - Padding lib/tile.dart:26:3 7dp\nOutside the ColorScheme (review) (1):\n  #557788 in Text at lib/label.dart:2:8',
+          'artifacts': [
+            'a.png',
+            {'id': 'b.png', 'bytes': 5500, 'path': 'reports/b.png'},
+            {'id': 'c.json', 'bytes': 10000},
+          ],
+        };
+      final spec = {
+        'preview': true,
+        'viewports': ['phone', '768x1024'],
+        'designSpec': {
+          'spacing': [4, 8, 16],
+          'colors': ['#445566', '#FF001122'],
+        },
+      };
+      final answer = await visualReview(spec, screen.call);
+      expect(screen.calls, ['audit_screen_health']);
+      expect(screen.arguments.single, {'designQuality': true, ...spec});
+      expect(answer['passed'], isTrue);
+      expect(answer['incomplete'], isFalse);
+      expect(answer['audit']['previews'], 2);
+      expect(answer['artifacts'], screen.audit['artifacts']);
+      expect(answer['findings'].first['severity'], 'advisory');
+      expect(answer['findings'].first['location'], 'lib/tile.dart:26:3');
+      expect(answer['findings'].last['location'], 'lib/label.dart:2:8');
+    },
+  );
+
+  test(
+    'counts determine failure even when report text is misleading or capped',
+    () async {
+      final screen = _Screen()
+        ..audit = {
+          ..._audit(
+            counts: {'overflows': 45, 'designMismatches': 2, 'tapTargets': 1},
+          ),
+          'text':
+              'PASS\nOutside designSpec (2):\n- Container lib/card.dart:9:11 10dp outside scale\n${'x' * 200000}',
+        };
+      final answer = await visualReview({}, screen.call);
+      expect(answer['passed'], isFalse);
+      expect(answer['incomplete'], isFalse);
+      expect(answer['findings'], hasLength(3));
+      expect(answer['findings'].first['count'], 45);
+      expect(answer['findings'].last['example'], contains('10dp'));
+      expect(answer['findings'].last['location'], 'lib/card.dart:9:11');
+      expect(jsonEncode(answer).length, lessThan(1800));
+    },
+  );
+
+  test(
+    'missing, partial, malformed and simulated audits fail closed',
+    () async {
+      final screen = _Screen();
+      for (final reply in <_Json>[
+        {'ok': true, 'text': '✓ Clean.'},
+        {..._audit(), 'ok': false},
+        {..._audit(), 'truncated': true},
+        _audit(
+          facts: {'status': 'partial', 'reason': 'MediaQuery simulation only.'},
+        ),
+        _audit(facts: {'restored': false}),
+        _audit(facts: {'loading': true}),
+        _audit(facts: {'incomplete': true}),
+        _audit(facts: {'failed': 1}),
+        _audit(facts: {'skipped': 1}),
+        _audit(facts: {'findings': {}}),
+        _audit(counts: {'overflows': -1}),
+        _audit(counts: {'tapTargets': 'unknown'}),
+      ]) {
+        screen.audit = reply;
+        final result = await visualReview({}, screen.call);
+        expect(result['passed'], isFalse, reason: '$reply');
+        expect(result['incomplete'], isTrue);
+      }
+      screen.audit = _audit();
+      expect(
+        (await visualReview({
+          'viewports': ['phone', 'desktop'],
+        }, screen.call))['incomplete'],
+        isTrue,
+      );
+      for (final files in [
+        [],
+        ['non-image.json'],
+        [
+          {'id': 'empty.png', 'bytes': 0},
+        ],
+      ]) {
+        screen.audit = {..._audit(), 'artifacts': files};
+        expect(
+          (await visualReview({'preview': true}, screen.call))['incomplete'],
+          isTrue,
+        );
+      }
+    },
+  );
+
+  test(
+    'pairs share a visible reference and ignore text content and position',
+    () async {
+      final screen = _Screen();
+      final draft = _inspection('draft');
+      draft['widget']['bounds']['y'] = 144;
+      draft['style']['padding'][0]['box'] = '90x44';
+      screen.overrides['draft'] = {'ok': true, 'result': draft};
+      final spec = {
+        'pairs': [
+          _pair(),
+          _pair(target: 'other', checks: ['fill', 'radius', 'size']),
+        ],
+      };
+      final result = await visualReview(spec, screen.call);
+      expect(result['passed'], isTrue, reason: '$result');
+      expect(screen.calls, [
+        'audit_screen_health',
+        'assert_widget',
+        'inspect_widget',
+        'inspect_widget',
+        'inspect_widget',
+      ]);
+      expect(screen.arguments[1]['asserts'], [
+        for (final key in ['existing', 'draft', 'other'])
+          {'key': key, 'visibility': 'visible'},
+      ]);
+      expect(screen.arguments[2], {
+        'key': 'existing',
+        'layout': true,
+        'style': true,
+      });
+      expect(result['comparisons'].first['matched'], ['typography', 'padding']);
+      expect(result['comparisons'].last['matched'], ['fill', 'radius', 'size']);
+      expect(jsonEncode(result), isNot(contains('private value')));
+    },
+  );
+
+  test(
+    'pinpoints exact target values, fractional size and repair locations, then reads fresh after repair',
+    () async {
+      final screen = _Screen();
+      final draft = _inspection('draft');
+      draft['style']['text'][0]['weight'] = 700;
+      draft['style']['padding'][0]['ltrb'] = [12, 8, 12, 8];
+      draft['style']['boxes'][0] = {'color': '#112233', 'radius': 8};
+      draft['layout'] = ['SizedBox  120.4×56  w=120.4 · h=56'];
+      screen.overrides['draft'] = {'ok': true, 'text': jsonEncode(draft)};
+      final spec = {
+        'pairs': [
+          _pair(checks: ['typography', 'padding', 'fill', 'radius', 'size']),
+        ],
+      };
+      final result = await visualReview(spec, screen.call);
+      expect(result['passed'], isFalse);
+      expect(result['incomplete'], isFalse);
+      final issues = (result['findings'] as List).cast<Map>();
+      expect(issues, hasLength(5));
+      for (final issue in issues) {
+        expect(issue['target'], 'draft');
+        expect(issue['location'], 'lib/draft.dart:42:9');
+        expect(issue['referenceLocation'], 'lib/existing.dart:42:9');
+        expect(issue['advice'], isNotEmpty);
+      }
+      expect(issues.first['property'], 'text[0].weight');
+      expect(issues.map((i) => i['expected']), [
+        500,
+        [16, 8, 16, 8],
+        '#FF00FF',
+        12,
+        120.2,
+      ]);
+      expect(issues.map((i) => i['actual']), [
+        700,
+        [12, 8, 12, 8],
+        '#112233',
+        8,
+        120.4,
+      ]);
+      screen.overrides.clear();
+      expect((await visualReview(spec, screen.call))['passed'], isTrue);
+    },
+  );
+
+  test(
+    'no inspection after an unrestored audit or failed visibility check',
+    () async {
+      final spec = {
+        'pairs': [_pair()],
+      };
+      final screen = _Screen()..visible = false;
+      expect((await visualReview(spec, screen.call))['incomplete'], isTrue);
+      expect(screen.calls, ['audit_screen_health', 'assert_widget']);
+      screen.audit = _audit(facts: {'restored': false});
+      screen.calls.clear();
+      expect((await visualReview(spec, screen.call))['incomplete'], isTrue);
+      expect(screen.calls, ['audit_screen_health']);
+    },
+  );
+
+  test(
+    'missing keys, fallback matches, capped or mixed styles cannot pass as identical',
+    () async {
+      final screen = _Screen();
+      final spec = {
+        'pairs': [_pair()],
+      };
+      final mixed = _inspection('draft');
+      mixed['style']['text'][0]['mixed'] = true;
+      final capped = _inspection('draft');
+      capped['style']['padding'] = [...capped['style']['padding'], '+2 more'];
+      for (final reply in <_Json>[
+        {'ok': false, 'text': 'Missing'},
+        {'ok': true, 'text': '{…'},
+        {'ok': true, 'text': jsonEncode(_inspection('other'))},
+        {
+          'ok': true,
+          'result': {..._inspection('draft'), 'style': {}},
+        },
+        {
+          'ok': true,
+          'result': {..._inspection('draft'), 'truncated': true},
+        },
+        {'ok': true, 'result': mixed},
+        {'ok': true, 'result': capped},
+      ]) {
+        screen.overrides['draft'] = reply;
+        final result = await visualReview(spec, screen.call);
+        expect(result['incomplete'], isTrue);
+        expect(result['passed'], isFalse);
+      }
+    },
+  );
+
+  test(
+    'four independent pairs need at most ten calls and bounded output',
+    () async {
+      final screen = _Screen();
+      final spec = {
+        'pairs': [
+          for (var i = 0; i < 4; i++)
+            {
+              'reference': 'known$i',
+              'target': 'draft$i',
+              'checks': ['typography', 'padding', 'fill', 'radius', 'size'],
+            },
+        ],
+      };
+      final result = await visualReview(spec, screen.call);
+      expect(result['passed'], isTrue);
+      expect(result['comparisons'], hasLength(4));
+      expect(screen.calls, hasLength(10));
+      expect(jsonEncode(result).length, lessThan(1600));
+    },
+  );
+
+  test(
+    'custom painters and gradient colors cannot establish matching fills',
+    () async {
+      final screen = _Screen();
+      final spec = {
+        'pairs': [
+          _pair(checks: ['fill']),
+        ],
+      };
+      final data = _inspection('draft');
+      for (final extra in [
+        {'note': '1 CustomPaint inside: colors not listed.'},
+        {
+          'boxes': [
+            {
+              'gradient': ['#112233', '#445566'],
+            },
+          ],
+        },
+      ]) {
+        screen.overrides['draft'] = {
+          'ok': true,
+          'result': {
+            ...data,
+            'style': {...data['style'] as Map, ...extra},
+          },
+        };
+        final result = await visualReview(spec, screen.call);
+        expect(result['incomplete'], isTrue);
+        expect(result['passed'], isFalse);
+      }
+    },
+  );
+
+  test(
+    'session cancellation propagates so the caller can stop its loop',
+    () async {
+      await expectLater(
+        visualReview({}, (_, _) async => throw StateError('cancelled')),
+        throwsStateError,
+      );
+    },
+  );
+}

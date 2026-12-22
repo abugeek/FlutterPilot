@@ -95,7 +95,11 @@ extension _AgentSession on _FlutterPilotServerBase {
     if (context == null || !context.connected) {
       return _sessionError('No connected app.');
     }
-    final key = (await _settledPin(context)).instance;
+    final pin = await _settledPin(context);
+    if (!pin.matches(_activeContext)) {
+      return _sessionError('App changed before the writer lease check.');
+    }
+    final key = pin.instance;
     if (mode == 'acquire') {
       if (observer) return _sessionError(_readOnly);
       if (!_writers.acquire(key)) return _sessionError(_blocked);
@@ -113,6 +117,15 @@ extension _AgentSession on _FlutterPilotServerBase {
         : 'not held';
     return CallToolResult(
       content: [TextContent(text: 'Active app writer lease: $status.')],
+      // A feature workflow spans several separate requests. Bind each
+      // phase to the same app instance, even if a device ID is reused.
+      structuredContent: {
+        'device': context.deviceId.contains('://')
+            ? 'redacted'
+            : context.deviceId,
+        'instance': key,
+        'writer': status,
+      },
     );
   }
 

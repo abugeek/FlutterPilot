@@ -67,10 +67,11 @@ void main() {
           );
         }
       });
-      Future<InProcessMcpClient> connect() async {
+      Future<InProcessMcpClient> connect({bool observer = false}) async {
         final client = InProcessMcpClient();
         final server = FlutterPilotServer(
           projectRoot: root,
+          observer: observer,
           callLog: false,
           staticTools: true,
           vmServiceUri: uri,
@@ -96,6 +97,27 @@ void main() {
       ) async => InProcessMcpClient.textOf(await client.callTool(tool, args));
       final first = await connect();
       final second = await connect();
+      final observer = await connect(observer: true);
+      Future<void> expectLease(
+        InProcessMcpClient client,
+        String mode,
+        String status,
+      ) async {
+        final response = await client.callTool('list_connected_devices', {
+          'writer': mode,
+        });
+        final lease = InProcessMcpClient.structuredOf(response);
+        expect(lease?['device'], 'default');
+        expect(lease?['instance'], key);
+        expect(lease?['writer'], status);
+        expect(jsonEncode(response), isNot(contains('private-token')));
+        expect(jsonEncode(response), isNot(contains('127.0.0.1')));
+      }
+
+      await expectLease(first, 'acquire', 'writer');
+      await expectLease(first, 'status', 'writer');
+      await expectLease(second, 'status', 'not held');
+      await expectLease(observer, 'status', 'observer');
       const change = {'condition': 'offline'};
       expect(
         await call(first, 'verify_feature', {
@@ -112,10 +134,7 @@ void main() {
         contains('Another agent'),
       );
       expect(changes, 0);
-      expect(
-        await call(first, 'list_connected_devices', {'writer': 'release'}),
-        contains('not held'),
-      );
+      await expectLease(first, 'release', 'not held');
       final checkpoint = VerificationCheckpoint(root, key);
       final id = checkpoint.begin(checkpoint.restore());
       expect(checkpoint.file.readAsStringSync(), isNot(contains('Sensitive')));
@@ -127,6 +146,7 @@ void main() {
         await call(second, 'verify_feature', {'resume': true}),
         contains(id),
       );
+      await expectLease(second, 'status', 'writer');
       expect(
         await call(second, 'verify_feature', {'finish': true}),
         contains(id),
