@@ -133,7 +133,11 @@ class SessionFiles {
   }
 
   SessionJson _store(List<int> data, String suffix) {
-    final id = '${_nonce(12)}.$suffix';
+    // A leading dash turns a positional artifact ID into a CLI option.
+    var id = '${_nonce(12)}.$suffix';
+    while (id.startsWith('-')) {
+      id = '${_nonce(12)}.$suffix';
+    }
     artifact(id).writeAsBytesSync(data);
     return {'id': id, 'bytes': data.length};
   }

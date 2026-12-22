@@ -76,12 +76,12 @@ void main() {
       [
         'bin/fp.dart',
         'session',
-        ...args,
         '--name',
         'probe',
         '-p',
         root,
         '--json',
+        ...args,
       ],
       environment: {'FLUTTERPILOT_HOME': root},
     );
@@ -135,6 +135,15 @@ void main() {
       expect((report['text'] as String).length, lessThan(600));
       final artifacts = report['artifacts'] as List;
       expect(artifacts, hasLength(2));
+      expect(
+        artifacts.map((a) => a['id']),
+        everyElement(isNot(startsWith('-'))),
+      );
+      // Sessions started by earlier versions can have such an ID.
+      const old = '-0ILFnB2HcAP9UEm.png';
+      files.artifact(old).writeAsBytesSync([4, 5, 6]);
+      final previous = await run(['artifact', '--', old]);
+      expect(File(previous['path']).readAsBytesSync(), [4, 5, 6]);
       final image = await run(['artifact', artifacts.first['id']]);
       expect(File(image['path']).readAsBytesSync(), [1, 2, 3]);
       expect(

@@ -79,7 +79,7 @@ class SessionCommand extends Command<void> {
         for (final artifact in (result['artifacts'] as List? ?? [])) {
           writer.writeln(
             'Artifact ${artifact['id']} (${artifact['bytes']} bytes). '
-            'Use fp session artifact ${artifact['id']} --name ${args['name']}.',
+            'Use fp session --name=${args['name']} artifact -- ${artifact['id']}.',
           );
         }
       }

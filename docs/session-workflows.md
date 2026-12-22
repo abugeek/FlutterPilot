@@ -36,7 +36,7 @@ steps array or a chain object, and `fixture` accepts a set of cases.
 The worker uses a loopback connection and a random credential in the
 user’s FlutterPilot home. Keep that directory private. Store no session
 endpoint in git. Responses over 4,096 characters and images can produce
-local artifacts. Use `fp session artifact ID` to get the path. Treat
+local artifacts. Use `fp session --json artifact -- ID` to get the path even for older IDs starting with a dash. Treat
 screenshots and transcripts as app data. They stay on disk after stop.
 An observer can read sensitive information and retains the same local
 user privileges.

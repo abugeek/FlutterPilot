@@ -91,7 +91,7 @@ def previews(request, options):
         if not re.fullmatch(r"[A-Za-z0-9_-]{16}\.png", name) or len(files) >= 4:
             raise ValueError("invalid preview list")
         result = subprocess.run(
-            [options.fp, "session", "artifact", name, "--name", options.session, "--json"],
+            [options.fp, "session", f"--name={options.session}", "--json", "artifact", "--", name],
             stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=15,
         )
         reply = json.loads(result.stdout)

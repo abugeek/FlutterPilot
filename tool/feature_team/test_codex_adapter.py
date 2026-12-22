@@ -52,7 +52,7 @@ class TeamTest(unittest.TestCase):
 
     @patch("codex_adapter.subprocess.run")
     def test_images_require_opt_in_and_are_resolved_by_session(self, run):
-        name = "abcdefgh01234567.png"
+        name = "-bcdefgh01234567.png"
         visual = {"artifacts": [{"id": name, "path": "malicious.png"}]}
         request = {"role": "builder", "evidence": {"evidence": {"visual": visual}}}
         self.assertEqual(adapter.previews(request, options()), [])
@@ -64,7 +64,7 @@ class TeamTest(unittest.TestCase):
                 [], 0, stdout=json.dumps({"ok": True, "path": str(path)}).encode()
             )
             self.assertEqual(adapter.previews(request, options(True)), [str(path)])
-            self.assertEqual(run.call_args.args[0][1:4], ["session", "artifact", name])
+            self.assertEqual(run.call_args.args[0][-3:], ["artifact", "--", name])
             path.write_text("wrong format")
             with self.assertRaises(ValueError):
                 adapter.previews(request, options(True))
