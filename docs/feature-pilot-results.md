@@ -460,3 +460,100 @@ This is a two-feature diagnostic exercise. It does not estimate general
 first-pass success, aesthetic preference or the relative effectiveness
 of different agents. The [balanced study](../tool/feature_bench/README.md)
 requires separate assignments and independent reviews.
+
+## Paired screen repairs and tab-switch reliability
+
+On December 22, 2026 we tested fresh diagnostic copies of the
+[three public apps](public-app-trials.md) in Windows debug mode. The
+targeted issues were present in the apps before the trial. We took
+36 previews across the original screens and the six submissions at
+390×810 and 1180×800, each at 1× and 2× text. The narrow viewport
+simulates a phone layout on Windows.
+
+Six independent coding agents made one submission each. Both agents
+for each app received identical target files, the same brief, three
+minutes and access to static tools. One also saw selected FlutterPilot
+measurements and source locations from the initial sweep. The host ran
+each submission after a hot restart. The agents saw no runtime feedback
+during editing. Both ConverterNOW agents lacked generated localization
+files in their static copies. The instrumented host had them and both
+submissions ran.
+
+| Brief | Original screen | Source only | Source and report |
+| --- | --- | --- | --- |
+| Preserve complete ConverterNOW captions and 1× density | At 2×, five visible tiles per width needed 84.14 dp of line height in 47.2 or 62.63 dp. The earlier desktop audit reported PASS. | One column on the narrow screen at 2×, with complete captions | Two columns at 2×. Temperature wrapped its last letter alone. |
+| Enlarge Streak's five bottom labels | At 2× all five painted at 10.5 dp against 21 dp requested | Variable-width slots cleared the warning | Measured slots with wrapping cleared the warning |
+| Reflow Notive's empty editor while retaining access to notes | The 89 dp column wrapped the explanation onto 14 lines and overflowed by 331 px at 2× | Notes and New Note buttons above the editor cleared the overflow | App bar, drawer and New Note action cleared the overflow |
+
+Both grid submissions preserved the normal column counts. The host
+scrolled to the last tile, returned to the first and opened Length.
+Both Streak submissions switched tabs and returned. Dragging and
+folding were outside the runtime checks. In both Notive submissions the
+host checked that New Note was enabled, opened the drawer and selected
+Apollo draft. **Both populated editors still overflowed by 26.6 px.**
+The desktop sidebar also had height warnings. Some contrast and spacing
+findings remained in the host apps.
+
+The report provided no clear first-attempt advantage on these tasks.
+We added the isolated-letter advisory after inspecting the submissions,
+so it is exploratory. This trial cannot establish general agent success
+rates or aesthetic preferences. It measures the effect of a frozen
+excerpt. The [balanced study](../tool/feature_bench/README.md) has a
+separate protocol for interactive agent use and model token accounting.
+
+### What changed in the runtime
+
+Streak switches pages inside a fade with an initially transparent
+interval. The new page was in the widget diff before a visible assertion
+could find it. On the same report-assisted build we alternated between
+To-Do and Today and immediately asserted a count of one for TodosPage or
+HomePage. We allowed 24 frames between repetitions, with no delay between
+the tap response and assertion.
+
+| Streak check at 390×810 and 2× | Before | After |
+| --- | --- | --- |
+| Immediate page assertions | 0/8 | 8/8 |
+| Median tap service time | 60.5 ms | 208 ms |
+| Successful four-step chains in the original app | 0/5 | 12/12 |
+
+The tap now waits for the incoming pane to become visible. The extra
+time avoids a premature answer. A repeat on both submissions passed all
+16 immediate assertions. The original app also completed six round trips
+between phone and desktop with scale changes and no uncaught errors
+after the MediaQuery rebuild fix.
+
+For the chain, tap To-Do, assert New to-do, tap Today, assert Week.
+Changing only the last post-action snapshot still left the intermediate
+assertion too early. The SDK now checks pending transitions between
+steps. With a deliberately absent second target, the chain still halted
+before tapping Today.
+
+We then alternated the same successful flow as four calls or a single
+chain through a persistent CLI session. We dropped the first sample of
+each mode and took the median of nine. Wall time includes CLI startup.
+Bytes count JSON on stdout. They vary with repeated-control summaries.
+
+| Mode | Sum of service times | Wall time | Reply bytes |
+| --- | ---: | ---: | ---: |
+| Four calls | 402 ms | 476 ms | 1,809 |
+| One chain | 390 ms | 409 ms | 1,101 |
+
+### Cost of the design review
+
+On the original desktop screens we alternated ordinary and design audits,
+without previews, dropping one warm-up and taking the median of seven
+per mode. Timings are the session's service timer in milliseconds. The
+baseline was `760245c`. The order was sequential and concurrent test
+load varied, so small timing differences are inconclusive.
+
+| App | Ordinary before / after | Design before / after |
+| --- | ---: | ---: |
+| ConverterNOW | 14 / 14 | 15 / 16 |
+| Streak | 19 / 16 | 26 / 26 |
+| Notive | 16 / 13 | 18 / 19 |
+
+The new [screen review](feature-workflow.md#review-a-screen-without-widget-keys)
+keeps a measured example per category in compact replies. At 2× with
+both viewports and previews, the original ConverterNOW CLI reply grew
+from 1,170 to 1,766 bytes, Streak from 1,309 to 1,547 and Notive from
+1,306 to 1,751. These sizes exclude separately stored artifacts.

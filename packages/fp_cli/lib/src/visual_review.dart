@@ -247,6 +247,22 @@ const _auditHints = {
     'Composition violations',
     'Compare the measured layout with the requested composition rules.',
   ),
+  'textHeight': (
+    'Text cut by height',
+    'Give the text more vertical space. Let tiles grow with text scale.',
+  ),
+  'smallNavigation': (
+    'Undersized selection labels',
+    'Check text scaling and available space for the selected and unselected labels.',
+  ),
+  'narrowText': (
+    'Narrow text columns',
+    'Check column count and fixed sidebars. Consider stacking panes as available width shrinks.',
+  ),
+  'fieldAlignment': (
+    'Misaligned form fields',
+    'Compare directional padding and width constraints with adjacent inputs.',
+  ),
   'summaryDrift': (
     'Inconsistent summary rows',
     'Check the measured row against its peers. Preserve intended status colors and totals. Use summaryRows for uniform groups.',
@@ -331,6 +347,10 @@ const _compositionAdvice = {
       'Reuse the app’s heading TextTheme role. Check inherited styles and text scaling.',
 };
 const _advisory = {
+  'textHeight',
+  'smallNavigation',
+  'narrowText',
+  'fieldAlignment',
   'summaryDrift',
   'peerDrift',
   'weakHierarchy',
@@ -642,6 +662,27 @@ class _Review {
       );
     }
     final examples = _examples(reply['text'] is String ? reply['text'] : '');
+    if (facts['layoutHints'] case final List hints) {
+      for (final row in hints.take(8)) {
+        if (row is! Map) continue;
+        final kind = row['kind'],
+            view = row['viewport'],
+            source = row['source'],
+            details = row['details'];
+        if (kind is! String ||
+            !_advisory.contains(kind) ||
+            view is! String ||
+            !_dimensions.hasMatch(view) ||
+            source is! String ||
+            _location(source) != source ||
+            details is! String) {
+          continue;
+        }
+        examples[kind] = _short(
+          '• $view $source ${details.replaceAll(RegExp(r'"[^"]*"'), '…')}',
+        );
+      }
+    }
     for (final MapEntry(:key, :value) in counts.entries) {
       if (value == 0 || (key == 'compositionErrors' && rules != null)) continue;
       final example = examples[key];

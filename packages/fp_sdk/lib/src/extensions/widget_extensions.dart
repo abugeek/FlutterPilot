@@ -2684,6 +2684,18 @@ extension _WidgetExtensions on FlutterPilot {
           }
           ({String status, String? error}) r;
           trace?.stage(null);
+          // The next step may target the page that just replaced this one.
+          // Gate the lookup on an active transition rather than replaying an
+          // action or retrying an assertion after an actual failure. Exact
+          // field edit/check batches retain their frame-free fast path.
+          if (i > 0 &&
+              (!exactEdit || NavigationTracker.currentRoute != routeBefore) &&
+              SchedulerBinding.instance.hasScheduledFrame &&
+              !FlutterPilot._routesSettled()) {
+            trace?.stage('settle');
+            await FlutterPilot._waitForScreenSettled();
+            trace?.stage(null);
+          }
           _tapNote = null;
           switch (action) {
             case 'tap' || 'tap_widget' || 'tapWidget' when target != null:

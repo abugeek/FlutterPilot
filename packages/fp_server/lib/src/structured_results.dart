@@ -389,6 +389,15 @@ final structuredContracts = <String, StructuredSpec>{
         }),
       ),
     ),
+    'layoutHints': _opt(
+      StructuredSpec.list(
+        StructuredSpec.object({
+          for (final name in ['kind', 'viewport', 'source', 'details'])
+            name: _req(StructuredSpec.string()),
+          'count': _opt(StructuredSpec.integer()),
+        }),
+      ),
+    ),
     'composition': _opt(
       StructuredSpec.list(
         StructuredSpec.object({
@@ -949,6 +958,43 @@ Map<String, dynamic> fillFormVerdict({
   'status': ?status,
 };
 
+/// Keep the first measured example for each kind when a long text reply
+/// moves into a session artifact. Never include widget copy, keys or routes.
+void addLayoutHint(
+  List<Map<String, dynamic>> hints,
+  String kind,
+  Object? window,
+  Iterable rows,
+) {
+  if (hints.length >= 8 || hints.any((h) => h['kind'] == kind)) return;
+  final viewport = window?.toString().split(' ').first;
+  if (viewport == null || !RegExp(r'^\d{1,5}x\d{1,5}$').hasMatch(viewport)) {
+    return;
+  }
+  for (final row in rows) {
+    if (row is! Map) continue;
+    final source = row['source'],
+        details = row['details'],
+        count = row['count'];
+    if (source is! String ||
+        source.length > 160 ||
+        !RegExp(r'^lib[/\\][\w./\\-]+\.dart:\d+(:\d+)?$').hasMatch(source) ||
+        details is! String ||
+        details.isEmpty ||
+        details.length > 320) {
+      continue;
+    }
+    hints.add({
+      'kind': kind,
+      'viewport': viewport,
+      'source': source,
+      'details': Redaction.text(details),
+      if (count is int && count > 1) 'count': count,
+    });
+    return;
+  }
+}
+
 const _extraAuditCounts = [
   'crampedScrollables',
   'clippedElements',
@@ -961,6 +1007,10 @@ const _extraAuditCounts = [
   'compositionErrors',
   'unevenGaps',
   'weakHierarchy',
+  'textHeight',
+  'smallNavigation',
+  'narrowText',
+  'fieldAlignment',
   'summaryDrift',
   'peerDrift',
 ];
@@ -988,12 +1038,14 @@ Map<String, dynamic> auditVerdict({
   required bool loading,
   String? status,
   String? reason,
+  List<Map<String, dynamic>>? layoutHints,
   List<Map<String, dynamic>>? composition,
   List<Map<String, dynamic>>? conventions,
   List<Map<String, dynamic>>? conditions,
 }) => {
   if (conditions != null && conditions.isNotEmpty) 'conditions': conditions,
   if (conventions != null && conventions.isNotEmpty) 'conventions': conventions,
+  if (layoutHints != null && layoutHints.isNotEmpty) 'layoutHints': layoutHints,
   if (composition != null && composition.isNotEmpty) 'composition': composition,
   'requested': requested,
   'visited': visited,

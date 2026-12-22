@@ -1512,6 +1512,31 @@ Future<void> main(List<String> args) async {
 
       // `target` works wherever `key` does.
       await check('target alias', 'assert_widget', {'target': 'Send'});
+      await check(
+        'chain checks the incoming page after a transition and returns',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Details'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'key': 'PIN'},
+            },
+            {
+              'tool': 'press_key',
+              'arguments': {'key': 'back'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Version A'},
+            },
+          ],
+        },
+        ['4/4 steps done', 'Step 2 assert_widget', 'Step 4 assert_widget'],
+      );
       // Post-action state waits for the page transition: it lists the new
       // page's back button, not the previous screen.
       await check(

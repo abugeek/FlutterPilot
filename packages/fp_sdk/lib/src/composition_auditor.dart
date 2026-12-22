@@ -8,6 +8,7 @@ import 'type_names.dart';
 
 part 'composition_patterns.dart';
 part 'summary_rows.dart';
+part 'screen_composition.dart';
 
 typedef _Json = Map<String, dynamic>;
 typedef _Type = ({double size, int weight});
@@ -101,6 +102,10 @@ class CompositionAuditor {
   final _clipped = <String, List<(Element, Rect)>>{};
   final _suggestions = <String, _Json>{};
   Element? _heading;
+  int _fieldsLeft = 48;
+  int _paragraphsLeft = 128;
+  int _navLeft = 128;
+  final _fields = <Element, List<Element>>{};
 
   void observe(Element element) {
     final widget = element.widget;
@@ -116,20 +121,20 @@ class CompositionAuditor {
       }
     }
     if (widget is Text) {
+      _reviewParagraph(element, widget);
       // Restrict inference to an explicitly declared header and the next
       // aligned paragraph. A font inventory alone cannot establish roles.
       final heading = _heading;
       _heading = null;
+      var remaining = 5;
       element.visitAncestorElements((parent) {
         final w = parent.widget;
-        if (w is Semantics &&
-            w.properties.header == true &&
-            w.child == widget) {
-          _heading = element;
-        }
-        return false;
+        if (w is Semantics && w.properties.header == true) _heading = element;
+        return --remaining > 0 && (w is Padding || w is Align || w is SizedBox);
       });
       if (heading != null && _heading == null) _reviewType(heading, element);
+    } else {
+      _collectField(element);
     }
     if (widget is Column &&
         widget.children.length >= 3 &&
@@ -145,7 +150,13 @@ class CompositionAuditor {
   void _suggest(String kind, Element element, String details) {
     final source = SourceLocator.locationOf(element);
     if (source == null) return;
-    _suggestions['$kind/$source/$details'] = {
+    final key = '$kind/$source/$details';
+    final existing = _suggestions[key];
+    if (existing != null) {
+      existing['count'] = (existing['count'] as int? ?? 1) + 1;
+      return;
+    }
+    _suggestions[key] = {
       'widget': element.widget.runtimeType.toString(),
       'source': source,
       'kind': kind,
@@ -218,19 +229,30 @@ class CompositionAuditor {
     );
   }
 
-  Map<String, dynamic> result() => {
-    for (final kind in ['weakHierarchy', 'unevenGaps', 'summaryDrift'])
-      if (_suggestions.values.any((row) => row['kind'] == kind))
-        kind: _suggestions.values
-            .where((row) => row['kind'] == kind)
-            .take(12)
-            .toList(),
-    if (rules.isNotEmpty)
-      'composition': [
-        for (final (i, rule) in rules.indexed)
-          {'rule': i + 1, 'check': rule['check'], ..._measure(rule)},
-      ],
-  };
+  Map<String, dynamic> result() {
+    _reviewFields();
+    return {
+      for (final kind in [
+        'weakHierarchy',
+        'unevenGaps',
+        'summaryDrift',
+        'textHeight',
+        'smallNavigation',
+        'narrowText',
+        'fieldAlignment',
+      ])
+        if (_suggestions.values.any((row) => row['kind'] == kind))
+          kind: _suggestions.values
+              .where((row) => row['kind'] == kind)
+              .take(12)
+              .toList(),
+      if (rules.isNotEmpty)
+        'composition': [
+          for (final (i, rule) in rules.indexed)
+            {'rule': i + 1, 'check': rule['check'], ..._measure(rule)},
+        ],
+    };
+  }
 
   _Json _measure(Map rule) {
     final keys = rule['keys'] as List;

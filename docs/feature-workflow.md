@@ -301,6 +301,43 @@ different components, start with suggestions and use explicit relationships
 for the design requirements you know. An internally consistent screen can
 still be visually weak.
 
+### Review a screen without widget keys
+
+On a running debug build, compare `audit_screen_health` at the original
+text scale and again with `"condition": "largeText"`. On a resizable
+desktop app, try this request at both widths.
+
+```json
+{
+  "designQuality": true,
+  "viewports": ["390x810", "1180x800"],
+  "condition": "largeText",
+  "preview": true
+}
+```
+
+Start with `result.layoutHints` in a compact session reply. In MCP the same
+field lives under `structuredContent`. It samples the first observed example
+per kind, up to eight, with viewport, source and measured details. A sample
+can include the number of identical occurrences. The findings count groups
+of matching issues across the audit. Read the full artifact for other
+locations and compare both previews before changing shared widgets.
+
+| Hint | What to check |
+| --- | --- |
+| `textHeight` | A line box extends over 2 dp below a height-constrained paragraph. Check the tile height or flex split. A two-line limit alone does not guarantee room for two lines. |
+| `narrowText` | Check a column narrower than six scaled font sizes that wraps onto at least four lines. A short word can also leave its last letter alone on a second line. Check available width before shrinking type. |
+| `smallNavigation` | A selectable label paints at most 80% of the size requested by the local text scaler, with at least 2 dp lost. Check fixed text scalers and scale-down transforms. |
+| `fieldAlignment` | One visible input in a vertical group has different directional insets. Check for a deliberate short field before matching its peers. |
+
+These observations are advisory. They inspect app-created widgets, use
+bounded samples and skip rich text for these paragraph checks. The
+single-letter check covers unbroken 5–40 letter ASCII words. Text boxes
+include font metrics, so a box crossing a boundary need not mean a glyph
+was cut. Use the screenshot to decide. The checks cannot certify a whole
+screen, offscreen content or a design preference. Open the next state
+and recheck it, especially a detail editor or a keyboard-open form.
+
 ### Check repeated labels and values
 
 Run `audit_screen_health(designQuality: true)`. The audit can recognize

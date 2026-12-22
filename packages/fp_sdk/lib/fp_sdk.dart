@@ -689,6 +689,33 @@ class FlutterPilot {
     return out;
   }
 
+  @visibleForTesting
+  static bool debugRoutesSettled() => _routesSettled();
+
+  // A tab can replace its subtree instantly, then spend several frames
+  // completely transparent (e.g. a fade-through interval). Stationary text
+  // alone would report a settled screen with no visible controls. Only
+  // wait for an incoming, screen-sized fade, never a spinner or idle opacity.
+  static bool _enteringPane(Element element, FadeTransition fade) {
+    if (fade.opacity.status != AnimationStatus.forward ||
+        fade.opacity.value >= 0.5) {
+      return false;
+    }
+    final box = element.renderObject;
+    final view = primaryView;
+    if (view == null || box is! RenderBox || !box.attached || !box.hasSize) {
+      return false;
+    }
+    final size = view.physicalSize / view.devicePixelRatio;
+    final rect = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    ).intersect(Offset.zero & size);
+    return rect.isFinite &&
+        !rect.isEmpty &&
+        rect.width * rect.height >= size.width * size.height * 0.25;
+  }
+
   static bool _routesSettled() {
     final root = WidgetsBinding.instance.rootElement;
     if (root == null) return true;
@@ -698,9 +725,15 @@ class FlutterPilot {
             a.status == AnimationStatus.reverse);
     var settled = true;
     void visit(Element e) {
-      if (!settled) return;
+      if (!settled || isSecondaryView(e.widget)) return;
+      if (e.widget case final FadeTransition fade) {
+        if (_enteringPane(e, fade)) {
+          settled = false;
+          return;
+        }
+      }
       // Every route builds a private _ModalScope whose public `route` field
-      // is the ModalRoute; only route transitions matter, not app animations.
+      // is the ModalRoute. Do not wait for arbitrary animations.
       if (typeNameOf(e.widget).startsWith('_ModalScope<')) {
         final route = (e.widget as dynamic).route;
         if (route is ModalRoute &&

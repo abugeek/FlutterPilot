@@ -113,6 +113,48 @@ _Json _sample(String name, {int keyboard = 0, String view = '360x752'}) => {
 
 void main() {
   test(
+    'compact reports retain measured examples without extra calls',
+    () async {
+      final screen = _Screen()
+        ..audit = _audit(
+          counts: {
+            'textHeight': 2,
+            'smallNavigation': 1,
+            'narrowText': 1,
+            'fieldAlignment': 1,
+          },
+          facts: {
+            'layoutHints': [
+              null,
+              {
+                'kind': 'fieldAlignment',
+                'viewport': '390x810',
+                'source': '/private/lib/example.dart:12:1',
+                'details': 'bad',
+              },
+              {
+                'kind': 'textHeight',
+                'viewport': '390x810',
+                'source': 'lib/tile.dart:294:22',
+                'details': '84dp in 47dp "private"',
+              },
+            ],
+          },
+        );
+      final review = await visualReview({}, screen.call);
+      expect(review['passed'], isTrue);
+      final findings = review['findings'] as List;
+      expect(findings, hasLength(4));
+      expect(findings.every((f) => f['severity'] == 'advisory'), isTrue);
+      final cut = findings.firstWhere((f) => f['kind'] == 'textHeight');
+      expect(cut['location'], 'lib/tile.dart:294:22');
+      expect(cut['example'], contains('390x810'));
+      expect(cut['example'], contains('84dp in 47dp'));
+      expect(jsonEncode(findings), isNot(contains('private')));
+      expect(screen.calls, ['audit_screen_health']);
+    },
+  );
+  test(
     'automatic numeric row feedback is advisory, declared pairs can block',
     () async {
       final screen = _Screen()..audit = _audit(counts: {'summaryDrift': 1});

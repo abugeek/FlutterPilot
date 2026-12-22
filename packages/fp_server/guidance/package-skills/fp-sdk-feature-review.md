@@ -65,6 +65,14 @@ UI imports and localization delegates first.
 A compact theme can shrink the actual target even with minimumSize set.
 Verify the measured bounds, then test the action and its result.
 
+## Review a screen without keys
+
+Run `audit_screen_health(designQuality: true)` at the target widths with
+`condition: "current"`, then `"largeText"`. Follow `layoutHints` to the first
+affected viewport and source. Check tight tile heights, narrow text columns,
+selection labels that stop scaling and field insets. Preserve the user's
+text size. Recheck the screen after opening an item or switching tabs.
+
 ## Check the layout while the viewport is active
 
 Use `visual.designSpec.composition` for up to eight checks in the same audit.

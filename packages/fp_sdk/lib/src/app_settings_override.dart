@@ -223,7 +223,16 @@ class AppSettingsOverride with WidgetsBindingObserver {
       if (!parent.dirty && identical(element.widget, _patched[element])) {
         continue;
       }
-      owner.buildScope(parent, () {
+      // buildScope flushes *every* queued element sharing this scope.
+      // Focus changes during a resize can dirty a sibling or ancestor of
+      // MediaQuery. Flush from the common root, respecting nested scopes.
+      var scopeRoot = parent;
+      parent.visitAncestorElements((ancestor) {
+        if (!identical(ancestor.buildScope, parent.buildScope)) return false;
+        scopeRoot = ancestor;
+        return true;
+      });
+      owner.buildScope(scopeRoot, () {
         if (parent.dirty) parent.rebuild();
         final current = element.widget as MediaQuery;
         var data = current.data;

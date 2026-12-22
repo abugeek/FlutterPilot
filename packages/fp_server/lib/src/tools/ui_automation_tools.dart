@@ -1611,6 +1611,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           return invalid(err.message);
         }
         final profiles = <Map<String, dynamic>>[];
+        final layoutHints = <Map<String, dynamic>>[];
         if (learn &&
             (routes.isNotEmpty ||
                 viewports.length > 4 ||
@@ -2019,12 +2020,22 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 design?['mismatchCount'] as int? ?? 0,
               );
               for (final entry in const {
+                'textHeight': 'Text cut by height (review)',
+                'smallNavigation': 'Undersized selection labels (review)',
+                'narrowText': 'Narrow text columns (review)',
+                'fieldAlignment': 'Misaligned form fields (review)',
                 'summaryDrift': 'Inconsistent summary rows (review)',
                 'peerDrift': 'Style differs from peers (review)',
                 'weakHierarchy': 'Weak heading emphasis (review)',
                 'unevenGaps': 'Uneven gaps between peers (review)',
               }.entries) {
                 final rows = data[entry.key] as List? ?? const [];
+                addLayoutHint(
+                  layoutHints,
+                  entry.key,
+                  data['window'],
+                  rows.where(matchesQuery),
+                );
                 designRows(entry.value, rows, rows.length);
               }
               designRows(
@@ -2114,6 +2125,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'coveredText',
               'unevenGaps',
               'weakHierarchy',
+              'textHeight',
+              'smallNavigation',
+              'narrowText',
+              'fieldAlignment',
               'summaryDrift',
               'peerDrift',
             ])
@@ -2680,6 +2695,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 incomplete: incomplete,
                 loading: false,
                 conditions: conditions,
+                layoutHints: layoutHints,
                 composition: composition,
                 conventions: profiles,
                 reason: gaps.isEmpty ? null : gaps.join(' '),
@@ -2750,6 +2766,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               incomplete: gaps.isNotEmpty,
               loading: false,
               conditions: conditions,
+              layoutHints: layoutHints,
               composition: composition,
               conventions: profiles,
               status: gaps.isNotEmpty ? 'partial' : 'ok',
@@ -2883,6 +2900,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             audited: audited,
             failed: failed,
             skipped: totalSkipped,
+            layoutHints: layoutHints,
             composition: composition,
             conventions: profiles,
             findings: totals,

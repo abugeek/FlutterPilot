@@ -446,13 +446,37 @@ void main() {
       'compositionErrors': 9,
       'weakHierarchy': 10,
       'unevenGaps': 11,
+      'textHeight': 12,
+      'smallNavigation': 13,
+      'narrowText': 14,
+      'fieldAlignment': 15,
     };
+    final hints = <Map<String, dynamic>>[];
+    for (final view in ['390x810', '1180x800']) {
+      addLayoutHint(hints, 'textHeight', '$view @2.0x', [
+        {'source': '/private/lib/example.dart:1:2', 'details': 'bad'},
+        {
+          'source': 'lib/tile.dart:22:10',
+          'details': '82dp in 48dp',
+          'count': 5,
+          'text': 'private copy',
+        },
+      ]);
+    }
+    expect(hints.single, {
+      'kind': 'textHeight',
+      'source': 'lib/tile.dart:22:10',
+      'viewport': '390x810',
+      'count': 5,
+      'details': '82dp in 48dp',
+    });
     final result = auditVerdict(
       requested: 0,
       visited: 0,
       audited: 1,
       failed: 0,
       skipped: 0,
+      layoutHints: hints,
       findings: counts,
       composition: [
         {
@@ -469,6 +493,7 @@ void main() {
       loading: false,
     );
     expect(structuredProblems('audit_screen_health', result), isEmpty);
+    expect(result['layoutHints'], hints);
     expect(
       structuredProblems('execute_action_chain', {
         'passed': true,
