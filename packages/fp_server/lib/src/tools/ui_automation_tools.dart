@@ -47,11 +47,22 @@ String _unchangedRoute(Object? route) => route == null || route == 'Unknown'
           'show here: read the widget diff.'
     : ' Route unchanged ($route).';
 
+/// The Flutter image does not include the OS keyboard that hides these pixels.
+String? _keyboardNote(Object? keyboard) {
+  if (keyboard case {'height': final int height, 'top': final int top}) {
+    return 'Keyboard covers the bottom ${height}dp (y >= $top).';
+  }
+  return null;
+}
+
 /// What the screen shows once the action settled: the tappable elements,
 /// new errors, and whether it was still moving when read.
 String _screenNow(Map<String, dynamic>? data, {ScreenMemory? memory}) {
   final post = data?['postActionState'] as Map<String, dynamic>?;
   final buffer = StringBuffer();
+  if (_keyboardNote(post?['keyboard']) case final note?) {
+    buffer.write('\n$note');
+  }
   final elements = post?['visibleInteractiveElements'] as List?;
   if (elements != null && elements.isNotEmpty) {
     final count = (post!['interactiveElementsCount'] as num?)?.toInt();
@@ -218,13 +229,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     buffer.write(
       _widgetDiffSummary(delta?['widgetDiff'] as Map<String, dynamic>?),
     );
-    buffer.write(_quietNote(delta));
+    final keyboardUp = postState?['keyboard'] != null;
+    if (!keyboardUp) buffer.write(_quietNote(delta));
     buffer.write(_screenNow(res.data, memory: _activeContext?.screenMemory));
     // A permission alert is not part of the Flutter tree (and doesn't even
     // change the app's lifecycle on iOS): an action that "did nothing" may
     // have opened one.
     final diff = delta?['widgetDiff'] as Map<String, dynamic>?;
     if (actionName.toLowerCase().contains('tap') &&
+        !keyboardUp &&
         !changed &&
         diff != null &&
         _widgetDiffSummary(diff).isEmpty &&
@@ -531,18 +544,25 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         if (p['key']?.toString().toLowerCase() == 'back') {
           _ExtensionResult? lastRes;
           var popped = false;
+          var dismissed = false;
           for (var i = 0; i < count; i++) {
-            lastRes = await _callExtensionRaw('ext.flutterpilot.pressBack', {});
+            lastRes = await _callExtensionRaw('ext.flutterpilot.pressBack', {
+              if (_activeContext?.operatingSystem == 'android')
+                'dismissKeyboard': 'true',
+            });
             if (lastRes.isError) return lastRes.toCallToolResult();
             if (lastRes.data?['popped'] == true) popped = true;
+            if (lastRes.data?['keyboardDismissed'] == true) dismissed = true;
           }
           final res = lastRes!;
+          var verb = count > 1 ? 'Back pressed x$count' : 'Back pressed';
+          if (dismissed) verb += ' (closed the on-screen keyboard)';
           final fromRoute =
               (res.data?['delta'] as Map<String, dynamic>?)?['fromRoute']
                   ?.toString();
           final waitResult = await _awaitPostActionCondition(
             params: p,
-            verb: count > 1 ? 'Back pressed x$count' : 'Back pressed',
+            verb: verb,
             actionResult: res,
             fromRoute: fromRoute,
           );
@@ -550,12 +570,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           return CallToolResult(
             content: [
               TextContent(
-                text: popped
-                    ? _formatActionFeedback(
-                        count > 1 ? 'Back pressed x$count' : 'Back pressed',
-                        const {},
-                        res,
-                      )
+                text: popped || dismissed
+                    ? _formatActionFeedback(verb, const {}, res)
                     : 'Back pressed — already at root (nothing to pop).',
               ),
             ],
@@ -2752,6 +2768,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             failedStep = index + 1;
             break;
           }
+          // describeChain only shows the first line of intermediate calls.
+          // The agent never saw their tappable lists, so the next response
+          // cannot refer to one as "same as after the previous call".
+          if (index + 1 < steps.length) _activeContext?.screenMemory.reset();
           completed++;
           index++;
         }

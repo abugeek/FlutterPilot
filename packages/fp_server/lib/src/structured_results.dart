@@ -323,6 +323,12 @@ final structuredContracts = <String, StructuredSpec>{
     'route': _opt(StructuredSpec.string()),
     'errorCount': _req(StructuredSpec.integer()),
     'buildMode': _opt(StructuredSpec.string()),
+    'keyboard': _opt(
+      StructuredSpec.object({
+        'height': _req(StructuredSpec.integer()),
+        'top': _req(StructuredSpec.integer()),
+      }),
+    ),
   }),
   'execute_action_chain': StructuredSpec.object({
     'passed': _req(StructuredSpec.boolean()),
@@ -503,7 +509,7 @@ CallToolResult keepingStructured(
 /// content when both are present: Claude Code does, so the report a model
 /// needs (findings with their source lines, what is tappable, logs, the fix
 /// hints) never reached it — `audit_screen_health` arrived as counts alone,
-/// `get_app_summary` as six fields. Carrying the text in the structured result
+/// `get_app_summary` as a small set of fields. Carrying the text in the structured result
 /// serves both readers: a program still reads the verdict fields. Not used when
 /// output schemas are advertised, which declare no such key. A result without
 /// text, or whose structured result already has a `text`, is left as it is.
@@ -790,6 +796,7 @@ Map<String, dynamic> appSummaryVerdict({
   String? route,
   int errorCount = 0,
   String? buildMode,
+  Map<String, dynamic>? keyboard,
 }) => {
   'connected': connected,
   'device': ?device,
@@ -797,6 +804,7 @@ Map<String, dynamic> appSummaryVerdict({
   'route': ?route,
   'errorCount': errorCount,
   'buildMode': ?buildMode,
+  'keyboard': ?keyboard,
 };
 
 /// `execute_action_chain`'s structured result: whether every step passed, how

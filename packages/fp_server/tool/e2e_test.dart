@@ -236,6 +236,7 @@ Future<void> main(List<String> args) async {
       Duration within = Duration.zero,
       int? maxBytes,
       bool expectPng = false,
+      List<String> excludes = const [],
     ]) async {
       final from = mark();
       final deadline = DateTime.now().add(within);
@@ -267,6 +268,7 @@ Future<void> main(List<String> args) async {
                       (c['data'] as String).startsWith('iVBOR'),
                 )) &&
             contains.every(text.contains) &&
+            !excludes.any(text.contains) &&
             withinBudget;
         if (!ok && DateTime.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -1115,6 +1117,56 @@ Future<void> main(List<String> args) async {
         'text': 'Pilot',
         'exact': true,
       });
+      // Text entry plus a confirmed result should be as direct as enter_text.
+      // It has no submit or navigation step to watch for a late effect.
+      await check(
+        'verified text edit has no extra quiet watch',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'enter_text',
+              'arguments': {'key': 'Name', 'text': 'Pilot'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+          ],
+        },
+        ['2/2 steps done'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['Nothing changed in the 0.'],
+      );
+      await check(
+        'mixed chain reports the controls hidden by intermediate feedback',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Name', 'waitFor': 'Name'},
+            },
+            {
+              'tool': 'enter_text',
+              'arguments': {'key': 'Name', 'text': 'Pilot'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+          ],
+        },
+        ['3/3 steps done', 'Tappable now'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['as after the previous call'],
+      );
       await check(
         'action chain runs checks between steps',
         'execute_action_chain',

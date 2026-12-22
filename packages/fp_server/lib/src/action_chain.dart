@@ -123,6 +123,10 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       if (hasWaitOpts || arguments['modifiers'] != null) return null;
       final key = arguments['key']?.toString();
       if (key == null || key.isEmpty) return null;
+      // System Back and repeated presses need the same handler as standalone calls.
+      if (key.toLowerCase() == 'back' || arguments['count'] != null) {
+        return null;
+      }
       return {'action': 'press_key', 'target': key};
     case 'navigate_to':
       if (hasWaitOpts ||

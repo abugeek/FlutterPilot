@@ -10,6 +10,8 @@ These are targeted Windows debug runs. They exercise FlutterPilot, existing
 screens and local persistence. They don't measure agent reasoning, one-shot
 app generation, physical device performance or release frame budgets.
 
+For mobile results, see the [Android trials](android-field-trials.md) on two emulators.
+
 ## What was exercised
 
 | App and pinned checkout | Test and independent evidence |
@@ -81,7 +83,7 @@ below is median / nearest-rank p95 in ms.
 | Open Dev 1234 × 661, `rgb(51, 102, 153)` | 6 / 10 | 2 / 2 | 4.5 / 6 | 4 / 7 | 4 / 7 | 13 / 23 |
 | Notive 1264 × 681, `Apollo draft` | 5 / 10 | 1 / 2 | 3.5 / 6 | 3.5 / 6 | 3 / 6 | 14.5 / 28 |
 
-Median response text tokens using `tiktoken 0.14.0` and `o200k_base` exclude
+Median response text tokens using `tiktoken 0.14.0` and the o200k_base encoding exclude
 images, request arguments, headers, duplicated structured content and model
 reasoning. The unchanged column uses the second consecutive compact diff read.
 The first seeds the comparison and is included in the round count.

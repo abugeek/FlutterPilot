@@ -384,6 +384,7 @@ class FlutterPilot {
       },
       if (AppSettingsOverride.instance.windowSize case final size?)
         'viewportOverride': {'width': size.width, 'height': size.height},
+      'keyboard': ?SoftKeyboard.geometry,
       'viewport': {
         'width': logicalWidth.round(),
         'height': logicalHeight.round(),
@@ -482,7 +483,7 @@ class FlutterPilot {
 
     final health = () {
       try {
-        return UiHealthAuditor.audit();
+        return UiHealthAuditor.audit(interactiveElements: interactive);
       } catch (_) {
         return null;
       }
@@ -496,6 +497,7 @@ class FlutterPilot {
       if (previousRoute != null) 'routeChanged': previousRoute != currentRoute,
       'previousRoute': previousRoute,
       'focusedElement': focusedKey,
+      'keyboard': ?SoftKeyboard.geometry,
       'interactiveElementsCount': interactive.length,
       // 25, not 10: with 10, agents called get_interactive_elements after
       // 233 of 1794 taps (field-test log) to see the rest of a busy screen. The
@@ -566,6 +568,9 @@ class FlutterPilot {
   /// when the screen was still moving at [timeout].
   static final _loopingText = Expando<bool>();
 
+  static double? _lastKeyboardTop;
+  static final _keyboardChange = Stopwatch();
+
   static Future<bool> _waitForScreenSettled({
     Duration timeout = const Duration(seconds: 2),
     bool quickSettle = false,
@@ -579,8 +584,20 @@ class FlutterPilot {
     final deadline = DateTime.now().add(effectiveTimeout);
     final tracker = SettleTracker(looping: _loopingText);
     while (DateTime.now().isBefore(deadline)) {
-      final routesSettled = _routesSettled();
-      if (!routesSettled) {
+      // A keyboard can animate across stationary labels. Require stable
+      // system insets too before advertising the resulting tap targets.
+      final top = SoftKeyboard.topY;
+      if (top != _lastKeyboardTop) {
+        _lastKeyboardTop = top;
+        _keyboardChange
+          ..reset()
+          ..start();
+      }
+      // Two Flutter frames can see the same intermediate Android inset.
+      // Charge the extra settling time only after the inset actually changes.
+      if ((_keyboardChange.isRunning &&
+              _keyboardChange.elapsedMilliseconds < 64) ||
+          !_routesSettled()) {
         tracker.reset();
       } else if (tracker.add(
         debugTextPositions(),

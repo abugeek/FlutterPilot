@@ -325,6 +325,8 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     summary.writeln(
       '• Viewport: ${vp['width']}x${vp['height']} (dpr: ${vp['devicePixelRatio']})',
     );
+    final keyboard = data['keyboard'];
+    if (_keyboardNote(keyboard) case final note?) summary.writeln('• $note');
     final profile = _activeContext?.buildMode == BuildMode.profile;
     if (profile) {
       summary.writeln(
@@ -521,6 +523,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         route: route.toString(),
         errorCount: errorSplit.since.length,
         buildMode: _activeContext?.buildMode?.name,
+        keyboard: keyboard is Map<String, dynamic> ? keyboard : null,
       ),
     );
   }

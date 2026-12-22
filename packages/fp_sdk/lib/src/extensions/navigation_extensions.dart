@@ -67,6 +67,26 @@ extension _NavigationExtensions on FlutterPilot {
     registerExtension('ext.flutterpilot.pressBack', (method, parameters) async {
       try {
         final routeBefore = NavigationTracker.currentRoute;
+        // Android system Back dismisses the IME before route navigation.
+        // Explicit route pops (including restoration) keep their own semantics.
+        if (parameters['dismissKeyboard'] == 'true' && SoftKeyboard.isVisible) {
+          if (!await SoftKeyboard.hide()) {
+            return ServiceExtensionResponse.error(
+              ServiceExtensionResponse.extensionError,
+              'The on-screen keyboard did not close. Stayed on the current route.',
+            );
+          }
+          return ServiceExtensionResponse.result(
+            json.encode({
+              'status': 'success',
+              'popped': false,
+              'keyboardDismissed': true,
+              'postActionState': await FlutterPilot.getPostActionState(
+                previousRoute: routeBefore,
+              ),
+            }),
+          );
+        }
         bool popped = false;
         if (NavigationTracker.customPopHandler != null) {
           popped = await NavigationTracker.customPopHandler!();

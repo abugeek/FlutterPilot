@@ -3,6 +3,7 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'ai_overlay_manager.dart';
 import 'form_inspector.dart';
 import 'hit_test_utils.dart';
+import 'soft_keyboard.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
 
@@ -678,7 +679,8 @@ class PilotWidgetInspector {
         _ => null,
       };
       if (text != null &&
-          (exact ? text == expected : text.contains(expected))) {
+          (exact ? text == expected : text.contains(expected)) &&
+          !SoftKeyboard.covers(element)) {
         found = true;
         return;
       }

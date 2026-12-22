@@ -40,6 +40,16 @@ extension _WidgetExtensions on FlutterPilot {
     );
   }
 
+  static ServiceExtensionResponse? _keyboardAt(double y) {
+    final top = SoftKeyboard.topY;
+    if (top == null || y < top) return null;
+    return ServiceExtensionResponse.error(
+      ServiceExtensionResponse.extensionError,
+      'The on-screen keyboard covers this point. Tap the control by key '
+      'to close the keyboard and resolve its position again.',
+    );
+  }
+
   static String _coveredMessage(String target) => SoftKeyboard.isVisible
       ? '"$target" is on screen but not tappable: the on-screen keyboard '
             'covers it (or it is clipped) and did not close. Submit or leave '
@@ -151,14 +161,22 @@ extension _WidgetExtensions on FlutterPilot {
     var scrolled = false;
     // A partial text match on screen ("Item 3" in "Item 399") is used only
     // when no list holds an exact one.
+    // The keyboard is not a fading barrier. For an exact match under it,
+    // skip the barrier timeout and list search and resolve it again below.
+    bool coveredByKeyboard() =>
+        element != null &&
+        !PilotWidgetInspector.lastMatchPartial &&
+        SoftKeyboard.covers(element);
     bool look() =>
         element == null ||
-        !HitTestUtils.isElementHittable(element) ||
-        PilotWidgetInspector.lastMatchPartial;
+        PilotWidgetInspector.lastMatchPartial ||
+        (!coveredByKeyboard() && !HitTestUtils.isElementHittable(element));
     if (look()) {
       await FlutterPilot._waitForScreenSettled();
       element = PilotWidgetInspector.findElement(target);
-      if (element != null && !HitTestUtils.isElementHittable(element)) {
+      if (element != null &&
+          !coveredByKeyboard() &&
+          !HitTestUtils.isElementHittable(element)) {
         // A dismissing drawer/dialog barrier may still be fading out after
         // text positions stopped moving; wait briefly for it to clear.
         final deadline = DateTime.now().add(const Duration(milliseconds: 400));
@@ -180,10 +198,11 @@ extension _WidgetExtensions on FlutterPilot {
     }
 
     RenderObject? ro = element.renderObject;
-    if (ro is! RenderBox ||
-        !ro.hasSize ||
-        !ro.attached ||
-        !HitTestUtils.isElementHittable(element)) {
+    if (!coveredByKeyboard() &&
+        (ro is! RenderBox ||
+            !ro.hasSize ||
+            !ro.attached ||
+            !HitTestUtils.isElementHittable(element))) {
       try {
         await Scrollable.ensureVisible(
           element,
@@ -795,6 +814,7 @@ extension _WidgetExtensions on FlutterPilot {
       final xVal = double.tryParse(parameters['x'] ?? '');
       final yVal = double.tryParse(parameters['y'] ?? '');
       if (xVal != null && yVal != null) {
+        if (_keyboardAt(yVal) case final refusal?) return refusal;
         final routeBefore = NavigationTracker.currentRoute;
         final treeBefore = PilotWidgetInspector.captureWidgetTree();
         TestRecorder.addTapAt(Offset(xVal, yVal));
@@ -859,6 +879,7 @@ extension _WidgetExtensions on FlutterPilot {
         if (center != null) {
           final x = (center['x'] as num).toDouble();
           final y = (center['y'] as num).toDouble();
+          if (_keyboardAt(y) case final refusal?) return refusal;
           final routeBefore = NavigationTracker.currentRoute;
           final treeBefore = PilotWidgetInspector.captureWidgetTree();
           TestRecorder.addTapAt(Offset(x, y));
@@ -945,6 +966,7 @@ extension _WidgetExtensions on FlutterPilot {
             targetNode!.rect,
           );
           final center = globalRect.center;
+          if (_keyboardAt(center.dy) case final refusal?) return refusal;
           final routeBefore = NavigationTracker.currentRoute;
           final treeBefore = PilotWidgetInspector.captureWidgetTree();
           TestRecorder.addTapAt(center);
@@ -1928,6 +1950,12 @@ extension _WidgetExtensions on FlutterPilot {
           'ASSERTION FAILED: widget "$target" found but has no layout (off-screen?)',
         );
       }
+      if (SoftKeyboard.covers(element)) {
+        return ServiceExtensionResponse.error(
+          ServiceExtensionResponse.extensionError,
+          'ASSERTION FAILED: the on-screen keyboard covers "$target".',
+        );
+      }
       TestRecorder.add('expectVisible', element: element);
       return ServiceExtensionResponse.result(
         json.encode({'status': 'passed', 'target': target}),
@@ -2399,8 +2427,13 @@ extension _WidgetExtensions on FlutterPilot {
               final exact = item['exact'] == 'true' || item['exact'] == true;
               final found = item['matchText'] == 'true'
                   ? PilotWidgetInspector.hasVisibleText(target, exact: exact)
-                  : PilotWidgetInspector.findElement(target, partial: !exact) !=
-                        null;
+                  : switch (PilotWidgetInspector.findElement(
+                      target,
+                      partial: !exact,
+                    )) {
+                      final e? => !SoftKeyboard.covers(e),
+                      null => false,
+                    };
               r = found
                   ? (status: 'ok', error: null)
                   : (
@@ -2534,9 +2567,28 @@ extension _WidgetExtensions on FlutterPilot {
           });
         }
 
+        // Match standalone text entry. A verified edit still settles and
+        // reports its diff, but has no tap or submit to watch for late navigation.
+        final verifiedEdit =
+            failure == null &&
+            steps.isNotEmpty &&
+            const {
+              'assert_widget',
+              'assertWidget',
+            }.contains(steps.last['action']) &&
+            steps.every(
+              (step) => const {
+                'enter_text',
+                'enterText',
+                'type',
+                'assert_widget',
+                'assertWidget',
+              }.contains(step['action']),
+            );
         final after = await _afterAction(
           routeBefore: routeBefore,
           treeBefore: treeBefore,
+          watchQuiet: !verifiedEdit,
         );
         return ServiceExtensionResponse.result(
           json.encode({

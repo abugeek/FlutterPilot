@@ -1,6 +1,8 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'soft_keyboard.dart';
+
 /// Utilities for verifying widget hittability and occlusion.
 class HitTestUtils {
   /// Checks if the [element] can receive pointer events.
@@ -30,18 +32,24 @@ class HitTestUtils {
       return false;
     }
 
-    final view = element.findAncestorWidgetOfExactType<View>();
-    final viewId =
-        view?.view.viewId ??
-        WidgetsBinding.instance.platformDispatcher.implicitView?.viewId;
-    if (viewId == null) {
+    final view =
+        element.findAncestorWidgetOfExactType<View>()?.view ??
+        WidgetsBinding.instance.platformDispatcher.implicitView;
+    if (view == null) {
       return false;
     }
 
     try {
       final absoluteOffset = renderObject.localToGlobal(localPoint);
+      // A Flutter hit test alone can succeed through a system keyboard.
+      final keyboardTop = SoftKeyboard.top(view);
+      if (keyboardTop != null && absoluteOffset.dy >= keyboardTop) return false;
       final result = HitTestResult();
-      WidgetsBinding.instance.hitTestInView(result, absoluteOffset, viewId);
+      WidgetsBinding.instance.hitTestInView(
+        result,
+        absoluteOffset,
+        view.viewId,
+      );
 
       for (final entry in result.path) {
         if (entry.target == renderObject) {

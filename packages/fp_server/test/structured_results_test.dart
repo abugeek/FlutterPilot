@@ -580,6 +580,18 @@ void main() {
       );
     });
 
+    test(
+      'keyboard geometry is present only while the OS covers the bottom',
+      () {
+        const geometry = {'height': 205, 'top': 547};
+        expect(
+          appSummaryVerdict(connected: true, keyboard: geometry)['keyboard'],
+          geometry,
+        );
+        expect(appSummaryVerdict(connected: true), isNot(contains('keyboard')));
+      },
+    );
+
     test('nothing connected is connected:false, nothing else', () {
       expect(appSummaryVerdict(connected: false), {
         'connected': false,

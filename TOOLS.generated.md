@@ -468,7 +468,7 @@ _Read-only._
 | `setup` | boolean | no | Include connection, plugins and SDK capabilities. |
 | `query` | string | no | Filter tappable elements and logs by substring. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{connected: bool, device?: string, platform?: string, route?: string, errorCount: int, buildMode?: string}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{connected: bool, device?: string, platform?: string, route?: string, errorCount: int, buildMode?: string, keyboard?: {height: int, top: int}}`
 
 ## `get_widget_properties`
 
