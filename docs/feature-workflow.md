@@ -7,6 +7,7 @@ offline.
 
 ```sh
 fp feature context --focus lib/pages/conversion_page.dart --json
+fp feature brief plan.json --json
 fp session start --local /path/to/FlutterPilot
 fp session call get_app_summary
 fp feature preflight plan.json --json
@@ -20,6 +21,107 @@ SDK, run `fp init` and rebuild. The session can also start the app with
 `fp session call launch_app`. See [session setup](session-workflows.md).
 The [working ConverterNOW plan](fixtures/length-feature.json) starts on the
 English Length page. Adapt the selectors and expected values to your app.
+
+## Prepare the first edit
+
+Run `fp feature brief plan.json --json` with a validated feature plan, for
+example the [Notive folder plan](fixtures/notive-folder-plan.json). This
+offline command reads the plan and project. It starts no agents, writes no
+edits and executes no test steps. Its `ok` means the brief was prepared.
+Use `fp feature preflight plan.json --json` with one running writer to add
+the current screen width, keyboard limits and measured accessibility
+and layout issues. Open the most informative starting state that still
+allows the plan to run. For example, with a query in a search field an
+audit can measure the clear icon that disappears when the field is empty.
+Preflight does not enter data, replay steps, resize the app or take previews.
+Restart older session workers to enable the measurement.
+
+`fp feature run --apply --implement` prepares the first builder request
+automatically. The preparation includes the following information.
+
+* `preparation.transitions` summarizes the actions and checks in each
+  phase in order, including retry phases. For example, `edit → disabled`
+  followed by `edit → check → enabled` means the control needs to rebuild
+  when the input changes. The summary omits typed and expected text.
+  Long sequences keep their first four events and the final event.
+* `preparation.surfaces` combines Flutter widget calls in the focus file,
+  planned actions and terms in the brief. `beforeCoding` suggests relevant
+  checks for forms, dialogs, filtering, navigation, lists, grids and async
+  states. For network flows, consider errors, stale results and recovery.
+  Only the declared cases actually run.
+* `existingLayoutRisks` locates possible constraint, text, theme and label
+  issues in the current code, before any proposal exists. A single indexed
+  focus file under `lib/` up to 256 KiB is eligible. This static scan cannot
+  resolve every wrapper or predict runtime layout. It uses the narrowest
+  requested width or the current viewport when available. For a live,
+  unresized screen it also compares fixed column content with the current
+  keyboard top. These are predictions. The actual checks still decide
+  whether the feature passes.
+* `actionRisks` flags up to three kinds of controls in the focus file that
+  may be missing from the opening screen. It checks conditional icon
+  buttons with inherited colors, checked or toggled semantics that rely
+  on a child for their name, and tap handlers with a small fixed-size
+  child. For a padded icon, the estimate includes only literal padding
+  inside the tap handler. A switched icon can temporarily share space
+  with outgoing children. A parent constraint, theme or child label
+  can resolve the risk. Check repeated sites in `alsoAtLines`.
+* `screenReview` reports up to five kinds of existing issues, with a
+  count, one source location and numeric measurements when available.
+  It excludes screen text, logs and screenshots. It normally skips
+  advisories unless promoted by `visual.failOn`. When inspecting an
+  opening screen at 2× it also includes relevant layout advisories,
+  marked `advisory`. A missing or incomplete review is unknown.
+  Even a complete one covers only the opening state and audited sizes.
+  For multiple sessions see each entry in `targets`. The run reuses the
+  style audit when active. With `learn: "off"` implementation still takes
+  an opening measurement. Verification without a builder does not add
+  this step. Existing issues still count at every final checkpoint.
+  See the [Android action study](action-review-study.md) for examples.
+* The first builder sees a focused `context` with nearby components,
+  theme references, named tokens, repeated role conventions and relevant
+  route examples. Explicit design requirements and measured styles retain
+  priority. The full index still drives impact analysis, verification,
+  reviews and repairs. Use `fp feature context` for the broader survey.
+
+### Check the page behind a sheet
+
+When the plan requests `largeText` globally or at a checkpoint,
+`--apply --implement` measures the original screen again at 2× before
+calling the builder. It runs no case steps and captures no previews.
+The worker checks the viewport, insets, scale and restoration. An
+incomplete scale check stops implementation before editing. A real
+overflow can appear in Flutter's error history before the first reload.
+
+`screenReview.largeTextChanges` contains up to five new or changed
+finding summaries compared with the opening scale. Counts can go down
+when fewer controls fit. The measurements describe the original page.
+They do not change the verdict for a later sheet. To verify the
+underlying page after editing, put an assertion and visual checkpoint
+on a visible opening control before the first tap. See the
+[Notive and Streak trials](opening-review-study.md).
+
+### Review the layout before coding
+
+To use a separate layout proposal and critique, register both optional
+roles alongside `builder` in a [trusted team file](../tool/feature_team/README.md).
+Use this for a complex screen when the added cost is worthwhile.
+
+`layout` proposes three short strings named `hierarchy`, `responsive`
+and `states`, each at most 600 characters. A separate `critique` invocation
+assesses this proposal against the brief, transitions, constraints and
+available design evidence. It returns `passed` and `findings`. A rejection
+allows one revision and a fresh critique. Two rejections stop the run with
+zero implementation attempts. Each step rechecks the source revision.
+The runner gives the approved proposal to the builder and any post-edit
+design reviewer as `approvedLayout`. The reviewers still inspect the
+implemented UI after the edit.
+
+This review requires `--apply --implement`. It can add two or four model
+calls. `--agent-stats` includes them in total usage and counts them in
+`layoutCalls`. `layoutReviews` records the critiques. Approval does not
+prove that the implementation works or grant permission to modify files.
+As with other team commands, use trusted adapters. A third-party executable
+runs with your privileges.
 
 ## Find local design examples
 
@@ -365,13 +467,18 @@ unverified. See [field measurements](feature-pilot-results.md#keyboard-and-text-
 
 ### Reuse measured repair outcomes
 
-Opt in with `--repair-memory` on `fp feature run`. A trusted builder still
+Opt in with `--repair-memory` on `fp feature run`. An offline `fp feature brief` with the same flag reads the counters. A trusted builder still
 requires `--team` and `--apply`. The option grants no edit or replay rights.
-After an edit to the file identified by a failing composition check, the
+After an edit to the file identified by a measured failure, the
 runner counts predefined source markers added by that edit, such as
 `VisualDensity.standard` or `LayoutBuilder`. It compares state measurements
 and counts a full pass or a recurrence of the same failure. A changed
 keyboard inset or incomplete run contributes nothing.
+
+A field-label repair appears only for a plan that exercises text entry.
+General patterns for small tap targets, low contrast and overflows require
+at least two verified repairs and more passes than recurrences. These
+associations are advisory. They do not authorize automatic changes.
 
 Later opted-in runs receive up to four matching associations with at least
 one verified pass in `repairHistory`. A count describes edits that occurred
@@ -958,6 +1065,10 @@ Use only trusted programs and an isolated app checkout. The optional
   `role`, instructions, brief, criteria names, project context and references.
   The `controls` map groups required selector keys by action, including
   readback controls. It omits input text, expected values and mock bodies.
+  Builders get `fieldGuidance` when a plan uses `enter_text` or supplies
+  a string in `fill_form`, including in a retry. This asks for an accessible
+  name that survives typing, whitespace and clearing. It includes no form
+  values. A toggle-only batch does not add this guidance.
   Labels, notes, evidence and screenshots may still contain private data.
   A repair sees the previous attempt. The optional `design`, `testing` and
   `performance` reviewers run independently on the same observations and

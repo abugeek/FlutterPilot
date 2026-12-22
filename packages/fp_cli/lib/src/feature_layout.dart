@@ -20,7 +20,8 @@ void _addHint(List<Map<String, dynamic>> out, Map<String, dynamic> item) {
 }
 
 class _Layout {
-  _Layout(this.widgets, this.spec, this.viewportWidth);
+  _Layout(this.widgets, this.spec, this.viewportWidth, [this.availableHeight]);
+  final int? availableHeight;
   final int? viewportWidth;
   final _Widgets widgets;
   final Map<String, dynamic>? spec;
@@ -121,7 +122,7 @@ class _Layout {
 
   // A plan width is only a test case. Stop at callbacks and widgets that
   // might legitimately give the row more room (including scroll views).
-  bool _screenRow(ArgumentList args) {
+  bool _screenFlex(ArgumentList args) {
     for (var i = 0; i < 8; i++) {
       final parent = widgets._parent(args);
       if (parent == null) {
@@ -146,6 +147,92 @@ class _Layout {
   static _Risk _hint(ArgumentList a, String kind, String code, String fix) =>
       (kind: kind, code: code, fix: fix, offset: a.parent!.offset);
 
+  // A current-screen audit cannot see conditional buttons or rows that
+  // have not been built yet. These are review prompts, never verdicts.
+  _Risk? actionHint(ArgumentList a, String name) {
+    Expression? arg(String key) => _Widgets._arg(a, key);
+    if (name == 'IconButton') {
+      final parent = a.parent?.parent;
+      if (parent is! IfElement && parent is! ConditionalExpression) return null;
+      final icon = _call(arg('icon'), 'Icon');
+      if (icon == null ||
+          _Widgets._arg(icon, 'color') != null ||
+          arg('color') != null ||
+          arg('style') != null ||
+          arg('onPressed') == null ||
+          arg('onPressed') is NullLiteral)
+        return null;
+      return _hint(
+        a,
+        'iconContrast',
+        'IconButton.conditional',
+        'This conditional action inherits its icon color. Check it when visible. '
+            'For an enabled action on a surface use the matching theme onSurface '
+            'color for at least 3:1 contrast, preserving disabled styling.',
+      );
+    }
+    if (name == 'Semantics' &&
+        (arg('checked') != null || arg('toggled') != null) &&
+        arg('label') == null &&
+        arg('attributedLabel') == null &&
+        (_call(arg('child'), 'GestureDetector') != null ||
+            _call(arg('child'), 'InkWell') != null)) {
+      return _hint(
+        a,
+        'toggleLabel',
+        'Semantics.toggle',
+        'When adding rows, give each toggle its own localized Semantics.label '
+            'with item identity. Checked state and a sibling field do not name the action.',
+      );
+    }
+    if (name != 'InkWell' && name != 'GestureDetector') return null;
+    if (arg('onTap') == null || arg('onTap') is NullLiteral) return null;
+    // Custom checklist rows often appear only after the first edit.
+    // Count the icon and literal padding *inside* the handler. Never
+    // treat this intrinsic estimate as a measured hit rectangle.
+    final padding = _call(arg('child'), 'Padding');
+    if (padding != null) {
+      final child = _Widgets._arg(padding, 'child');
+      final swap = _call(child, 'AnimatedSwitcher');
+      final icon = _call(
+        swap == null ? child : _Widgets._arg(swap, 'child'),
+        'Icon',
+      );
+      if (icon == null || _Widgets._arg(icon, 'applyTextScaling') != null)
+        return null;
+      final size = _number(icon, 'size');
+      final dx = _insets(padding, 'width'), dy = _insets(padding, 'height');
+      if (size == null ||
+          size == 0 ||
+          dx == null ||
+          dy == null ||
+          (size + dx >= 48 && size + dy >= 48))
+        return null;
+      return _hint(
+        a,
+        'tapArea',
+        'action.iconPadding',
+        'Icon plus padding is ${_show(size + dx)}×${_show(size + dy)}dp. '
+            'For every affected row action, give the handler a 48×48dp '
+            'child with a centered icon. Keep room for the field.',
+      );
+    }
+    final box = _call(arg('child'), 'SizedBox');
+    if (box == null) return null;
+    for (final axis in ['width', 'height']) {
+      final size = _extent(box, axis);
+      if (size == null || size <= 0 || size >= 48) continue;
+      return _hint(
+        a,
+        'tapArea',
+        'action.SizedBox',
+        'Child $axis is ${_show(size)}dp. Check the actual tap area. '
+            'Put padding inside the handler or constrain it to at least 48×48dp.',
+      );
+    }
+    return null;
+  }
+
   Iterable<_Risk> hints(ArgumentList a, String name) sync* {
     if (name == 'Row' || name == 'Column') {
       final children = _Widgets._arg(a, 'children');
@@ -156,8 +243,10 @@ class _Layout {
         final axis = width ? 'width' : 'height';
         final budget = _budget(a, axis);
         final viewport =
-            width && budget == null && viewportWidth != null && _screenRow(a)
-            ? viewportWidth
+            budget == null &&
+                (width ? viewportWidth : availableHeight) != null &&
+                _screenFlex(a)
+            ? (width ? viewportWidth : availableHeight)
             : null;
         final spacing = _number(a, 'spacing') ?? 0;
         num needed = spacing * (children.elements.length - 1);
@@ -179,8 +268,10 @@ class _Layout {
           yield _hint(
             a,
             'narrowViewport',
-            'Row.viewport',
-            'Fixed children and spacing need ${_show(needed)}dp at a requested ${viewport}dp viewport. Check whether this row appears there and adapt or wrap it.',
+            width ? 'Row.viewport' : 'Column.viewport',
+            !width
+                ? 'Fixed children and spacing need ${_show(needed)}dp above the keyboard in ${viewport}dp. Allow vertical scrolling and keep actions reachable.'
+                : 'Fixed children and spacing need ${_show(needed)}dp at a requested ${viewport}dp viewport. Check whether this row appears there and adapt or wrap it.',
           );
         } else if (label != null && !_horizontalScroller(a)) {
           yield _hint(

@@ -170,6 +170,95 @@ void _reloadHints(
   }
 }
 
+/// Existing layout candidates for the first edit. Keep these advisory even
+/// when the same pattern would block a newly introduced regression.
+Map<String, dynamic> inspectFeatureSource(
+  String path,
+  String source, {
+  int? width,
+  int? availableHeight,
+  Map<String, dynamic>? designSpec,
+  FeatureSet? features,
+}) {
+  final tree = parseString(
+    content: source,
+    featureSet: features,
+    throwIfDiagnostics: false,
+  );
+  if (tree.errors.any((e) => e.severity == Severity.error)) {
+    return {'unavailable': 'Focus file has syntax errors.'};
+  }
+  final widgets = _flutterWidgets(tree.unit, includeMaterialUi: true);
+  if (widgets == null) return {};
+  final layout = _Layout(widgets, designSpec, width, availableHeight);
+  final kinds = <String>{};
+  final seen = <String>{};
+  final issues = <Map<String, dynamic>>[];
+  final actions = <Map<String, dynamic>>[];
+  final pending = <AstNode>[tree.unit];
+  while (pending.isNotEmpty) {
+    final node = pending.removeLast();
+    pending.addAll(node.childEntities.whereType<AstNode>().toList().reversed);
+    if (node is! ArgumentList) continue;
+    final name = widgets._name(node);
+    if (name == null) continue;
+    final kind = switch (name) {
+      'Dialog' ||
+      'AlertDialog' ||
+      'SimpleDialog' ||
+      'CupertinoAlertDialog' => 'dialog',
+      'SliverGrid' || 'GridView' => 'grid',
+      'ListView' || 'SliverList' || 'ReorderableListView' => 'list',
+      'TextField' || 'TextFormField' || 'CupertinoTextField' => 'form',
+      'FutureBuilder' || 'StreamBuilder' || 'RefreshIndicator' => 'async',
+      'Navigator' || 'NavigationBar' || 'BottomNavigationBar' => 'navigation',
+      _ => null,
+    };
+    if (kind != null) kinds.add(kind);
+    final risk = widgets.risk(node, name);
+    final action = layout.actionHint(node, name);
+    final hintOnly =
+        name == 'InputDecoration' &&
+        _Widgets._arg(node, 'hintText') != null &&
+        _Widgets._arg(node, 'label') == null &&
+        _Widgets._arg(node, 'labelText') == null;
+    for (final item in [
+      if (hintOnly)
+        _Layout._hint(
+          node,
+          'fieldLabel',
+          'InputDecoration.hintText',
+          'Hint without a persistent label. Check surrounding Semantics before adding a localized label.',
+        ),
+      if (risk != null) risk,
+      if (action != null) action,
+      ...layout.hints(node, name),
+    ]) {
+      final bucket = item == action ? actions : issues;
+      if (item.code == 'action.iconPadding' && seen.contains(item.code)) {
+        final prior = actions.firstWhere((hint) => hint['code'] == item.code);
+        final lines = (prior['alsoAtLines'] ??= <int>[]) as List<int>;
+        if (lines.length < 3)
+          lines.add(tree.lineInfo.getLocation(item.offset).lineNumber);
+        continue;
+      }
+      if (bucket.length >= 3 || !seen.add(item.code)) continue;
+      final loc = tree.lineInfo.getLocation(item.offset);
+      bucket.add({
+        'kind': item.kind,
+        'code': item.code,
+        'location': '$path:${loc.lineNumber}:${loc.columnNumber}',
+        'fix': item.fix,
+      });
+    }
+  }
+  return {
+    if (kinds.isNotEmpty) 'surfaces': kinds.toList(),
+    if (issues.isNotEmpty) 'predictions': issues,
+    if (actions.isNotEmpty) 'actions': actions,
+  };
+}
+
 Iterable<_Risk> _risks(
   ParseStringResult parsed, {
   required bool predict,
@@ -208,14 +297,19 @@ Iterable<_Risk> _risks(
   }
 }
 
-_Widgets? _flutterWidgets(CompilationUnit unit) {
+_Widgets? _flutterWidgets(
+  CompilationUnit unit, {
+  bool includeMaterialUi = false,
+}) {
   final imports = [
     for (final d in unit.directives.whereType<ImportDirective>())
       if (const {
-        'package:flutter/material.dart',
-        'package:flutter/widgets.dart',
-        'package:flutter/cupertino.dart',
-      }.contains(d.uri.stringValue))
+            'package:flutter/material.dart',
+            'package:flutter/widgets.dart',
+            'package:flutter/cupertino.dart',
+          }.contains(d.uri.stringValue) ||
+          (includeMaterialUi &&
+              d.uri.stringValue == 'package:material_ui/material_ui.dart'))
         d,
   ];
   if (imports.isEmpty) return null;

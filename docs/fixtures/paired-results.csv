@@ -1,0 +1,13 @@
+task,pair,order,code,arm,first_pass,cases_passed,visual_pass,images,blocks,advisories,review1,review2,score,final_pass,status,calls,input_first,output_first,input_total,output_total,cached,total_tokens,generation_ms,workflow_ms,first_analyzer_errors_warnings,final_analyzer_errors_warnings
+Filter,1,1,K7,plain,1,3,1,4,,gridSpace,8,9,8.5,1,passed,1,17587,1679,17587,1679,0,19266,40890,45042,0,0
+Filter,1,2,S8,fp,1,3,1,4,,gridSpace outsideScheme,8,9,8.5,1,passed,1,19305,1347,19305,1347,0,20652,32672,35764,0,0
+Filter,2,3,B4,fp,1,3,1,4,,gridSpace offGridSpacing outsideScheme,10,10,10,1,passed,1,19305,1362,19305,1362,0,20667,33248,37297,0,0
+Filter,2,4,M3,plain,1,3,1,4,,,8,9,8.5,1,passed,1,17587,1424,17587,1424,0,19011,36617,39495,0,0
+Folder,1,1,P2,fp,0,3,0,4,unlabeled,offGridRadii outsideScheme,10,10,10,1,passed,2,25853,3115,54252,3529,0,57781,84917,90949,0,0
+Folder,1,2,T6,plain,0,1,0,1,unlabeled,offGridRadii offGridSpacing outsideScheme,7,8,7.5,0,failed,2,23708,3059,48241,4864,0,53105,110095,115167,0,0
+Folder,2,3,D9,plain,0,3,0,4,unlabeled,offGridRadii offGridSpacing outsideScheme,9,10,9.5,1,passed,2,23708,3219,47497,4424,0,51921,99938,105478,0,0
+Folder,2,4,L5,fp,0,3,0,4,unlabeled,offGridRadii offGridSpacing outsideScheme,9,9,9,1,passed,2,25853,3159,54601,3473,0,58074,82038,87309,0,0
+Views,1,1,G4,fp,1,3,1,4,,gridSpace,10,10,10,1,passed,1,19300,951,19300,951,12672,20251,24991,29027,0,0
+Views,1,2,V8,plain,1,3,1,4,,gridSpace,10,10,10,1,passed,1,17603,1061,17603,1061,0,18664,28386,32438,0,0
+Views,2,3,H2,plain,1,3,1,4,,gridSpace,10,10,10,1,passed,1,17603,882,17603,882,0,18485,22914,27051,0,0
+Views,2,4,N6,fp,1,3,1,4,,gridSpace,10,10,10,1,passed,1,19300,1045,19300,1045,0,20345,26685,30674,0,0

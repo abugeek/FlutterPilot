@@ -208,6 +208,8 @@ class _Probe {
   Future<FeatureJson> run({
     FeatureJson plan = const {},
     bool prepare = false,
+    bool inspectScreen = false,
+    bool inspectOpening = false,
     bool learn = false,
     bool reload = false,
     FeatureReopen? reopen,
@@ -218,6 +220,8 @@ class _Probe {
     call: call,
     tools: () async => tools,
     prepare: prepare,
+    inspectScreen: inspectScreen,
+    inspectOpening: inspectOpening,
     learn: learn,
     reload: reload,
     reopen: reopen,
@@ -243,6 +247,307 @@ void _incomplete(FeatureJson answer) {
 }
 
 void main() {
+  group('opening text scale', () {
+    const modal = {
+      'visual': {
+        'preview': true,
+        'checkpoints': {
+          'decimal': {
+            'anchor': 'result',
+            'states': ['largeText'],
+          },
+        },
+      },
+    };
+
+    _Probe screen({bool restored = true, bool drift = false}) {
+      final p = _Probe();
+      p.replace = (tool, args) {
+        if (tool != 'audit_screen_health') return null;
+        final scaled = args['condition'] == 'largeText';
+        return _ok(
+          {
+            'status': 'ok',
+            'audited': 1,
+            'failed': 0,
+            'skipped': 0,
+            'loading': false,
+            'restored': !scaled || restored,
+            'incomplete': false,
+            'conditions': [
+              {
+                'name': args['condition'],
+                'viewport': scaled && drift ? '480x800' : '411x923',
+                'scale': scaled ? 2 : 1,
+                'inset': 0,
+                'deviceInset': 0,
+              },
+            ],
+            if (args['conventions'] == true)
+              'conventions': [
+                {'role': 'field'},
+              ],
+            'findings': {
+              ...p.counts,
+              'designMismatches': 0,
+              'tapTargets': 2,
+              if (scaled) ...{'overflows': 1, 'narrowText': 2, 'textHeight': 1},
+            },
+            if (scaled)
+              'layoutHints': [
+                {
+                  'viewport': '411x923',
+                  'kind': 'narrowText',
+                  'source': 'lib/editor.dart:33:4',
+                  'details': '4 lines in 110dp at 48dp type. PRIVATE CONTENT',
+                },
+                {
+                  'viewport': '411x923',
+                  'kind': 'textHeight',
+                  'source': 'lib/sidebar.dart:13:7',
+                  'details':
+                      'text needs 41.91dp in 28dp height at 28dp wide. PRIVATE CONTENT',
+                },
+              ],
+          },
+          text: scaled
+              ? 'Layout overflows (1):\n- Column at lib/editor.dart:24:9: overflowed by 11.0px on the bottom'
+              : '',
+        );
+      };
+      return p;
+    }
+
+    test(
+      'measures the original screen before a modal with no anchor, preview or action',
+      () async {
+        final p = screen();
+        final result = await p.run(
+          prepare: true,
+          inspectOpening: true,
+          inspectScreen: true,
+          learn: true,
+          plan: modal,
+        );
+        expect(result['ready'], true, reason: result.toString());
+        final audits = p.log.where((e) => e.tool == 'audit_screen_health');
+        expect(audits.map((e) => e.args), [
+          {
+            'condition': 'current',
+            'designQuality': true,
+            'conventions': true,
+            'preview': false,
+          },
+          {'condition': 'largeText', 'designQuality': true, 'preview': false},
+        ]);
+        expect(result['samples'], [
+          {'role': 'field'},
+        ]);
+        expect(p.names, isNot(contains('execute_action_chain')));
+        final review = result['screenReview'];
+        expect(review['existingIssues'], [
+          {'kind': 'tapTargets', 'count': 2},
+        ]);
+        expect(
+          review['largeTextChanges'],
+          unorderedEquals([
+            {
+              'kind': 'overflows',
+              'location': 'lib/editor.dart:24:9',
+              'overflowPx': 11,
+              'count': 1,
+            },
+            {
+              'kind': 'narrowText',
+              'location': 'lib/editor.dart:33:4',
+              'count': 2,
+              'lines': 4,
+              'widthDp': 110,
+              'typeDp': 48,
+              'advisory': true,
+            },
+            {
+              'kind': 'textHeight',
+              'location': 'lib/sidebar.dart:13:7',
+              'count': 1,
+              'neededDp': 41.91,
+              'heightDp': 28,
+              'widthDp': 28,
+              'advisory': true,
+            },
+          ]),
+        );
+        expect(review['guidance'], contains('stack panes'));
+        expect(jsonEncode(result), isNot(contains('PRIVATE CONTENT')));
+      },
+    );
+
+    test(
+      'unconfirmed restoration or changed viewport stops before implementation',
+      () async {
+        for (final p in [screen(restored: false), screen(drift: true)]) {
+          final result = await p.run(
+            prepare: true,
+            inspectOpening: true,
+            inspectScreen: true,
+            plan: modal,
+          );
+          _incomplete(result);
+          expect(result['reason'], contains('Opening text-scale'));
+          expect(result, isNot(contains('screenReview')));
+          expect(p.names, isNot(contains('execute_action_chain')));
+        }
+      },
+    );
+
+    test(
+      'without a requested scale the original measurement is reused',
+      () async {
+        final p = _Probe();
+        final result = await p.run(
+          prepare: true,
+          inspectOpening: true,
+          inspectScreen: true,
+        );
+        expect(result['screenReview'], {'complete': true, 'audited': 1});
+        expect(p.names.where((n) => n == 'audit_screen_health'), hasLength(1));
+      },
+    );
+  });
+
+  test(
+    'review measures before edits without sending cases, copy or previews',
+    () async {
+      final p = _Probe();
+      p.replace = (tool, args) => tool != 'audit_screen_health'
+          ? null
+          : _ok(
+              {
+                'status': 'ok',
+                'audited': 1,
+                'restored': true,
+                'failed': 0,
+                'skipped': 0,
+                'incomplete': false,
+                'loading': false,
+                'findings': {
+                  ...p.counts,
+                  'designMismatches': 0,
+                  'tapTargets': 4,
+                  'lowContrast': 1,
+                  'textHeight': 2,
+                  'offGridSpacing': 5,
+                },
+              },
+              text: '''
+Small tap targets (4):
+- private-word lib/page.dart:45:12: Tap target 40x40 is smaller than 48x48.
+Low contrast text (1):
+- confidential contrast 2.68:1 (#aaaaaa on #ffffff), needs 3:1 for an icon. Code: Icon lib/page.dart:13:7.
+''',
+            );
+      final result = await p.run(
+        prepare: true,
+        inspectScreen: true,
+        plan: {
+          'visual': {
+            'learn': 'off',
+            'preview': true,
+            'viewports': ['tablet'],
+            'states': ['largeText'],
+            'failOn': ['textHeight'],
+          },
+        },
+      );
+      expect(result['ready'], isTrue);
+      final review = result['screenReview'];
+      expect(review['complete'], isTrue);
+      expect(review['existingIssues'], [
+        {
+          'kind': 'tapTargets',
+          'count': 4,
+          'actual': '40x40',
+          'minimum': '48x48',
+          'location': 'lib/page.dart:45:12',
+        },
+        {
+          'kind': 'lowContrast',
+          'count': 1,
+          'actual': '2.68:1',
+          'minimum': '3:1',
+          'location': 'lib/page.dart:13:7',
+        },
+        {'kind': 'textHeight', 'count': 2},
+      ]);
+      expect(jsonEncode(result), isNot(contains('private-word')));
+      expect(jsonEncode(result), isNot(contains('confidential')));
+      expect(p.names, isNot(contains('execute_action_chain')));
+      expect(
+        p.log.where((row) => row.tool == 'audit_screen_health').single.args,
+        {'designQuality': true},
+      );
+      final verified = await p.run();
+      expect(verified['passed'], isFalse);
+      expect(verified['incomplete'], isFalse);
+    },
+  );
+
+  test(
+    'reuse style audit and distinguish missing coverage from zero issues',
+    () async {
+      final p = _Probe();
+      final measured = await p.run(
+        prepare: true,
+        inspectScreen: true,
+        learn: true,
+      );
+      expect(measured['screenReview'], {'complete': true, 'audited': 1});
+      expect(p.names.where((n) => n == 'audit_screen_health'), hasLength(1));
+      expect(p.log.last.args['conventions'], isTrue);
+      p.replace = (tool, args) => tool == 'audit_screen_health'
+          ? _ok({'status': 'busy', 'reason': 'hidden text'})
+          : null;
+      final missing = await p.run(prepare: true, inspectScreen: true);
+      expect(missing['ready'], isTrue);
+      expect(missing['screenReview'], {'complete': false});
+      expect(jsonEncode(missing), isNot(contains('hidden text')));
+      _incomplete(await p.run(prepare: true, inspectScreen: true, learn: true));
+    },
+  );
+
+  test('plain readiness does not take an extra audit', () async {
+    final p = _Probe();
+    final result = await p.run(prepare: true);
+    expect(result.containsKey('screenReview'), isFalse);
+    expect(p.names, isNot(contains('audit_screen_health')));
+  });
+
+  test('form guidance distinguishes text entry from toggle-only batches', () {
+    FeaturePlan batch(Map<String, Object> fields) => _plan({
+      'cases': [
+        {
+          'name': 'editor',
+          'steps': [_tap, _check],
+          'retry': {
+            'steps': [
+              {
+                'tool': 'fill_form',
+                'arguments': {'fields': fields},
+              },
+              _check,
+            ],
+          },
+        },
+      ],
+    });
+    expect(_plan().exercisesTextFields, isFalse);
+    expect(batch({'subscribe': true}).exercisesTextFields, isFalse);
+    expect(
+      batch({'subscribe': false, 'title': ''}).exercisesTextFields,
+      isTrue,
+    );
+  });
+
   group('guarded reopen after reload', () {
     const config = {
       'type': 'FolderDialog',

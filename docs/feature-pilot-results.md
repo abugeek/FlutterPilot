@@ -1,5 +1,10 @@
 # Feature workflow field notes
 
+See the [paired Android study](paired-feature-study.md) for 12 independent
+implementations with and without FlutterPilot builder assistance.
+The [Android action study](action-review-study.md) covers ten more
+first drafts, including reruns after adding pre-edit accessibility checks.
+
 On December 22, 2026 we ran one live Codex pilot with
 [ConverterNOW 4.7.1](https://github.com/ferraridamiano/ConverterNOW/tree/0b5da2bea1756beab13eb5c852307cac3f8b15ab)
 on Windows in debug mode. **The original handoff did not complete.**

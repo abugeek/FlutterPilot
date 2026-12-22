@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'feature_agents.dart';
 import 'feature_checks.dart';
 import 'feature_probe.dart';
+import 'feature_preparation.dart';
 import 'feature_store.dart';
 import 'learned_design.dart';
 import 'project_intelligence.dart';
@@ -111,6 +112,11 @@ class FeatureWorkflow {
         !const {'none', 'affected', 'all'}.contains(tests)) {
       throw const FormatException(
         'Use --apply with a builder team. --implement requires --apply. Allow 0–3 repairs.',
+      );
+    }
+    if (team?.reviewsLayout == true && !implement) {
+      throw const FormatException(
+        'Layout review requires --apply --implement.',
       );
     }
     if (requireStyle.isNotEmpty &&
@@ -266,6 +272,10 @@ class FeatureWorkflow {
     }) async {
       final reply = await request({
         'action': 'feature',
+        if (prepare && implement) ...{
+          'inspectScreen': true,
+          'inspectOpening': true,
+        },
         if (learning != 'off' || (!prepare && collectDesign())) 'learn': true,
         if (restartDevice != null) ...{
           'restart': true,
@@ -350,6 +360,7 @@ class FeatureWorkflow {
               plan,
               apply: apply,
               learning: learning,
+              inspectScreen: implement,
               memory: design,
             );
       if (fleet != null) output['targets'] = prepared['targets'];
@@ -412,6 +423,7 @@ class FeatureWorkflow {
         try {
           final history = shared.recall(
             plan.checkpointSpec(plan.lastPhaseName),
+            textFields: plan.exercisesTextFields,
           );
           if (history.isNotEmpty) output['repairHistory'] = history;
         } on Object {
@@ -442,6 +454,56 @@ class FeatureWorkflow {
         'knowledge': notes,
       };
       if (fleet == null) output['references'] = prepared['references'];
+      final preparation = implement
+          ? FeaturePreparation.build(
+              root,
+              plan,
+              intelligence,
+              app: prepared['app'],
+              screenReview: prepared['screenReview'],
+            )
+          : null;
+      if (preparation != null) output['preparation'] = preparation.advice;
+      FeatureJson? layout;
+      if (team?.reviewsLayout == true) {
+        final reviews = <FeatureJson>[];
+        output['layoutReviews'] = reviews;
+        final base = {
+          ...roleInput,
+          'preparation': preparation!.advice,
+          if (plan.exercisesTextFields) 'fieldGuidance': fieldGuidance,
+          'context': preparation.context,
+        };
+        // One design revision is allowed. It consumes model time and tokens
+        // but cannot write code or use an implementation repair slot.
+        for (var round = 1; round <= 2; round++) {
+          verifySources();
+          stage('layout');
+          final proposal = await team!.ask(root, 'layout', {
+            ...base,
+            if (reviews.isNotEmpty) ...{
+              'previousLayout': layout,
+              'feedback': reviews.last['findings'],
+            },
+          }, timeout);
+          verifySources();
+          stage('critique');
+          final review = await team!.ask(root, 'critique', {
+            ...base,
+            'layout': proposal,
+          }, timeout);
+          verifySources();
+          reviews.add(review);
+          layout = proposal;
+          if (review['passed'] == true) break;
+          if (round == 2) {
+            output['status'] = 'failed';
+            throw StateError(
+              'Layout rejected twice. See layoutReviews. No implementation attempted.',
+            );
+          }
+        }
+      }
       final originalContext = intelligence;
       final max = apply ? repairs : 0;
       FeatureJson? measured, candidate;
@@ -488,7 +550,13 @@ class FeatureWorkflow {
           } else {
             final proposal = await team!.ask(root, 'builder', {
               ...roleInput,
-              'context': intelligence,
+              if (plan.exercisesTextFields) 'fieldGuidance': fieldGuidance,
+              if (preparation != null && index == 0)
+                'preparation': preparation.advice,
+              'approvedLayout': ?layout,
+              'context': preparation != null && index == 0
+                  ? preparation.context
+                  : intelligence,
               'attempt': index + 1,
               'phase': index == 0 ? 'implement' : 'repair',
               if (previous != null) 'evidence': _agentEvidence(previous),
@@ -697,6 +765,7 @@ class FeatureWorkflow {
               team!
                   .ask(root, role, {
                     ...roleInput,
+                    if (role == 'design') 'approvedLayout': ?layout,
                     'context': intelligence,
                     'attempt': index + 1,
                     'evidence': _agentEvidence(evidence),

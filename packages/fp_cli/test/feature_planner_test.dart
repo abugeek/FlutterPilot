@@ -205,7 +205,7 @@ void main() async {
     }
   });
 
-  for (final name in ['converter-filter', 'notive-folder']) {
+  for (final name in ['converter-filter', 'notive-folder', 'category-views']) {
     test('Android $name plan checks all cases and large text', () {
       final plan = FeaturePlan(
         jsonDecode(

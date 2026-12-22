@@ -102,6 +102,55 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 2, 'output
             self.assertIn("programmatic clear", prompts[-1])
             self.assertNotIn("intrinsic size", prompts[-1])
 
+    @patch("codex_adapter._metered")
+    def test_excerpts_limit_first_prompt_and_restore_full_source_on_repair(self, metered):
+        path, companion = "lib/example.dart", "lib/provider.dart"
+        opts = options()
+        opts.source = [path, companion]
+        opts.focus_lines = [path + ":1-1,3-4"]
+        request = {"version": 1, "role": "builder", "reportUsage": True,
+                   "phase": "implement", "attempt": 1}
+        edit = {"path": path, "before": "  a\n  b", "after": "  c"}
+        edits = [edit, {"path": path, "before": "  c", "after": "  d"}]
+
+        def run(argv, prompt):
+            Path(argv[argv.index("--output-last-message") + 1]).write_text(json.dumps({"edits": edits}))
+
+        metered.side_effect = run
+        with tempfile.TemporaryDirectory() as d, patch.object(Path, "cwd", return_value=Path(d)):
+            f = Path(d, path)
+            f.parent.mkdir()
+            f.write_bytes(b"head\r\nomitted\r\n  a\r\n  b")
+            Path(d, companion).write_text("whole")
+            adapter.ask(request, opts)
+            prompt = metered.call_args.args[1].decode()
+            self.assertNotIn("omitted", prompt)
+            self.assertEqual(json.loads(prompt.splitlines()[-1])["sources"], [
+                {"path": path, "firstLine": 1, "source": "head\n"},
+                {"path": path, "firstLine": 3, "source": "  a\n  b"},
+                {"path": companion, "source": "whole"},
+            ])
+            for before in ("omitted", "head\n  a", None):
+                edit["before"] = before
+                with self.assertRaisesRegex(ValueError, "excerpt"):
+                    adapter.ask(request, opts)
+            f.write_text("new full source")
+            edit["before"] = "new full source"
+            adapter.ask({**request, "phase": "repair", "attempt": 2}, opts)
+            self.assertIn(b"new full source", metered.call_args.args[1])
+            self.assertNotIn(b"firstLine", metered.call_args.args[1])
+
+    def test_focus_windows_cannot_add_files_or_invalid_ranges(self):
+        path = "lib/a.dart"
+        sources = [{"path": path, "source": "a\u2028b\nc\n"}]
+        self.assertEqual(adapter._focused_sources(sources, [path + ":2-2"])[0]["source"], "c\n")
+        for lines in ("0-1", "1-3", "2-1", "1-2,2-2", "2-2,1-1", "1", "-4", "1-1,"):
+            with self.assertRaises(ValueError):
+                adapter._focused_sources(sources, [path + ":" + lines])
+        for specs in (["lib/other.dart:1-1"], [path + ":1-1"] * 2):
+            with self.assertRaises(ValueError):
+                adapter._focused_sources(sources, specs)
+
     def test_source_limits_and_traversal(self):
         with tempfile.TemporaryDirectory() as d, patch.object(Path, "cwd", return_value=Path(d)):
             a = Path(d, "lib/a.dart")
@@ -145,9 +194,11 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 2, 'output
     @patch("codex_adapter.subprocess.run")
     def test_each_role_uses_matching_strict_schema_and_read_only(self, run):
         for role in adapter.ROLES:
-            expected = {"builder": {"edits": []}, "planner": {"criteria": []}}.get(
-                role, {"passed": True, "findings": []}
-            )
+            expected = {
+                "builder": {"edits": []},
+                "planner": {"criteria": []},
+                "layout": {"hierarchy": "title", "responsive": "wrap", "states": "edit"},
+            }.get(role, {"passed": True, "findings": []})
 
             def execute(argv, **kw):
                 self.assertEqual(argv[:4], ["codex", "exec", "--sandbox", "read-only"])
@@ -156,6 +207,9 @@ print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 2, 'output
                 self.assertNotIn("--image", argv)
                 self.assertNotIn("untrusted text", argv)
                 self.assertIn(b"untrusted text", kw["input"])
+                if role in ("layout", "critique"):
+                    self.assertIn(b"No tools or file access", kw["input"])
+                    self.assertNotIn(b"Reject missing evidence", kw["input"])
                 schema = json.loads(Path(argv[argv.index("--output-schema") + 1]).read_bytes())
                 self.assertEqual(set(schema["required"]), set(expected))
                 self.assertFalse(schema["additionalProperties"])

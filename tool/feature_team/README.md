@@ -20,6 +20,26 @@ same name. Example for a Windows installation with Python, Codex and fp on PATH:
 }
 ```
 
+For optional independent layout review before implementation, use the
+following team shape with `fp feature run plan.json --team team.json
+--apply --implement --agent-stats --json`. Replace the example paths.
+Each role uses a separate ephemeral Codex session. Only the builder needs
+the selected source files. The first two roles use the prepared context
+and receive no preview images. Include the standard `design` role as well
+if you want an independent review of the rendered result.
+
+```json
+{
+  "layout": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py"],
+  "critique": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py"],
+  "builder": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py", "--source", "lib/pages/initial_page.dart"]
+}
+```
+
+Budget two extra calls for an approved layout, four if a revision is
+needed. Omitting both roles keeps the default single builder call for
+the first draft. [Review protocol](../../docs/feature-workflow.md#review-the-layout-before-coding).
+
 Use `fp feature plan brief.json --team team.json --out plan.json` for a
 brief with an id and description in the `brief` field. Only the planner runs
 for that command. Existing criteria are compiled locally without invoking
@@ -73,12 +93,43 @@ once per file to the trusted argv. For the ConverterNOW filter trial we used
 
 Choose one to four unique UTF-8 Dart files under `lib/` using forward
 slashes. Their combined size on disk must fit in 64 KiB. Links and
-traversal are refused. The adapter sends the full current contents on
+traversal are refused. By default the adapter sends the full contents on
 each call, including repairs, and asks the model to answer without tools.
 Only these paths can appear in the builder's proposed edits. This option
 restricts proposals at file granularity. It cannot restrict what the model
 can read or enforce method-level instructions. Send only reviewed source.
 With no `--source` option, the model can inspect the project as before.
+
+### Limit the first prompt to selected lines
+
+For large files with a known edit site, add `--focus-lines` on the
+builder command. Keep the imports, state, lifecycle, relevant callbacks,
+and nearby components. For the [Notive trial](../../docs/opening-review-study.md)
+we used the following arguments.
+
+```json
+{
+  "builder": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py",
+              "--source", "lib/widgets/common/elegant_sidebar_new.dart",
+              "--source", "lib/providers/theme_provider.dart",
+              "--source", "lib/widgets/common/word_style_editor.dart",
+              "--focus-lines", "lib/widgets/common/elegant_sidebar_new.dart:1-82,736-799",
+              "--focus-lines", "lib/widgets/common/word_style_editor.dart:1-38,130-210"]
+}
+```
+
+Use at most eight ordered, non-overlapping ranges per file. Numbers
+start at 1 and include both endpoints. Each path must already be a
+`--source`. A file without ranges is sent whole. Invalid ranges stop
+the first implementation call before model invocation. Each replacement
+in a partial file must match inside one supplied excerpt. FlutterPilot
+still checks the edit against the full file.
+
+**Use only files you are comfortable sharing in full.** This is a
+prompt size option. The adapter reads the full files, the 64 KiB limit
+still applies, and repairs use complete current files because edits
+can shift line numbers. Recheck the ranges before a new run. Missing
+code can prevent the builder from fixing a related issue.
 
 ## Reuse existing components
 

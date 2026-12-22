@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import '../feature_agents.dart';
 import '../feature_checks.dart';
 import '../feature_probe.dart';
+import '../feature_preparation.dart';
 import '../feature_planner.dart';
 import '../feature_store.dart';
 import '../feature_workflow.dart';
@@ -70,7 +71,7 @@ class FeatureCommand extends Command<void> {
   String get name => 'feature';
   @override
   String get description =>
-      'Discover app conventions, coordinate agents and verify features. Use patterns, context, design save|show|forget ID, design list, plan FILE, remember ID, forget ID, check EDITS_FILE, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
+      'Discover app conventions, coordinate agents and verify features. Use patterns, context, design save|show|forget ID, design list, plan FILE, remember ID, forget ID, check EDITS_FILE, brief FILE, preflight FILE, run FILE, show RUN_ID or acknowledge RUN_ID.';
   FeatureCommand() {
     argParser
       ..addOption(
@@ -487,6 +488,32 @@ class FeatureCommand extends Command<void> {
         }
       case ['show', final id]:
         return store.readRun(id);
+      case ['brief', final path]:
+        final plan = FeaturePlan(await _input(path));
+        final index = await projectIntelligence(
+          root,
+          focus: plan.focus,
+          designSpec: plan.visual['designSpec'],
+        );
+        final prepared = FeaturePreparation.build(root, plan, index);
+        final design = args['design-memory']
+            ? designs.available(focus: plan.focus)
+            : ProjectDesign(plan.focus);
+        return {
+          'ok': true,
+          'feature': plan.id,
+          'controls': plan.controls,
+          'preparation': prepared.advice,
+          if (plan.exercisesTextFields) 'fieldGuidance': fieldGuidance,
+          'context': prepared.context,
+          if (design.exists) 'designMemory': design.summary,
+          if (args['repair-memory'])
+            'repairHistory': RepairMemory(Directory(McpInstallCommand.homeDir))
+                .recall(
+                  plan.checkpointSpec(plan.lastPhaseName),
+                  textFields: plan.exercisesTextFields,
+                ),
+        };
       case ['preflight' || 'run', final path]:
         final plan = FeaturePlan(await _input(path));
         final name = args['name'] as String;
@@ -510,7 +537,7 @@ class FeatureCommand extends Command<void> {
             name,
             session.request,
             also,
-          ).prepare(plan);
+          ).prepare(plan, inspectScreen: true);
           final ready = prepared['ready'] == true;
           if (!ready) exitCode = 1;
           return {
@@ -528,6 +555,7 @@ class FeatureCommand extends Command<void> {
             'action': 'feature',
             'plan': plan.data,
             'prepare': true,
+            'inspectScreen': true,
           });
           final result = reply['result'];
           final ok =
@@ -547,6 +575,18 @@ class FeatureCommand extends Command<void> {
               'restartDevice': ?result?['restartDevice'],
               'readbackCases': plan.readback.phases.length,
             },
+            if (ok)
+              'preparation': FeaturePreparation.build(
+                root,
+                plan,
+                await projectIntelligence(
+                  root,
+                  focus: plan.focus,
+                  designSpec: plan.visual['designSpec'],
+                ),
+                app: result['app'],
+                screenReview: result['screenReview'],
+              ).advice,
             'references': ?result?['references'],
             'missingReferences': ?result?['missingReferences'],
             if (!ok)
@@ -605,6 +645,7 @@ class FeatureCommand extends Command<void> {
               ...stats.summary,
               'firstPass': ?result['agentStats']?['firstPass'],
             },
+          'layoutReviews': ?result['layoutReviews'],
           'comparison': ?result['comparison'],
           'styleCorrection': ?result['styleCorrection'],
           'styleCoverage': ?result['styleCoverage'],

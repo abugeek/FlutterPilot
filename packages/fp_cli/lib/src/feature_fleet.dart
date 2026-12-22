@@ -54,6 +54,7 @@ class FeatureFleet {
     required bool prepare,
     required bool reload,
     required bool learn,
+    bool inspectScreen = false,
   }) async {
     final pin = _pins[name];
     final reply = await send({
@@ -62,6 +63,8 @@ class FeatureFleet {
       'prepare': prepare,
       'reload': reload,
       if (learn) 'learn': true,
+      if (inspectScreen) 'inspectScreen': true,
+      if (inspectScreen && prepare && reload) 'inspectOpening': true,
       if (!prepare) ...{
         'expectedInstance': pin!.instance,
         'expectedDevice': pin.device,
@@ -86,6 +89,7 @@ class FeatureFleet {
   Future<FeatureJson> prepare(
     FeaturePlan plan, {
     bool apply = false,
+    bool inspectScreen = false,
     String learning = 'off',
     ProjectDesign? memory,
   }) async {
@@ -102,6 +106,7 @@ class FeatureFleet {
         prepare: true,
         reload: apply,
         learn: learning != 'off',
+        inspectScreen: inspectScreen,
       ),
     );
     final seen = <String, String>{};
@@ -111,6 +116,7 @@ class FeatureFleet {
       final item = targets[key] = <String, dynamic>{
         'app': ?value['app'],
         'references': ?value['references'],
+        'screenReview': ?value['screenReview'],
         'missingReferences': ?value['missingReferences'],
       };
       if (value['ready'] != true ||

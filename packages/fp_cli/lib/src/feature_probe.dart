@@ -147,6 +147,29 @@ class FeaturePlan {
 
   bool get needsRestart => data.containsKey('afterRestart');
 
+  Set<String> get reviewStates => {
+    for (final name in checkpoints.keys)
+      ...?(checkpointSpec(name)['states'] as List?)?.cast<String>(),
+    ...?(visual['states'] as List?)?.cast<String>(),
+  };
+
+  // Only classify the planned interaction. Never send form data or example
+  // values to the builder. Restart readback cannot enter text.
+  bool get exercisesTextFields {
+    for (final phase in phases) {
+      for (final step in phase['steps'] as List) {
+        if (step['tool'] == 'enter_text') return true;
+        if (step['tool'] == 'fill_form') {
+          final fields = step['arguments']['fields'];
+          if (fields is Map && fields.values.any((v) => v is String)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   // Give the builder the concrete keys its tests depend on, without
   // forwarding typed values, mock bodies or expected user data.
   Map<String, List<String>> get controls {
@@ -553,6 +576,89 @@ Future<FeatureJson> restartFeature(
   return {...result, 'previousInstance': instance, 'restarted': true};
 }
 
+/// Findings are leads for the first draft. Never subtract them from the
+/// verdict. Only pass fixed categories, numeric facts and source sites.
+/// Even a shortened audit example can contain text from the user's screen.
+FeatureJson _screenReview(FeatureJson sample) {
+  if (sample['incomplete'] == true) return {'complete': false};
+  final issues = <FeatureJson>[];
+  final scaled = sample['states'] is List;
+  final layout = <FeatureJson>[];
+  for (final f in (sample['findings'] as List).whereType<Map>()) {
+    final atScale = f['state'] == 'largeText';
+    final kind = f['kind'];
+    final geometric = const {
+      'narrowText',
+      'textHeight',
+      'overflows',
+      'clippedElements',
+      'crampedScrollables',
+      'smallNavigation',
+    }.contains(kind);
+    if (f['severity'] != 'error' && !(scaled && geometric)) continue;
+    final row = {
+      for (final key in ['kind', 'count', 'actual', 'minimum']) key: ?f[key],
+      if (f['location'] case final String location
+          when location.length <= 180 && !location.contains('..'))
+        'location': location,
+      if (geometric) ..._layoutNumbers(f),
+      if (f['severity'] == 'advisory') 'advisory': true,
+    };
+    if (!atScale) {
+      issues.add(row);
+    } else if (!issues.any(
+      (other) =>
+          other.length == row.length &&
+          row.entries.every((e) => other[e.key] == e.value),
+    )) {
+      layout.add(row);
+    }
+  }
+  return {
+    'complete': true,
+    'audited': sample['audit']['audited'],
+    if (issues.isNotEmpty) 'existingIssues': issues.take(5).toList(),
+    if (issues.length > 5) 'moreKinds': issues.length - 5,
+    if (scaled) 'largeTextChanges': layout.take(5).toList(),
+    if (layout.length > 5) 'moreLargeTextKinds': layout.length - 5,
+    if (issues.isNotEmpty || layout.isNotEmpty)
+      'guidance': [
+        'Opening screen before edits. Fix issues within scope, preserving unrelated behavior.',
+        if (scaled && layout.isNotEmpty)
+          'Check the page behind overlays at 2×.',
+        if ([...issues, ...layout].any((row) => row['kind'] == 'narrowText'))
+          'Vertical scrolling alone leaves words split. Use local width and scaled type to stack panes or switch a cramped empty state to a labeled icon. Preserve full copy at wider sizes.',
+      ].join(' '),
+  };
+}
+
+// Read only bounded measurements from recognized audit formats. Never
+// forward the example itself, which may contain user-entered text.
+FeatureJson _layoutNumbers(Map finding) {
+  final example = finding['example'];
+  if (example is! String) return {};
+  final (pattern, fields) = switch (finding['kind']) {
+    'narrowText' => (
+      r'(\d+) lines in ([\d.]+)dp at ([\d.]+)dp type',
+      ['lines', 'widthDp', 'typeDp'],
+    ),
+    'textHeight' => (
+      r'needs ([\d.]+)dp in ([\d.]+)dp height at ([\d.]+)dp wide',
+      ['neededDp', 'heightDp', 'widthDp'],
+    ),
+    'overflows' => (r'overflowed by ([\d.]+)px', ['overflowPx']),
+    _ => (null, const <String>[]),
+  };
+  if (pattern == null) return {};
+  final m = RegExp(pattern).firstMatch(example);
+  if (m == null) return {};
+  return {
+    for (final (i, name) in fields.indexed)
+      if (num.tryParse(m[i + 1]!) case final num value when value <= 100000)
+        name: value,
+  };
+}
+
 /// Executed inside the session worker. A second shell command cannot change
 /// the selected device between an assertion and the corresponding audit.
 Future<FeatureJson> probeFeature(
@@ -561,6 +667,8 @@ Future<FeatureJson> probeFeature(
   required Future<Set<String>> Function() tools,
   required FeatureJson Function(McpAnswer answer) project,
   bool prepare = false,
+  bool inspectScreen = false,
+  bool inspectOpening = false,
   bool learn = false,
   bool reload = false,
   FeatureReopen? reopen,
@@ -582,6 +690,8 @@ Future<FeatureJson> probeFeature(
     tools: tools,
     project: project,
     prepare: prepare,
+    inspectScreen: inspectScreen,
+    inspectOpening: inspectOpening,
     learn: learn,
     reload: reload && !retry,
     projectRoot: projectRoot,
@@ -645,6 +755,8 @@ Future<FeatureJson> _probeOnce(
   required Future<Set<String>> Function() tools,
   required FeatureJson Function(McpAnswer answer) project,
   bool prepare = false,
+  required bool inspectScreen,
+  required bool inspectOpening,
   bool learn = false,
   bool reload = false,
   required bool guarded,
@@ -681,6 +793,15 @@ Future<FeatureJson> _probeOnce(
   final warning = screenProblem(summary, allowStale: reload && !prepare);
   if (warning != null) return gap(warning);
   output['app'] = {...?facts}..remove('text');
+  // Older servers expose dimensions in the summary line alone. Keep only
+  // the two numbers. Never forward summary text, field values or logs.
+  if (prepare && output['app']['viewport'] == null) {
+    final match = RegExp(
+      r'^• Viewport: ([1-9]\d{1,3}x[1-9]\d{1,3})(?: |$)',
+      multiLine: true,
+    ).firstMatch(summary.text);
+    if (match != null) output['app']['viewport'] = match[1];
+  }
   final available = await tools();
   final requiredTools = {
     'list_connected_devices',
@@ -793,20 +914,40 @@ Future<FeatureJson> _probeOnce(
         'Open the intended screen first. For new controls, use case steps and assertions instead of references.',
       );
     }
-    if (learn) {
-      // Only a run can request this. Preflight never resizes the app.
-      // Existing issues don't invalidate a reference, missing coverage does.
+    if (learn || inspectScreen) {
+      // Reuse the style sample. Preflight measures just the current screen,
+      // without typing, running case steps, resizing or taking a preview.
+      // Exercise only an explicitly requested scale before a sheet or
+      // navigation can obscure the underlying page. Verification-only runs
+      // and preflight must not perturb the opening layout or error history.
+      final scaled =
+          inspectScreen &&
+          inspectOpening &&
+          plan.reviewStates.contains('largeText');
       final sample = await visualReview(
-        {'viewports': ?plan.visual['viewports']},
+        {
+          if (learn) 'viewports': ?plan.visual['viewports'],
+          if (inspectScreen) 'failOn': ?plan.visual['failOn'],
+          if (scaled) ...{
+            'states': ['largeText'],
+            'preview': false,
+          },
+        },
         (name, args) async => project(await call(name, args)),
-        learn: true,
+        learn: learn,
       );
-      if (sample['incomplete'] == true) {
+      if (scaled && sample['incomplete'] == true) {
+        return gap(
+          'Opening text-scale audit incomplete. Check restoration and the viewport before editing.',
+        );
+      }
+      if (learn && sample['incomplete'] == true) {
         return gap(
           'Reference audit incomplete. Check the original window and connection before editing.',
         );
       }
-      output['samples'] = sample['samples'];
+      if (learn) output['samples'] = sample['samples'];
+      if (inspectScreen) output['screenReview'] = _screenReview(sample);
     }
     return {
       ...output,

@@ -71,9 +71,13 @@ class AgentStats {
     int sum(String key) => _calls.fold(0, (n, c) => n + (c[key] as int? ?? 0));
     final reported = _calls.where((c) => c.containsKey('inputTokens')).length;
     final input = sum('inputTokens'), output = sum('outputTokens');
+    final layoutCalls = _calls
+        .where((c) => c['role'] == 'layout' || c['role'] == 'critique')
+        .length;
     final candidates = _calls.where((c) => c.containsKey('candidate')).length;
     return {
       'calls': _calls.length,
+      if (layoutCalls > 0) 'layoutCalls': layoutCalls,
       'repairCalls': _calls.where((c) => c['repair'] == true).length,
       if (candidates > 0) 'candidateCalls': candidates,
       'reportedCalls': reported,
@@ -91,16 +95,56 @@ class AgentStats {
   FeatureJson get report => {...summary, 'byCall': _calls};
 }
 
+String _builderInstructions(FeatureJson request) {
+  final surfaces = request['preparation']?['surfaces'];
+  final grid = surfaces is! List || surfaces.contains('grid');
+  return [
+    'Read project sources in the current directory. Reuse app components and theme. '
+        'Hot reload preserves mounted State and skips main and initState. '
+        'Place control keys directly on the asserted widgets.',
+    if (request.containsKey('fieldGuidance'))
+      'Rebuild on typing and programmatic clear with ValueListenableBuilder or equivalent.',
+    if (grid)
+      'Check long labels at 2×. Treat gridSpace as a trial height. Never shrink text or targets for density.',
+    if (request.containsKey('evidence'))
+      'Match findings by phase and state. Preserve passing screens.',
+    if (request.containsKey('targets'))
+      'Preserve every passing session while fixing failures.',
+    if (request.containsKey('candidate'))
+      'Use candidate number and priorCandidates for a distinct repair against the original sources.',
+    if (request.containsKey('repairHistory'))
+      'Verify repairHistory associations.',
+    'Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once '
+        'including indentation. LF and CRLF are adapted. Use null only for new files. Do not edit files directly.',
+  ].join(' ');
+}
+
 /// Team executables must be explicitly selected by the CLI caller. A plan
 /// received from an app or checked into a repo cannot select an executable.
 class FeatureTeam {
   final AgentStats? stats;
 
   FeatureTeam(FeatureJson specification, {this.stats}) {
-    const roles = {'planner', 'builder', 'design', 'testing', 'performance'};
+    const roles = {
+      'planner',
+      'layout',
+      'critique',
+      'builder',
+      'design',
+      'testing',
+      'performance',
+    };
+    if (specification.containsKey('layout') !=
+            specification.containsKey('critique') ||
+        (specification.containsKey('layout') &&
+            !specification.containsKey('builder'))) {
+      throw const FormatException(
+        'Use layout and critique together with a builder.',
+      );
+    }
     if (specification.isEmpty || !specification.keys.every(roles.contains)) {
       throw const FormatException(
-        'Team roles are planner, builder, design, testing and performance.',
+        'Team roles are planner, layout, critique, builder, design, testing and performance.',
       );
     }
     for (final entry in specification.entries) {
@@ -124,8 +168,9 @@ class FeatureTeam {
   }
   final commands = <String, List<String>>{};
   bool get builder => commands.containsKey('builder');
+  bool get reviewsLayout => commands.containsKey('layout');
   Iterable<String> get reviewers =>
-      commands.keys.where((r) => r != 'builder' && r != 'planner');
+      commands.keys.where(const {'design', 'testing', 'performance'}.contains);
 
   Future<FeatureJson> ask(
     Directory root,
@@ -160,8 +205,12 @@ class FeatureTeam {
               'Use designMemory as advisory examples for matching roles, viewport, theme, direction and scale. Inspect the cited app component before copying it. The brief, explicit designSpec and live designBaseline take priority. Check projectStyleDrift against intent.',
         'instructions': role == 'planner'
             ? plannerInstructions
+            : role == 'layout'
+            ? 'Propose a layout before code. Return JSON with three short strings: hierarchy, responsive, states. Explain the component hierarchy and reused roles, how constraints and keyboard insets work, and state transitions. Resolve feedback when provided. No edits or tools.'
+            : role == 'critique'
+            ? 'Review the proposed layout independently against the brief, measured constraints, existing styles and required transitions before any edit. Reject specific usability or feasibility defects with actionable corrections. Do not claim to have seen a rendered draft. No edits or tools. Return JSON {passed:bool,findings:[short strings]}.'
             : role == 'builder'
-            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Hot reload preserves mounted State and skips main and initState. For live form validation on an open screen prefer a ValueListenableBuilder or onChanged with explicit clear handling. Check controls for required selectors and expose stable keys directly on the matching widgets. Use measured findings by phase and state. Preserve screens that passed. For grid measurements, keep as many complete cells visible as readability permits. Treat gridSpace as a trial height. Check long labels and large text. Never shrink text or touch targets to fit more. For targets, fix the failing sessions while preserving every passing one. When candidate is present, propose a distinct repair for the original sources. Use the candidate number and priorCandidates to vary the approach. Treat repairHistory as associations to verify. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once with exact indentation. LF and CRLF are adapted to the file. Use null only for a new file. Do not edit files directly.'
+            ? _builderInstructions(request)
             : 'Review independently. Check every named session in evidence.targets when present. Match visual.artifacts to the measured phase, state and viewport. Only describe images you actually received. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
         ...request,
         if (call != null) 'reportUsage': true,
@@ -176,13 +225,27 @@ class FeatureTeam {
     }
     if (call != null) AgentStats.readUsage(call, value.remove('usage'));
     if (role == 'planner') return value;
+    if (role == 'layout') {
+      const keys = {'hierarchy', 'responsive', 'states'};
+      if (value.length != keys.length ||
+          !keys.every(
+            (k) =>
+                value[k] is String &&
+                (value[k] as String).trim().isNotEmpty &&
+                (value[k] as String).length <= 600,
+          )) {
+        throw const FormatException('Invalid layout proposal.');
+      }
+      return value;
+    }
     if (role == 'builder') {
       if (value.length != 1 || value['edits'] is! List) {
         throw const FormatException('Expected a single edits array.');
       }
     } else {
       final notes = value['findings'];
-      if (value['passed'] is! bool ||
+      if ((role == 'critique' && value.length != 2) ||
+          value['passed'] is! bool ||
           notes is! List ||
           notes.length > 12 ||
           notes.any(

@@ -51,6 +51,8 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Catch layout failures before leaving each screen in a flow | [Feature checkpoints](docs/feature-workflow.md#review-each-screen-in-a-flow) and [public app results](docs/feature-pilot-results.md#checkpoints-across-a-feature) |
 | Review card use, list typography and the number of grid items in view | [List rows](docs/feature-workflow.md#review-repeated-list-rows) and [grid capacity](docs/feature-workflow.md#keep-grid-items-in-view) |
 | Check alignment, spacing, type and colors in repeated label/value rows | [Summary rows](docs/feature-workflow.md#check-repeated-labels-and-values) |
+| Check layout risks and reuse project styles before coding | [Prepare the first edit](docs/feature-workflow.md#prepare-the-first-edit) with `fp feature brief plan.json --json` |
+| Check the page behind a sheet at 2× and reduce builder input | [Opening screen checks](docs/feature-workflow.md#check-the-page-behind-a-sheet) and [source excerpts](tool/feature_team/README.md#limit-the-first-prompt-to-selected-lines) |
 | Catch actions hidden by a keyboard or larger text | [Review multiple layouts in one feature run](docs/feature-workflow.md#check-the-keyboard-and-large-text) |
 | Measure agent success across three public apps | [Reproducible benchmark](tool/feature_bench/README.md) |
 | Check repeated field edits or difficult states | [Verified plans](docs/fixtures/conversions-plan.json) and [fixtures](docs/fixtures/README.md) |

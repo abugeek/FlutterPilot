@@ -67,6 +67,63 @@ void main() {
   });
   tearDown(() => home.deleteSync(recursive: true));
 
+  test(
+    'field repairs teach only text plans without storing input or source',
+    () {
+      final prior = _review();
+      final issue = prior['visual']['findings'].single as Map;
+      issue['kind'] = 'unlabeled';
+      issue['example'] = 'Text field at (30, 40) has no label';
+      final edits = [
+        {..._edits.single, 'after': "labelText: 'private caption'"},
+      ];
+      final signals = memory.outcomes(
+        prior,
+        _review(passed: true),
+        edits,
+        passed: true,
+      );
+      expect(signals, {'keyboardOpen+largeText/unlabeled/fieldLabel'});
+      memory.save(signals, passed: true);
+      expect(memory.recall(_plan), isEmpty);
+      expect(
+        memory.recall(_plan, textFields: true).single['added'],
+        'labelText:',
+      );
+      expect(file.readAsStringSync(), isNot(contains('private')));
+      issue['example'] = 'Button without a label';
+      expect(
+        memory.outcomes(prior, _review(passed: true), edits, passed: true),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'general patterns require repeated verification under matching conditions',
+    () {
+      final prior = _review();
+      prior['visual']['findings'].single['kind'] = 'tapTargets';
+      final edits = [
+        {..._edits.single, 'after': 'minimumSize: size'},
+      ];
+      final signals = memory.outcomes(
+        prior,
+        _review(passed: true),
+        edits,
+        passed: true,
+      );
+      expect(signals, {'keyboardOpen+largeText/tapTargets/minimumSize'});
+      memory.save(signals, passed: true);
+      expect(memory.recall(_plan), isEmpty);
+      memory.save(signals, passed: true);
+      expect(memory.recall(_plan).single['verified'], 2);
+      expect(memory.recall({}), isEmpty);
+      for (var i = 0; i < 2; i++) memory.save(signals, passed: false);
+      expect(memory.recall(_plan), isEmpty);
+    },
+  );
+
   test('a different checkpoint or viewport cannot prove a repair', () {
     Map result(String phase, String viewport, {bool passed = false}) {
       final review = _review(passed: passed);

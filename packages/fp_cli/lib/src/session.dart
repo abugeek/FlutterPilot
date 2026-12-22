@@ -295,6 +295,8 @@ class SessionFiles {
                         plan,
                         projectRoot: project,
                         prepare: request['prepare'] == true,
+                        inspectScreen: request['inspectScreen'] == true,
+                        inspectOpening: request['inspectOpening'] == true,
                         learn: request['learn'] == true,
                         expectedInstance:
                             request['expectedInstance'] as String?,

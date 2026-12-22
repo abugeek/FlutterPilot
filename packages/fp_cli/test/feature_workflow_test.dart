@@ -52,6 +52,22 @@ class FakeTeam extends FeatureTeam {
   ) async => reply(role, request);
 }
 
+class LayoutTeam extends FeatureTeam {
+  LayoutTeam(this.respond)
+    : super({
+        for (final role in ['builder', 'layout', 'critique', 'design'])
+          role: ['unused'],
+      });
+  final FeatureJson Function(String, FeatureJson) respond;
+  @override
+  Future<FeatureJson> ask(
+    Directory root,
+    String role,
+    FeatureJson request,
+    Duration timeout,
+  ) async => respond(role, request);
+}
+
 class App {
   final log = <FeatureJson>[];
   bool ok = false, incomplete = false, changed = false, disconnect = false;
@@ -68,6 +84,8 @@ class App {
           'instance': 'abc',
           'device': 'd',
           'app': {'connected': true},
+          if (body['inspectScreen'] == true)
+            'screenReview': {'complete': true, 'audited': 1},
           'references': [],
         },
       };
@@ -106,6 +124,199 @@ void main() {
     store = FeatureStore(root);
   });
   tearDown(() => root.deleteSync(recursive: true));
+
+  test(
+    'a design revision happens before the first edit and keeps reviews independent',
+    () async {
+      final calls = <String>[];
+      app.ok = true;
+      final team = LayoutTeam((role, input) {
+        calls.add(role);
+        if (role != 'design') {
+          expect(source.readAsStringSync(), 'void main() {}');
+          expect(input['preparation']['transitions'], ['edit → check']);
+          expect(input['preparation']['screenReview'], {
+            'complete': true,
+            'audited': 1,
+          });
+          expect(app.checks, 0);
+        }
+        switch (role) {
+          case 'layout':
+            final again = calls.length > 1;
+            if (again) {
+              expect(input['previousLayout']['responsive'], 'fixed');
+              expect(input['feedback'], ['Allow wrapping']);
+            }
+            return {
+              'hierarchy': 'title',
+              'responsive': again ? 'wrap' : 'fixed',
+              'states': 'edit',
+            };
+          case 'critique':
+            expect(input.containsKey('feedback'), isFalse);
+            final ok = input['layout']['responsive'] == 'wrap';
+            return {
+              'passed': ok,
+              'findings': [if (!ok) 'Allow wrapping'],
+            };
+          case 'builder':
+            expect(input['approvedLayout']['responsive'], 'wrap');
+            return {
+              'edits': [edit('void main() {}', 'void main() { return; }')],
+            };
+          default:
+            expect(input['approvedLayout']['responsive'], 'wrap');
+            return {'passed': true, 'findings': []};
+        }
+      });
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        implement: true,
+        repairs: 0,
+      ).run(plan(typing: true));
+      expect(result['passed'], isTrue, reason: jsonEncode(result));
+      expect(calls, [
+        'layout',
+        'critique',
+        'layout',
+        'critique',
+        'builder',
+        'design',
+      ]);
+      expect(result['layoutReviews'], hasLength(2));
+      expect(result['attempts'], hasLength(1));
+      expect(app.checks, 1);
+    },
+  );
+
+  test(
+    'two rejected layouts stop before code, reload or verification',
+    () async {
+      final team = LayoutTeam((role, input) {
+        if (role == 'layout')
+          return {
+            'hierarchy': 'title',
+            'responsive': 'fixed',
+            'states': 'edit',
+          };
+        expect(role, 'critique');
+        return {
+          'passed': false,
+          'findings': ['No scroll path'],
+        };
+      });
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        implement: true,
+      ).run(plan());
+      expect(result['status'], 'failed');
+      expect(result['attempts'], isEmpty);
+      expect(result['layoutReviews'], hasLength(2));
+      expect(result['lastStage'], 'critique');
+      expect(source.readAsStringSync(), 'void main() {}');
+      expect(app.log, hasLength(1));
+      expect(store.pending, isNull);
+    },
+  );
+
+  test(
+    'a layout role cannot change files and continue to the builder',
+    () async {
+      final team = LayoutTeam((role, input) {
+        expect(role, 'layout');
+        source.writeAsStringSync('void main() { /* external change */ }');
+        return {'hierarchy': 'title', 'responsive': 'wrap', 'states': 'edit'};
+      });
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        implement: true,
+      ).run(plan());
+      expect(result['status'], 'incomplete');
+      expect(result['reason'], contains('source changed'));
+      expect(result['attempts'], isEmpty);
+      expect(source.readAsStringSync(), contains('external change'));
+    },
+  );
+
+  test('layout and critique must be paired with a builder', () {
+    for (final missing in ['layout', 'critique', 'builder']) {
+      expect(
+        () => FeatureTeam({
+          for (final role in ['layout', 'critique', 'builder'])
+            if (role != missing) role: ['ignored'],
+        }),
+        throwsFormatException,
+      );
+    }
+  });
+
+  test(
+    'only text-entry builders get field advice before the first edit',
+    () async {
+      final steps = [
+        {
+          'tool': 'enter_text',
+          'arguments': {'key': 'Title', 'text': 'private-fixture-value'},
+        },
+        {
+          'tool': 'fill_form',
+          'arguments': {
+            'fields': {'title': 'private-fixture-value'},
+          },
+        },
+        {
+          'tool': 'tap_widget',
+          'arguments': {'key': 'Save'},
+        },
+      ];
+      for (final step in steps) {
+        final data = plan().data;
+        (data['cases'].single['steps'] as List).insert(0, step);
+        final roles = <String>[];
+        final team = FakeTeam((role, request) {
+          roles.add(role);
+          expect(jsonEncode(request), isNot(contains('private-fixture-value')));
+          if (role == 'builder' && step['tool'] != 'tap_widget') {
+            expect(
+              request['fieldGuidance'],
+              contains('InputDecoration.labelText'),
+            );
+            expect(request['fieldGuidance'], contains('whitespace-only'));
+          } else {
+            expect(request.containsKey('fieldGuidance'), isFalse);
+          }
+          if (role == 'builder') {
+            return {
+              'edits': [edit('void main() {}', 'void main() { return; }')],
+            };
+          }
+          return {'passed': true, 'findings': []};
+        }, review: true);
+        app.ok = true;
+        final result = await FeatureWorkflow(
+          store,
+          app.request,
+          team: team,
+          implement: true,
+          apply: true,
+          repairs: 0,
+        ).run(FeaturePlan(data));
+        expect(result['passed'], isTrue, reason: jsonEncode(result));
+        expect(roles, unorderedEquals(['builder', 'design', 'testing']));
+        source.writeAsStringSync('void main() {}');
+      }
+    },
+  );
 
   test(
     'builder and reviewers see the same pre-edit source conventions',

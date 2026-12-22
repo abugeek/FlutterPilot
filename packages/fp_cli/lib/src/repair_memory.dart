@@ -13,6 +13,17 @@ class RepairMemory {
     'simulatedKeyboard',
   };
   static const _signals = {
+    'tapTargets': {
+      'minimumSize': 'minimumSize:',
+      'constraints': 'BoxConstraints(',
+    },
+    'lowContrast': {'themeColor': 'colorScheme.'},
+    'overflows': {
+      'flexible': 'Flexible(',
+      'wrap': 'Wrap(',
+      'scroll': 'SingleChildScrollView(',
+    },
+    'unlabeled': {'fieldLabel': 'labelText:', 'fieldWidget': 'label: Text('},
     'primaryAction': {
       'standardDensity': 'VisualDensity.standard',
       'keyboardInset': 'viewInsets',
@@ -75,7 +86,7 @@ class RepairMemory {
     return result;
   }
 
-  List<FeatureJson> recall(Map visual) {
+  List<FeatureJson> recall(Map visual, {bool textFields = false}) {
     final states = visual['states'] as List? ?? const [];
     final keyboard = states.contains('keyboardOpen');
     final requested = {
@@ -89,11 +100,17 @@ class RepairMemory {
     final kinds = (visual['designSpec']?['composition'] as List? ?? const [])
         .map((rule) => rule['check'])
         .toSet();
+    if (textFields) kinds.add('unlabeled');
+    const general = {'tapTargets', 'lowContrast', 'overflows'};
     final results = <FeatureJson>[];
     for (final entry in _read().entries) {
       final parts = entry.key.split('/');
       final counts = entry.value;
-      if (!kinds.contains(parts[1]) ||
+      // A broadly applicable tip needs repeated evidence, not just one
+      // coincidence. More specific rules already have a matching plan.
+      final recurring = counts.first >= 2 && counts.first > counts.last;
+      if (!(kinds.contains(parts[1]) ||
+              general.contains(parts[1]) && recurring) ||
           !requested.contains(parts[0]) ||
           counts.first == 0) {
         continue;
@@ -104,6 +121,9 @@ class RepairMemory {
         'added': _signals[parts[1]]![parts[2]]!,
         'verified': counts.first,
         'persisted': counts.last,
+        if (recurring)
+          'advice':
+              'Check this pattern before editing if the same constraint applies. Verify it on the device.',
       });
     }
     results.sort((a, b) => (b['verified'] as int).compareTo(a['verified']));
@@ -164,6 +184,37 @@ class RepairMemory {
           ? 'keyboardOpen+largeText'
           : f['state'] ?? 'current';
       final kind = f['kind'];
+      // Only learn a field association for an actual, localized-in-source
+      // field diagnostic. An unnamed button in the same file is unrelated.
+      if (kind == 'unlabeled' &&
+          (f['example'] is! String ||
+              !(f['example'] as String).startsWith('Text field '))) {
+        continue;
+      }
+      if (const {
+        'unlabeled',
+        'tapTargets',
+        'lowContrast',
+        'overflows',
+      }.contains(kind)) {
+        final phase = f['phase'];
+        final screen = phase == null
+            ? prior
+            : (prior['checkpoints'] as List? ?? const [])
+                  .whereType<Map>()
+                  .where((s) => s['phase'] == phase)
+                  .firstOrNull;
+        final states = screen?['states'] as List? ?? const [];
+        if (!states.whereType<Map>().any(
+          (s) =>
+              s['name'] == (f['state'] ?? 'current') &&
+              s['measurements'] is List &&
+              (s['measurements'] as List).any(
+                (m) => m is Map && m['viewport'] is String,
+              ),
+        ))
+          continue;
+      }
       final source = f['location'];
       if (!_states.contains(state) ||
           !_signals.containsKey(kind) ||
