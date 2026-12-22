@@ -50,6 +50,7 @@ FeatureJson _shortTarget(Map prepared, Map? evidence) {
     'casesPassed': ?evidence?['cases']?['completed'],
     'totalCases': ?evidence?['cases']?['total'],
     'failure': ?evidence?['failure'],
+    'diagnosis': ?evidence?['diagnosis'],
     'designMemory': ?evidence?['visual']?['designMemory'],
     if (evidence?['errors'] case final List errors when errors.isNotEmpty)
       'errors': FeatureCommand._shortErrors(errors),
@@ -572,6 +573,7 @@ class FeatureCommand extends Command<void> {
           'rejectedProposals': ?result['rejectedProposals'],
           'rejected': ?last?['rejected'],
           'reloadHints': ?last?['reloadHints'],
+          'diagnosis': ?evidence?['diagnosis'],
           'recheck': ?result['recheck'],
           'recheckAdvice': ?last?['recheckAdvice'],
           if (result['targets'] case final Map targets)
@@ -607,6 +609,7 @@ class FeatureCommand extends Command<void> {
               'casesPassed': ?fresh['cases']?['completed'],
               'totalCases': ?fresh['cases']?['total'],
               'failure': ?fresh['failure'],
+              'diagnosis': ?fresh['diagnosis'],
               'designMemory': ?fresh['visual']?['designMemory'],
               if (fresh['errors'] case final List errors when errors.isNotEmpty)
                 'errors': _shortErrors(errors),

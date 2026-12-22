@@ -187,6 +187,77 @@ extension _WidgetExtensions on FlutterPilot {
         accept: (e) => _matchesVisibility(e, mode),
       );
 
+  // Capture evidence synchronously at the failed check. Waiting for the
+  // post-action screen can miss both short spinners and keyboard transitions.
+  static String _missingKind(String target, String mode) {
+    if (PilotWidgetInspector.lastAmbiguity != null) return 'ambiguous';
+    // Text normally builds a RichText using the same RenderParagraph.
+    // Count that paragraph once for diagnostics only. Two separate labels
+    // must remain ambiguous, and action selection must never change.
+    final labels = <RenderObject>{};
+    final present = PilotWidgetInspector.findElement(
+      target,
+      partial: false,
+      unique: true,
+      accept: (e) {
+        if (e.widget is! Text && e.widget is! RichText) return true;
+        final box = e.renderObject;
+        return box == null || labels.add(box);
+      },
+    );
+    if (present == null) {
+      return PilotWidgetInspector.lastAmbiguity != null
+          ? 'ambiguous'
+          : 'notFound';
+    }
+    if (mode != 'present' &&
+        HitTestUtils.behindKeyboard(
+          present,
+          actionable: mode == 'actionable',
+        )) {
+      return 'keyboardCovered';
+    }
+    return mode == 'actionable' && HitTestUtils.isElementVisible(present)
+        ? 'notActionable'
+        : 'notVisible';
+  }
+
+  // A text assertion can match a label or an editable value. Inspect
+  // those same candidates, without resolving text as a widget key.
+  static String _missingTextKind(String text, String mode, bool exact) {
+    if (mode != 'present' &&
+        SoftKeyboard.isVisible &&
+        PilotWidgetInspector.hasVisibleText(
+          text,
+          exact: exact,
+          accept: (e) =>
+              HitTestUtils.behindKeyboard(e, actionable: mode == 'actionable'),
+        )) {
+      return 'keyboardCovered';
+    }
+    return 'textNotVisible';
+  }
+
+  static String _observedKind(String kind) =>
+      FlutterPilot._progressShowing() ? 'loading' : kind;
+
+  // Keep the extension error channel, including with older servers. A
+  // requested envelope carries an enum separately from app-controlled text.
+  static ServiceExtensionResponse _failedCheck(
+    Map<String, String> parameters,
+    String message,
+    String kind,
+  ) => ServiceExtensionResponse.error(
+    ServiceExtensionResponse.extensionError,
+    parameters['explainFailure'] == 'true'
+        ? json.encode({
+            'fpAssertion': 1,
+            'failureKind': _observedKind(kind),
+            'message': message,
+          })
+        : message,
+  );
+
   // Verify the selected value only. Never use matching text elsewhere on
   // screen, and never echo expected or actual data in an error.
   static String? _valueMismatch(
@@ -2140,25 +2211,23 @@ extension _WidgetExtensions on FlutterPilot {
       }
       if (element == null) {
         final ambiguity = PilotWidgetInspector.lastAmbiguity;
-        final present = PilotWidgetInspector.findElement(target);
+        final kind = _missingKind(target, mode);
         final reason =
             ambiguity ??
-            (present == null
-                ? 'widget "$target" not found in tree'
-                : SoftKeyboard.covers(present)
-                ? 'the on-screen keyboard covers "$target".'
-                : 'widget "$target" is not $mode.');
-        return ServiceExtensionResponse.error(
-          ServiceExtensionResponse.extensionError,
-          'ASSERTION FAILED: $reason',
-        );
+            switch (kind) {
+              'keyboardCovered' => 'the on-screen keyboard covers "$target".',
+              'notFound' => 'widget "$target" not found in tree',
+              _ => 'widget "$target" is not $mode.',
+            };
+        return _failedCheck(parameters, 'ASSERTION FAILED: $reason', kind);
       }
       if (text != null) {
         final mismatch = _valueMismatch(element, target, text, mode, exact);
         if (mismatch != null) {
-          return ServiceExtensionResponse.error(
-            ServiceExtensionResponse.extensionError,
+          return _failedCheck(
+            parameters,
             'ASSERTION FAILED: $mismatch',
+            'valueMismatch',
           );
         }
         return ServiceExtensionResponse.result(
@@ -2210,9 +2279,10 @@ extension _WidgetExtensions on FlutterPilot {
           }),
         );
       }
-      return ServiceExtensionResponse.error(
-        ServiceExtensionResponse.extensionError,
+      return _failedCheck(
+        parameters,
         'ASSERTION FAILED: text "$text" not visible on screen',
+        _missingTextKind(text, mode, exact),
       );
     });
 
@@ -2262,9 +2332,10 @@ extension _WidgetExtensions on FlutterPilot {
           }),
         );
       }
-      return ServiceExtensionResponse.error(
-        ServiceExtensionResponse.extensionError,
+      return _failedCheck(
+        parameters,
         'ASSERTION FAILED: expected $expected "$type" widgets but found $actual',
+        'countMismatch',
       );
     });
 
@@ -2285,14 +2356,17 @@ extension _WidgetExtensions on FlutterPilot {
         parameters['visibility'] ?? 'visible',
       );
       if (element == null) {
-        return ServiceExtensionResponse.error(
-          ServiceExtensionResponse.extensionError,
-          _makeWidgetNotFoundMessage(target),
+        final message = _makeWidgetNotFoundMessage(target);
+        return _failedCheck(
+          parameters,
+          message,
+          _missingKind(target, parameters['visibility'] ?? 'visible'),
         );
       }
       return FlutterPilot._assertWidgetState(
         element,
         target,
+        parameters: parameters,
         shouldBeEnabled: true,
       );
     });
@@ -2313,14 +2387,17 @@ extension _WidgetExtensions on FlutterPilot {
         parameters['visibility'] ?? 'visible',
       );
       if (element == null) {
-        return ServiceExtensionResponse.error(
-          ServiceExtensionResponse.extensionError,
-          _makeWidgetNotFoundMessage(target),
+        final message = _makeWidgetNotFoundMessage(target);
+        return _failedCheck(
+          parameters,
+          message,
+          _missingKind(target, parameters['visibility'] ?? 'visible'),
         );
       }
       return FlutterPilot._assertWidgetState(
         element,
         target,
+        parameters: parameters,
         shouldBeEnabled: false,
       );
     });
@@ -2686,7 +2763,7 @@ extension _WidgetExtensions on FlutterPilot {
         final treeBefore = PilotWidgetInspector.captureWidgetTree();
         int executedCount = 0;
         final steps = <Map<String, dynamic>>[];
-        String? failure;
+        String? failure, failureKind;
         for (var i = 0; i < decoded.length; i++) {
           final item = decoded[i];
           final action = item is Map ? item['action']?.toString() : null;
@@ -2748,7 +2825,10 @@ extension _WidgetExtensions on FlutterPilot {
               String? problem;
               if (matchText) {
                 if (!_hasText(target, mode, exact)) {
-                  problem = 'Text is not $mode on screen.';
+                  failureKind = _missingTextKind(target, mode, exact);
+                  problem = failureKind == 'keyboardCovered'
+                      ? 'The on-screen keyboard covers the matching text.'
+                      : 'Text is not $mode on screen.';
                 }
               } else {
                 final element = _findTarget(
@@ -2758,11 +2838,16 @@ extension _WidgetExtensions on FlutterPilot {
                   unique: text != null,
                 );
                 if (element == null) {
+                  final ambiguity = PilotWidgetInspector.lastAmbiguity;
+                  failureKind = _missingKind(target, mode);
                   problem =
-                      PilotWidgetInspector.lastAmbiguity ??
-                      'Widget "$target" is not $mode on screen.';
+                      ambiguity ??
+                      (failureKind == 'keyboardCovered'
+                          ? 'The on-screen keyboard covers "$target".'
+                          : 'Widget "$target" is not $mode on screen.');
                 } else if (text != null) {
                   problem = _valueMismatch(element, target, text, mode, exact);
+                  if (problem != null) failureKind = 'valueMismatch';
                 }
               }
               r = problem == null
@@ -2886,6 +2971,7 @@ extension _WidgetExtensions on FlutterPilot {
             // tool from the chain, so both chain paths read the same
             // (`describeChain`).
             failure = r.error;
+            if (failureKind != null) failureKind = _observedKind(failureKind);
           }
           steps.add({
             'index': i,
@@ -2914,10 +3000,24 @@ extension _WidgetExtensions on FlutterPilot {
                 'assertWidget',
               }.contains(step['action']),
             );
+        // An assertion cannot dispatch a delayed navigation. Preserve the
+        // settle, diff and error feedback, but skip the extra quiet window
+        // when the executed prefix contained only reads. Skipped taps do
+        // not count. A preceding action still needs the ordinary watch.
+        final readOnlyFailure =
+            failure != null &&
+            steps
+                .take(executedCount + 1)
+                .every(
+                  (s) => const {
+                    'assert_widget',
+                    'assertWidget',
+                  }.contains(s['action']),
+                );
         final after = await _afterAction(
           routeBefore: routeBefore,
           treeBefore: treeBefore,
-          watchQuiet: !verifiedEdit,
+          watchQuiet: !verifiedEdit && !readOnlyFailure,
           trace: trace,
         );
         return ServiceExtensionResponse.result(
@@ -2927,6 +3027,7 @@ extension _WidgetExtensions on FlutterPilot {
             'totalActions': decoded.length,
             'steps': steps,
             'failure': ?failure,
+            'failureKind': ?failureKind,
             ...after,
           }),
         );

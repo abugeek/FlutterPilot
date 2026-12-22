@@ -11,6 +11,31 @@ typedef _Phase = ({
   bool review,
 });
 
+/// Only the app can distinguish a covered control from a missing one.
+/// Keep the advice local so the worker does not rely on app-supplied prose.
+const assertionAdvice = {
+  'keyboardCovered':
+      'The keyboard covers this target. Check the layout with the keyboard open. Keep the action reachable above the inset.',
+  'loading':
+      'A progress indicator was visible at the failed check. Wait for the expected result and verify it before editing or repeating an action.',
+  'ambiguous':
+      'Several controls match. Select a unique key before changing code.',
+  'notFound':
+      'No exact target on this screen. Check the route and selector before changing the widget.',
+  'notVisible':
+      'The widget exists but is hidden or clipped. Check its constraints and scroll position.',
+  'notActionable':
+      'The widget is visible. Check whether it is enabled, hittable and interactive.',
+  'valueMismatch':
+      'The selected widget did not match the expected value. Check the field binding and expected format.',
+  'enabledMismatch':
+      'The control has the wrong enabled state. Check the validator and when the UI rebuilds.',
+  'countMismatch':
+      'The visible widget count differs. Check repeated items, filters and scroll position.',
+  'textNotVisible':
+      'The expected text was not visible. Check the screen, locale and exact text.',
+};
+
 const _actions = {
   'tap_widget',
   'enter_text',
@@ -333,9 +358,26 @@ Future<McpAnswer> runFixture(
       }
     }
     final ok = problems.isEmpty && cleanup.isEmpty;
+    final facts = result?.structured;
+    final failed = facts?['failedStep'];
+    final kind = facts?['failureKind'];
+    // No raw SDK error text in machine-readable diagnoses. Require the
+    // counts and original step to corroborate an assertion before using it.
+    final confirmed =
+        !ok &&
+        result?.isError == true &&
+        facts?['passed'] == false &&
+        facts?['status'] == null &&
+        failed is int &&
+        failed > 0 &&
+        failed <= phase.steps.length &&
+        phase.steps[failed - 1]['tool'] == 'assert_widget' &&
+        facts?['totalSteps'] == phase.steps.length &&
+        facts?['completedSteps'] == failed - 1;
     reports.add({
       'name': phase.name,
       'passed': ok,
+      if (confirmed && assertionAdvice.containsKey(kind)) 'failureKind': kind,
       if (result?.structured?['failedStep'] case final int failedStep)
         'failedStep': failedStep,
       if (result?.structured?['status'] case final String status)

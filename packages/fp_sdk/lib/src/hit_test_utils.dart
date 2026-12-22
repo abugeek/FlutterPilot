@@ -42,7 +42,29 @@ class HitTestUtils {
   static bool fullyClipped(Element element) =>
       _paintBounds(element, true)?.isEmpty == true;
 
-  static Rect? _paintBounds(Element element, bool keepClipped) {
+  /// Only attribute occlusion to the IME if a painted part would be in
+  /// the viewport with the same clips and no keyboard. An offscreen row
+  /// below a scrollable clip is not evidence of keyboard interference.
+  static bool behindKeyboard(Element element, {required bool actionable}) {
+    final view =
+        element.findAncestorWidgetOfExactType<View>()?.view ??
+        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final top = SoftKeyboard.top(view);
+    if (top == null) return false;
+    final bounds = _paintBounds(element, false, ignoreKeyboard: true);
+    if (bounds == null) return false;
+    if (bounds.top >= top) return true;
+    if (!actionable) return false;
+    final box = element.renderObject as RenderBox;
+    final center = box.localToGlobal(box.size.center(Offset.zero));
+    return bounds.contains(center) && center.dy >= top;
+  }
+
+  static Rect? _paintBounds(
+    Element element,
+    bool keepClipped, {
+    bool ignoreKeyboard = false,
+  }) {
     final box = element.renderObject;
     if (box is! RenderBox ||
         !box.attached ||
@@ -59,7 +81,7 @@ class HitTestUtils {
       0,
       0,
       size.width,
-      SoftKeyboard.top(view) ?? size.height,
+      ignoreKeyboard ? size.height : SoftKeyboard.top(view) ?? size.height,
     );
     var visible = MatrixUtils.transformRect(
       box.getTransformTo(null),

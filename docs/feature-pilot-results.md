@@ -848,3 +848,53 @@ We restored both original checkout files and verified the restarted app
 reported zero uncaught errors. The public app still had two small tap
 targets on its original home screen. Use the [recheck workflow](feature-workflow.md#recheck-an-open-screen)
 only where it is safe to discard input and repeat the cases.
+
+## Diagnosing assertion failures on Android
+
+On December 22, 2026 we exercised the [failure diagnostics](feature-workflow.md#diagnose-a-failed-assertion)
+on the repaired Notive `8423e8d` dialog in a Pixel 10a API 37 emulator
+at 411 × 923 logical pixels. We introduced each condition on a disposable
+checkout, then restored the original files. No live model was involved.
+
+* We made the dialog ignore the bottom view inset. Android reported a
+  336 dp keyboard beginning at y = 587. Direct, batched and mixed chains
+  identified the covered Create button. The title remained visible and
+  a nonexistent key still returned `notFound`. A tap following a failed
+  assertion was skipped. Closing the keyboard manually made the same
+  button pass. We also confirmed exact text checks on the title and button.
+* With an indeterminate progress bar, an expected result missing from
+  the screen produced `loading`. A run with one repair authorized returned
+  incomplete with zero builder calls. A fixed 50% bar let the same missing
+  target and a wrong enabled state report their respective failures.
+* Both listener trials started with `enabledMismatch`. The working change
+  passed all three cases after one reopen and returned `passedAfterReopen`.
+  The variant requiring 50 characters still failed at step 3 of case 2,
+  reported `enabledMismatch` and rolled back. Color scheme advisories
+  remained on the working version.
+
+### Cost of a failed read-only chain
+
+A failed assertion used to wait for possible late navigation even if no
+action had run. We removed that extra watch for an assertion-only prefix.
+The ordinary settle, tree diff, screen state and error feedback remain.
+A preceding tap or edit still keeps its normal watch on failure.
+
+Use the [assertion benchmark](../packages/fp_server/tool/benchmarks/README.md#failed-and-successful-assertions)
+to repeat this protocol. We ran one `assert_widget` per `execute_action_chain` through a resident
+writer session, rotating the three checks for two warm-ups and 15 measured
+calls each. The keyboard stayed open. The CLI ran as a separate Windows
+process for each call. Each column is a median. Both SDK versions already
+emitted failure kinds. The only timed code change was the extra watch.
+
+| Check | Before, wall | After, wall | Before, worker | After, worker | Median reply bytes before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Covered button | 396 ms | 80 ms | 374 ms | 58 ms | 504 / 503 |
+| Missing key | 398 ms | 75 ms | 377 ms | 53 ms | 493 / 492 |
+| Visible field, passed | 65 ms | 75 ms | 43 ms | 54 ms | 300 / 300 |
+
+A hot reload alone left the two failure medians at 396 and 391 ms. The
+after column uses a hot restart to install the changed handler. The
+successful check already skipped the extra watch and ran 10 ms slower
+in the second sample. These are sequential debug sessions on one emulator.
+The results apply to this path only. They do not measure release rendering,
+token savings or whole-agent latency.

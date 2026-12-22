@@ -18,6 +18,26 @@ then tests an intentional failure in row four. A missing failure, an extra
 edit or an incorrect final field fails the benchmark. See [results and
 scope](../../../../docs/session-workflows.md#measured-on-windows).
 
+## Failed and successful assertions
+
+Run the following from `packages/fp_server` with a compiled CLI, current
+SDK and an existing writer session on a stable app screen. Supply a visible
+widget key. Optionally use `--covered` with a different widget under an
+open device keyboard. The script leaves the keyboard as it found it.
+
+```sh
+python tool/benchmarks/assertion_latency.py --fp /path/to/fp --app /path/to/app --name default --visible folder.name --covered folder.commit --trials 15
+```
+
+Each call runs one assertion in a chain. After two warm-ups the script
+rotates the checks and reports median wall time including CLI startup,
+worker time and CLI reply bytes. It requires a confirmed pass and a
+confirmed missing key. With `--covered` it also requires keyboard occlusion.
+Use `--missing` if your app happens to have the default negative control.
+Unexpected outcomes or different initial and final device, route, keyboard
+or error count discard the run. Keep these measurements separate from
+[full feature timings](../../../../docs/feature-pilot-results.md#diagnosing-assertion-failures-on-android).
+
 ## Live calls and response sizes
 
 Use a **dedicated bridge** for each run. The benchmark saves two in-memory

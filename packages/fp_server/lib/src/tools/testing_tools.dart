@@ -253,6 +253,36 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
             'Say what to check: text, key (optionally with enabled), '
             'or type with count.';
 
+        String? failureKind;
+        Future<_ExtensionResult> checkCall(
+          String extension,
+          Map<String, dynamic> args,
+        ) async {
+          failureKind = null;
+          final result = await _callExtensionRaw(extension, {
+            ...args,
+            'explainFailure': 'true',
+          });
+          if (result.errorCategory != ErrorCategory.extensionError) {
+            return result;
+          }
+          final details = assertionErrorDetails(result.errorMessage);
+          if (details == null) return result;
+          failureKind = details.kind;
+          final note = switch (details.kind) {
+            'loading' =>
+              ' A progress indicator is visible. Wait for the expected result before editing.',
+            'keyboardCovered'
+                when !details.message.contains('keyboard covers') =>
+              ' The on-screen keyboard covers the target.',
+            _ => '',
+          };
+          return _ExtensionResult.error(
+            '${details.message}$note',
+            result.errorCategory,
+          );
+        }
+
         Future<
           ({_ExtensionResult res, String check, String? expected, int? found})
         >
@@ -260,15 +290,13 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           final target = checkParams['target'] ?? checkParams['key'];
           final mode = checkParams['visibility']?.toString();
           if (checkParams['text'] != null && target != null) {
-            final res = await _callExtensionRaw(
-              'ext.flutterpilot.assertWidgetVisible',
-              {
-                'key': target.toString(),
-                'text': checkParams['text'].toString(),
-                'exact': (checkParams['exact'] == true).toString(),
-                'visibility': ?mode,
-              },
-            );
+            final res =
+                await checkCall('ext.flutterpilot.assertWidgetVisible', {
+                  'key': target.toString(),
+                  'text': checkParams['text'].toString(),
+                  'exact': (checkParams['exact'] == true).toString(),
+                  'visibility': ?mode,
+                });
             return (
               res: res,
               check: 'key',
@@ -278,23 +306,21 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           }
           if (checkParams['text'] != null) {
             final expected = checkParams['text'].toString();
-            final res =
-                await _callExtensionRaw('ext.flutterpilot.assertTextVisible', {
-                  'text': expected,
-                  'visibility': ?mode,
-                  if (checkParams['exact'] != null)
-                    'exact': checkParams['exact'].toString(),
-                  if (checkParams['autoScroll'] == true) 'autoScroll': 'true',
-                });
+            final res = await checkCall('ext.flutterpilot.assertTextVisible', {
+              'text': expected,
+              'visibility': ?mode,
+              if (checkParams['exact'] != null)
+                'exact': checkParams['exact'].toString(),
+              if (checkParams['autoScroll'] == true) 'autoScroll': 'true',
+            });
             return (res: res, check: 'text', expected: expected, found: 1);
           } else if (checkParams['type'] != null &&
               checkParams['count'] != null) {
             final expected = '${checkParams['count']} ${checkParams['type']}';
-            final res =
-                await _callExtensionRaw('ext.flutterpilot.assertWidgetCount', {
-                  'type': checkParams['type'].toString(),
-                  'count': checkParams['count'].toString(),
-                });
+            final res = await checkCall('ext.flutterpilot.assertWidgetCount', {
+              'type': checkParams['type'].toString(),
+              'count': checkParams['count'].toString(),
+            });
             return (
               res: res,
               check: 'count',
@@ -304,7 +330,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           } else if (target != null && checkParams['enabled'] != null) {
             final enabled = checkParams['enabled'] == true;
             final expected = target.toString();
-            final res = await _callExtensionRaw(
+            final res = await checkCall(
               enabled
                   ? 'ext.flutterpilot.assertWidgetEnabled'
                   : 'ext.flutterpilot.assertWidgetDisabled',
@@ -318,14 +344,12 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
             );
           } else if (target != null) {
             final expected = target.toString();
-            final res = await _callExtensionRaw(
-              'ext.flutterpilot.assertWidgetVisible',
-              {
-                'key': expected,
-                'visibility': ?mode,
-                if (checkParams['autoScroll'] == true) 'autoScroll': 'true',
-              },
-            );
+            final res =
+                await checkCall('ext.flutterpilot.assertWidgetVisible', {
+                  'key': expected,
+                  'visibility': ?mode,
+                  if (checkParams['autoScroll'] == true) 'autoScroll': 'true',
+                });
             return (res: res, check: 'key', expected: expected, found: 1);
           }
           return (
@@ -367,6 +391,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
               'check': eval.check,
               if (eval.expected != null) 'expected': eval.expected,
               if (!ok) 'reason': eval.res.errorMessage,
+              if (!ok && eval.check != 'none') 'failureKind': ?failureKind,
             });
           }
 
@@ -405,6 +430,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
             check: eval.check,
             expected: eval.expected,
             passed: !eval.res.isError,
+            failureKind: failureKind,
             found: eval.res.isError ? null : eval.found,
             reason: eval.res.isError ? eval.res.errorMessage : null,
           ),

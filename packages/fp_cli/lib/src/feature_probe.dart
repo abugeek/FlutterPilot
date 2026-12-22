@@ -615,6 +615,13 @@ Future<FeatureJson> probeFeature(
       second['device'] == expectedDevice;
   return {
     ...second,
+    if (complete && second['passed'] == true)
+      'diagnosis': {
+        ...trigger,
+        'kind': 'passedAfterReopen',
+        'advice':
+            'The unchanged code passed after reopening. Check retained State before rewriting initialization.',
+      },
     if (!complete) ...{'passed': false, 'incomplete': true},
     'beforeReopen': first,
     'recheck': {
@@ -914,6 +921,18 @@ Future<FeatureJson> _probeOnce(
       );
     }
     output['failure'] = execution.text.takeFeature(800);
+    final kind = last['failureKind'];
+    if (assertionAdvice[kind] case final advice?) {
+      output['diagnosis'] = {
+        'kind': kind,
+        'case': last['name'],
+        'failedStep': last['failedStep'],
+        'advice': advice,
+      };
+      // An unresolved loading state must never prompt a source rewrite,
+      // a second submit, or the optional screen transition.
+      if (kind == 'loading') return gap(advice);
+    }
   }
   if (perf != null) {
     final frames = await call('profile_frame_budget', {});

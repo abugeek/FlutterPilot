@@ -282,7 +282,7 @@ Run steps until failure. Return outcomes and final screen state.
 | `testName` | string | no | Generated test name. |
 | `testFilePath` | string | no | Output test file path. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{passed: bool, completedSteps: int, completedRows?: int, totalRows?: int, report?: string, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, peerDrift?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, completedSteps: int, completedRows?: int, totalRows?: int, report?: string, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, peerDrift?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
 
 ## `native_screenshot`
 
@@ -704,7 +704,7 @@ _Read-only._
 | `count` | integer | no | Expected count of type. |
 | `asserts` | array | no | Batch of checks: [{text, exact, key, enabled, type, count}]. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{passed: bool, check: "text"|"key"|"enabled"|"disabled"|"count"|"none"|"batch", expected?: string, found?: int, reason?: string, total?: int, passedCount?: int}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, check: "text"|"key"|"enabled"|"disabled"|"count"|"none"|"batch", expected?: string, found?: int, reason?: string, total?: int, passedCount?: int}`
 
 ## `get_memory_details`
 

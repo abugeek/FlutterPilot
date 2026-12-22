@@ -40,6 +40,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Reuse measured project styles across screens and agent sessions | [Save and recall design references](docs/feature-workflow.md#reuse-design-references-across-sessions) |
 | Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
 | Check a proposed edit before touching the app | [Offline syntax and layout checks](docs/feature-workflow.md#check-a-proposal-before-writing) and [Notive results](docs/feature-pilot-results.md#checking-proposals-before-hot-reload) |
+| Find out why a widget check failed before spending a repair call | [Keyboard, loading and assertion evidence](docs/feature-workflow.md#diagnose-a-failed-assertion) and [Android measurements](docs/feature-pilot-results.md#diagnosing-assertion-failures-on-android) |
 | Recheck a screen that kept its old state after hot reload | [Opt in to a single reopen](docs/feature-workflow.md#recheck-an-open-screen) and [Notive on Android](docs/feature-pilot-results.md#rechecking-a-mounted-notive-dialog) |
 | Measure first-pass results, repairs and model tokens | [Agent usage](docs/feature-workflow.md#measure-agent-usage) and [two Android trials](docs/feature-pilot-results.md#live-agent-trials-on-android) |
 | Choose a UI repair that passes on every target device | [Compare repairs across devices](docs/feature-workflow.md#compare-repairs-across-devices) and [Android trial](docs/android-field-trials.md#joint-repair-comparison) |

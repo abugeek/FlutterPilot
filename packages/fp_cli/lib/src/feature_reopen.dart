@@ -152,6 +152,14 @@ FeatureJson? reopenTrigger(FeaturePlan plan, FeatureJson result) {
         phase['name'] != expected['name'] ||
         phase['passed'] != (i < completed) ||
         phase.containsKey('status') ||
+        (phase.containsKey('failureKind') &&
+            !const {
+              'enabledMismatch',
+              'valueMismatch',
+              'countMismatch',
+              'notFound',
+              'textNotVisible',
+            }.contains(phase['failureKind'])) ||
         (i < completed && phase.containsKey('failedStep')))
       return null;
     final steps = expected['steps'] as List;

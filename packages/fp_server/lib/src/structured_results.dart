@@ -24,6 +24,8 @@
 /// clean answer. `status` values are per family and documented on each builder.
 library;
 
+import 'dart:convert';
+
 import 'package:mcp_dart/mcp_dart.dart';
 
 import 'fleet_compare.dart';
@@ -243,11 +245,46 @@ final _auditCounts = StructuredSpec.object({
   for (final key in _extraAuditCounts) key: _opt(StructuredSpec.integer()),
 });
 
+/// Never promote arbitrary widget text or a transport error to a diagnosis.
+const assertionFailures = {
+  'keyboardCovered',
+  'loading',
+  'ambiguous',
+  'notFound',
+  'notVisible',
+  'notActionable',
+  'valueMismatch',
+  'enabledMismatch',
+  'countMismatch',
+  'textNotVisible',
+};
+
+String? assertionFailureKind(Object? value) =>
+    value is String && assertionFailures.contains(value) ? value : null;
+
+({String message, String kind})? assertionErrorDetails(String? raw) {
+  if (raw == null || !raw.startsWith('{')) return null;
+  try {
+    final data = jsonDecode(raw);
+    if (data is! Map ||
+        data['fpAssertion'] != 1 ||
+        data['message'] is! String) {
+      return null;
+    }
+    final kind = assertionFailureKind(data['failureKind']);
+    if (kind != null) return (message: data['message'] as String, kind: kind);
+  } on FormatException {
+    // Older SDKs can return plain error strings, including braces.
+  }
+  return null;
+}
+
 /// The executable contract for every structured family, keyed by tool name.
 /// `structuredShapes` and the tests both read this, so a builder and its
 /// documented shape cannot drift apart.
 final structuredContracts = <String, StructuredSpec>{
   'assert_widget': StructuredSpec.object({
+    'failureKind': _opt(StructuredSpec.string(oneOf: assertionFailures)),
     'passed': _req(StructuredSpec.boolean()),
     'check': _req(
       StructuredSpec.string(
@@ -333,6 +370,7 @@ final structuredContracts = <String, StructuredSpec>{
     ),
   }),
   'execute_action_chain': StructuredSpec.object({
+    'failureKind': _opt(StructuredSpec.string(oneOf: assertionFailures)),
     'passed': _req(StructuredSpec.boolean()),
     'completedSteps': _req(StructuredSpec.integer()),
     'completedRows': _opt(StructuredSpec.integer()),
@@ -654,6 +692,7 @@ Map<String, dynamic> assertWidgetVerdict({
   required String check,
   String? expected,
   required bool passed,
+  String? failureKind,
   int? found,
   String? reason,
   int? total,
@@ -661,6 +700,7 @@ Map<String, dynamic> assertWidgetVerdict({
   List<Map<String, dynamic>>? results,
 }) => {
   'passed': passed,
+  if (!passed) 'failureKind': ?assertionFailureKind(failureKind),
   'check': check,
   if (expected != null) 'expected': Redaction.text(expected),
   'found': ?found,
@@ -930,6 +970,7 @@ Map<String, dynamic> appSummaryVerdict({
 /// normal run.
 Map<String, dynamic> actionChainVerdict({
   required bool passed,
+  String? failureKind,
   required int completedSteps,
   required int totalSteps,
   int? failedStep,
@@ -937,6 +978,7 @@ Map<String, dynamic> actionChainVerdict({
   String? status,
 }) => {
   'passed': passed,
+  if (!passed) 'failureKind': ?assertionFailureKind(failureKind),
   'completedSteps': completedSteps,
   'totalSteps': totalSteps,
   'failedStep': ?failedStep,

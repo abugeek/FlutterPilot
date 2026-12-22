@@ -3174,6 +3174,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               totalSteps: total,
               failedStep: failure == null ? null : executed + 1,
               failureReason: failure,
+              failureKind:
+                  failure != null && steps[executed].tool == 'assert_widget'
+                  ? assertionFailureKind(res.data?['failureKind'])
+                  : null,
             ),
           );
         }
@@ -3184,6 +3188,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final outcomes = <String>[];
         var failed = false;
         int? failedStep;
+        String? failureKind;
         var completed = 0;
         var index = 0;
         while (index < steps.length) {
@@ -3255,6 +3260,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   isError: true,
                 );
               }
+              if (failIdx < steps.length &&
+                  steps[failIdx].tool == 'assert_widget') {
+                failureKind = assertionFailureKind(res.data?['failureKind']);
+              }
               outcomes.add(failure);
               failed = true;
               failedStep = failIdx + 1;
@@ -3294,6 +3303,11 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           outcomes.add(text);
           if (failed) {
+            if (step.tool == 'assert_widget') {
+              failureKind = assertionFailureKind(
+                res.structuredContent?['failureKind'],
+              );
+            }
             failedStep = index + 1;
             break;
           }
@@ -3324,6 +3338,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             totalSteps: steps.length,
             failedStep: failedStep,
             failureReason: failed ? outcomes.last : null,
+            failureKind: failureKind,
           ),
         );
       }),

@@ -1007,18 +1007,20 @@ class FlutterPilot {
     Element element,
     String key, {
     required bool shouldBeEnabled,
+    required Map<String, String> parameters,
   }) {
     final props = <String, dynamic>{};
     _extractWidgetProps(element, props);
     final isEnabled = props['isEnabled'] as bool? ?? true;
     if (isEnabled != shouldBeEnabled) {
-      return ServiceExtensionResponse.error(
-        ServiceExtensionResponse.extensionError,
+      return _WidgetExtensions._failedCheck(
+        parameters,
         json.encode({
           'error':
               'Widget "$key" is ${isEnabled ? 'enabled' : 'disabled'}, '
               'expected ${shouldBeEnabled ? 'enabled' : 'disabled'}.',
         }),
+        'enabledMismatch',
       );
     }
     TestRecorder.add(

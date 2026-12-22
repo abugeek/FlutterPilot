@@ -816,6 +816,41 @@ candidate is ineligible and any earlier winner still needs confirmation.
 The compact result counts `rejectedProposals` and reports `rejected` on a
 final rejection. The saved report retains each attempt's diagnostics.
 
+## Diagnose a failed assertion
+
+Check `diagnosis` in the compact `fp feature run` reply before asking a
+builder to fix a failed case. It gives the case, the 1-based `failedStep`,
+a `kind` and advice. For example, the following observation means Create
+was on screen but the system keyboard covered it.
+
+```json
+{"kind":"keyboardCovered","case":"Enable valid name","failedStep":3}
+```
+
+| Observation | What to do |
+| --- | --- |
+| `loading` | A progress indicator was present when the check failed. The run stops as incomplete before a repair or reopen. Check the current state, then wait for the intended result. Never repeat a submission based on this signal alone. |
+| `keyboardCovered` | Inspect the layout with the keyboard open. Check the bottom inset or scroll the action into view. |
+| `notVisible` or `notActionable` | Check clipping, scroll position, enabled state and tap handling. |
+| `ambiguous` or `notFound` | Check the current route and exact key before changing the app. |
+| `valueMismatch`, `enabledMismatch`, `textNotVisible` or `countMismatch` | Inspect the binding, validation rules, expected values or filters. A mismatch is evidence to investigate. |
+| `passedAfterReopen` | The same code passed after a supervised reopen. Check whether initialization was stale. The full original observation is in `beforeReopen`. |
+
+With the updated SDK and server, `assert_widget` and `execute_action_chain`
+carry the optional `failureKind` in structured results. A batch of assertions
+reports it per failed item. Feature plans accept a diagnosis only when the
+failure and step counts agree. Older SDKs can omit the field. After updating
+the SDK, restart the app to register the new extension handlers and use an
+updated writer session.
+
+The keyboard check uses target geometry, viewport and paint clips. An open
+keyboard by itself proves nothing. Loading takes precedence when FlutterPilot
+detects an indeterminate progress indicator. An unrelated spinner can cause a
+conservative stop. An ordinary fixed-value progress bar does not. Apps with
+custom loading animations may need an explicit `wait_for` step. These signals
+never turn a failed assertion into a pass. A hidden, ambiguous, covered or
+non-actionable target rules out an automatic reopen.
+
 ## Recheck an open screen
 
 Hot reload preserves the state of an open dialog. A new listener registered

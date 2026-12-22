@@ -248,6 +248,150 @@ void main() {
     },
   );
 
+  Future<String> failed(String suffix, Map<String, String> args) async {
+    final result = await call(suffix, {...args, 'explainFailure': 'true'});
+    expect(result.isError(), isTrue);
+    final data = jsonDecode(result.errorDetail!) as Map;
+    expect(data['fpAssertion'], 1);
+    expect(data['message'], isA<String>());
+    return data['failureKind'];
+  }
+
+  testWidgets(
+    'distinguishes keyboard occlusion from clipping, absence and a visible disabled button',
+    (t) async {
+      t.view.viewInsets = const FakeViewPadding(bottom: 720);
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Stack(
+            children: [
+              Align(alignment: Alignment.bottomCenter, child: Text('Covered')),
+              Align(
+                alignment: Alignment.topLeft,
+                child: FilledButton(
+                  key: ValueKey('save'),
+                  onPressed: null,
+                  child: Text('Save'),
+                ),
+              ),
+              Positioned(
+                top: 35,
+                child: Opacity(opacity: 0, child: Text('Hidden')),
+              ),
+              Positioned(top: 900, child: Text('OffstageRow')),
+              Positioned(top: 990, child: Text('Twice')),
+              Positioned(top: 1010, child: Text('Twice')),
+            ],
+          ),
+        ),
+      );
+      expect(
+        await failed('assertTextVisible', {'text': 'Covered', 'exact': 'true'}),
+        'keyboardCovered',
+      );
+      expect(
+        await failed('assertTextVisible', {'text': 'Cover', 'exact': 'true'}),
+        'textNotVisible',
+      );
+      final match = await chain([
+        {'action': 'assert_widget', 'target': 'Cover', 'matchText': 'true'},
+      ]);
+      expect(match['failureKind'], 'keyboardCovered');
+      final cases = {
+        'Covered': 'keyboardCovered',
+        'Missing': 'notFound',
+        'OffstageRow': 'notVisible',
+        'Hidden': 'notVisible',
+        'Twice': 'ambiguous',
+      };
+      for (final entry in cases.entries) {
+        final args = {'key': entry.key};
+        expect(
+          await failed('assertWidgetVisible', args),
+          entry.value,
+          reason: entry.key,
+        );
+        final answer = await chain([
+          {'action': 'assert_widget', ...args},
+          {'action': 'tap', 'target': 'save'},
+        ]);
+        expect(answer['failureKind'], entry.value);
+        expect(answer['executedCount'], 0);
+        expect(answer['steps'].last['status'], 'skipped');
+        expect(answer['postActionState']['keyboard'], isNotNull);
+      }
+      expect(
+        await failed('assertWidgetVisible', {
+          'key': 'save',
+          'visibility': 'actionable',
+        }),
+        'notActionable',
+      );
+      expect(
+        await failed('assertWidgetEnabled', {'key': 'save'}),
+        'enabledMismatch',
+      );
+      expect(
+        await failed('assertWidgetDisabled', {'key': 'Covered'}),
+        'keyboardCovered',
+      );
+      final raw = await call('assertWidgetVisible', {'key': 'Covered'});
+      expect(raw.errorDetail, contains('keyboard covers'));
+      expect(raw.errorDetail, isNot(contains('fpAssertion')));
+      expect(
+        (await chain([
+          {
+            'action': 'assert_widget',
+            'key': 'Covered',
+            'visibility': 'present',
+          },
+        ])).containsKey('failureKind'),
+        false,
+      );
+    },
+  );
+
+  testWidgets(
+    'progress at failure is sampled before settlement and fixed gauges stay ordinary checks',
+    (t) async {
+      for (final loading in [true, false]) {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Column(
+              children: [
+                LinearProgressIndicator(value: loading ? null : 0.5),
+                const Text('Public', key: ValueKey('label')),
+              ],
+            ),
+          ),
+        );
+        final input = {'key': 'label', 'text': 'private-value'};
+        final reply = await chain([
+          {'action': 'assert_widget', ...input},
+        ]);
+        expect(reply['failureKind'], loading ? 'loading' : 'valueMismatch');
+        expect(reply['failure'], isNot(contains('private-value')));
+        expect(
+          await failed('assertWidgetVisible', input),
+          reply['failureKind'],
+        );
+        expect(
+          await failed('assertTextVisible', {'text': 'Different'}),
+          loading ? 'loading' : 'textNotVisible',
+        );
+        expect(
+          await failed('assertWidgetCount', {'type': 'Column', 'count': '99'}),
+          loading ? 'loading' : 'countMismatch',
+        );
+        final pass = await chain([
+          {'action': 'assert_widget', 'key': 'label'},
+        ]);
+        expect(pass.containsKey('failureKind'), isFalse);
+      }
+    },
+  );
+
   testWidgets('guarded taps check route, identity and changed rows', (t) async {
     var taps = 0;
     Future<void> show(String text) async {

@@ -89,6 +89,12 @@ Check `reloadHints` on that attempt before diagnosing a failed check on
 a screen that was already mounted. See the
 [proposal checks](../../docs/feature-workflow.md#check-a-proposal-before-writing).
 
+Read the [assertion diagnosis](../../docs/feature-workflow.md#diagnose-a-failed-assertion)
+on a failed case before proposing a fix. Check the reported step and its
+surrounding evidence. A keyboard covering an action calls for a layout
+check with the keyboard open. A missing target may mean a stale selector.
+An unresolved loading signal ends the run before a repair request.
+
 If you receive a `recheck` result, FlutterPilot already tried the
 [operator-approved reopen](../../docs/feature-workflow.md#recheck-an-open-screen).
 Use the latest measurements. A reviewer sees `evidence.recheck` and a

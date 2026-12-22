@@ -393,6 +393,85 @@ void main() {
       );
     });
 
+    for (final kind in [
+      'keyboardCovered',
+      'notVisible',
+      'notActionable',
+      'ambiguous',
+      'loading',
+    ]) {
+      test('preserves $kind and skips the transition', () async {
+        intercept = (name, args) => name == 'execute_action_chain'
+            ? McpAnswer(true, 'loading message from app', [], {
+                'passed': false,
+                'completedSteps': 1,
+                'totalSteps': 2,
+                'failedStep': 2,
+                'failureKind': kind,
+              })
+            : null;
+        final result = await run();
+        expect(result['passed'], false);
+        expect(result['incomplete'], kind == 'loading');
+        expect(result['diagnosis']['kind'], kind);
+        expect(result['diagnosis']['case'], 'Enable');
+        expect(result['diagnosis']['failedStep'], 2);
+        expect(
+          jsonEncode(result['diagnosis']),
+          isNot(contains('message from app')),
+        );
+        expect(
+          app.names.where((n) => n == 'execute_action_chain'),
+          hasLength(1),
+        );
+        expect(app.names.contains('audit_screen_health'), kind != 'loading');
+        expect(result.containsKey('recheck'), false);
+      });
+    }
+
+    test(
+      'a mismatch can be rechecked without losing the initial diagnosis',
+      () async {
+        var initial = true;
+        intercept = (name, args) {
+          if (name != 'execute_action_chain' || !initial) return null;
+          initial = false;
+          cases++;
+          return McpAnswer(true, 'error', [], {
+            'passed': false,
+            'completedSteps': 1,
+            'totalSteps': 2,
+            'failedStep': 2,
+            'failureKind': 'enabledMismatch',
+          });
+        };
+        final r = await run();
+        expect(r['passed'], true);
+        expect(r['diagnosis']['kind'], 'passedAfterReopen');
+        expect(r['beforeReopen']['diagnosis']['kind'], 'enabledMismatch');
+        expect(transitions, 1);
+      },
+    );
+
+    test(
+      'never infers a diagnosis from prose, an untrusted code, or impossible counts',
+      () async {
+        for (final kind in [null, 'not-enumerated', 'loading']) {
+          intercept = (name, args) => name == 'execute_action_chain'
+              ? McpAnswer(true, 'keyboardCovered loading', [], {
+                  'passed': false,
+                  'completedSteps': kind == 'loading' ? 0 : 1,
+                  'totalSteps': 2,
+                  'failedStep': 2,
+                  'failureKind': ?kind,
+                })
+              : null;
+          final r = await app.run(plan: spec());
+          expect(r.containsKey('diagnosis'), false);
+        }
+      },
+    );
+
     test('no recheck after a tap or non-assertion failure', () async {
       final result = await run(plan: spec([_tap, edit]));
       expect(result.containsKey('recheck'), false);
