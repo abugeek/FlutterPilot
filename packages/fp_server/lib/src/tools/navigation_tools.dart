@@ -729,8 +729,12 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
     // The app lays out again a frame or two after the window changes.
     var after = before;
     // Up to 8 s: a covered or busy app takes its time to draw the new size.
-    for (var i = 0; i < 40 && after == before; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+    final windows = context?.operatingSystem == 'windows';
+    for (var i = 0; i < (windows ? 43 : 40) && after == before; i++) {
+      // Usually one or two frames on Windows. Keep the long fallback for
+      // a hidden or slow app, without adding 200 ms to every fast resize.
+      final ms = windows && i < 3 ? 24 << i : 200;
+      await Future<void>.delayed(Duration(milliseconds: ms));
       after = await viewport();
     }
     if (after == null) return (line: '✓ $label', failed: false);
