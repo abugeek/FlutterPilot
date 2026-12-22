@@ -620,3 +620,90 @@ Each row is one warm-session observation including CLI overhead. JSON
 sizes exclude separately stored images and do not measure model tokens.
 For the last row we set `"checkpoints":{"Categories":"gridtile-0"}` and
 `"preview":false`. That smaller review still caught the cropped captions.
+
+## Live agent trials on Android
+
+On December 22, 2026 we used two instrumented public apps from the
+[Android field trials](android-field-trials.md). Each started in a warm
+debug session on a read-only Android emulator with software rendering.
+We used Codex CLI 0.179.0, its default model selection and an ephemeral,
+read-only builder. We provided the plans, the starting screens and the
+source paths. FlutterPilot drove the UI and collected screenshots. The
+builder received textual evidence without images. No planner or reviewer
+was part of these runs.
+
+### Fresh proposals with the Codex adapter
+
+| Task | First attempt | Result after at most one repair | Input | Output | Total tokens | Wall time |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| ConverterNOW `0b5da2b` on API 30, 360 × 752 | 3 of 3 cases | Passed immediately | 20,984 | 1,473 | 22,457 | 40.923 s |
+| Notive `8423e8d` on API 37, 411 × 923 | 1 of 3 cases | Incomplete after repair, files restored | 52,978 | 5,983 | 58,961 | 136.393 s |
+
+These are individual observations with different tasks. Wall time covers
+the CLI invocation, including model calls and verification. Both runs
+reported zero cached tokens. Agent time was 37.718 s for ConverterNOW
+and 75.463 s plus 57.304 s for Notive. Neither run measures release
+frame performance or predicts a general success rate.
+
+* **ConverterNOW** filtered localized category names with mixed case,
+  showed the empty result and restored the grid on clear. The final
+  checkpoint ran again at 2× text. Spacing and spare grid space remained
+  advisories. Static analysis of the two selected files passed.
+* **Notive** rejected a whitespace-only name. The field then showed
+  “Weekend” while Create stayed disabled. The repair failed during hot
+  reload because a `LayoutBuilder` could not report intrinsic dimensions
+  for an `AlertDialog`. No new validation ran on the repair. We verified
+  the restored files and hot-restarted the app with zero new errors before
+  acknowledging the interrupted run. We subsequently added targeted builder
+  guidance for [controller updates](https://api.flutter.dev/flutter/widgets/TextEditingController/clear.html)
+  and [dialog sizing](https://api.flutter.dev/flutter/material/AlertDialog-class.html).
+  Its effect on new generations remains unmeasured.
+
+### Isolating edit failures from model failures
+
+In an earlier diagnostic, we supplied selected source excerpts and a
+smaller prompt through a separate adapter. Both proposals stopped before
+writing. All 15 replacements (2 and 13) matched uniquely after adapting
+LF in the proposals to CRLF in the checkouts. Replaying the same answers
+without another model call gave these results.
+
+* ConverterNOW passed the three cases in 4.434 s of workflow time.
+  We separately tapped the filtered Area tile and checked that the
+  square-meter field appeared.
+* Notive passed the behavioral cases but failed the visual review. The
+  name field lacked a persistent label, the icon picker was cramped and
+  the editor **behind the dialog** overflowed by 347 pixels at 2× text.
+  We expanded the brief to permit changes to the editor's empty state.
+  We replayed the first proposal and let a live builder repair it using
+  the measured failures. All three cases and the selected visual checks
+  passed, with color advisories. A separate create and hot restart check
+  retained the synthetic folder “Pilot garden”.
+
+The original proposals consumed 18,030 and 20,420 tokens respectively.
+The live Notive repair reported another 23,503 (22,272 input and 1,231
+output). Its run included an unmetered replay, so FlutterPilot exposed
+the known counts and omitted the run total. This repair used different
+context from the fresh trial. The fresh Notive run used the expanded brief
+and the synthetic folder already existed. We restored the trial sources.
+
+### Repeat the fresh tasks
+
+Use a disposable writer session with English labels and a reviewed
+[builder configuration](../tool/feature_team/README.md#choose-source-files).
+For the [ConverterNOW plan](fixtures/converter-filter-plan.json), start
+on the category grid with `lib/pages/initial_page.dart` and
+`lib/utils/utils_widgets.dart` selected. For the
+[Notive plan](fixtures/notive-folder-plan.json), open Create New Folder
+over the empty editor and select `lib/widgets/dialogs/create_folder_dialog.dart`
+and `lib/widgets/common/word_style_editor.dart`. Use the corresponding
+fixture in place of `plan.json`.
+
+```sh
+fp feature run plan.json --team /trusted/team.json --implement --apply --repeat-cases --repairs 1 --timeout 220 --agent-stats --json
+```
+
+The plans repeat only local field changes and checks. Neither commits a
+folder. Both request current-screen checkpoints and a final large-text
+sample, disable design learning and make `textHeight` blocking alongside
+the default checks. A pass covers only these checks. Inspect the remaining
+advisories and screenshots separately.

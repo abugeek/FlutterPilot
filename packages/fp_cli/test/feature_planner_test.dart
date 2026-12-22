@@ -205,6 +205,63 @@ void main() async {
     }
   });
 
+  for (final name in ['converter-filter', 'notive-folder']) {
+    test('Android $name plan checks all cases and large text', () {
+      final plan = FeaturePlan(
+        jsonDecode(
+          File('../../docs/fixtures/$name-plan.json').readAsStringSync(),
+        ),
+      );
+      expect(plan.phases, hasLength(3));
+      expect(plan.checkpoints, hasLength(3));
+      expect(plan.visual['checkpoints'].values.last['states'], ['largeText']);
+    });
+  }
+
+  test('CLI reports planner usage separately from the runnable plan', () async {
+    final out = File('${root.path}/out.json');
+    final input = File('${root.path}/brief.json')
+      ..writeAsStringSync(jsonEncode(brief));
+    final script = File('${root.path}/planner.dart')
+      ..writeAsStringSync("""
+import 'dart:io';
+import 'dart:convert';
+void main() async {
+  final req = jsonDecode(await utf8.decoder.bind(stdin).join());
+  if (req['reportUsage'] != true || req['role'] != 'planner') exit(2);
+  stdout.write(r'''${jsonEncode({
+        'criteria': [criterion],
+        'usage': {'inputTokens': 100, 'outputTokens': 40},
+      })}''');
+}
+""");
+    final team = File('${root.path}/team.json')
+      ..writeAsStringSync(
+        jsonEncode({
+          'planner': [Platform.resolvedExecutable, script.path],
+        }),
+      );
+    final result = await Process.run(Platform.resolvedExecutable, [
+      'bin/fp.dart',
+      'feature',
+      'plan',
+      input.path,
+      '-p',
+      root.path,
+      '--team',
+      team.path,
+      '--out',
+      out.path,
+      '--agent-stats',
+      '--json',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr} ${result.stdout}');
+    final stats = jsonDecode(result.stdout)['agentStats'];
+    expect(stats['totalTokens'], 140);
+    expect(stats['byCall'].single['role'], 'planner');
+    expect(jsonDecode(out.readAsStringSync()), compileCriteria(spec).data);
+  }, timeout: const Timeout(Duration(seconds: 45)));
+
   test('CLI writes a usable plan once and refuses to overwrite it', () async {
     final out = File('${root.path}/out.json');
     final input = File('${root.path}/criteria.json')

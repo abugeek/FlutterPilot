@@ -22,10 +22,81 @@ const plannerInstructions =
     'to open the saved record from a new process. Never repeat the save. '
     'All reopen checks run after all ordinary cases. Keep each expected value intact.';
 
+/// One command's adapter calls, including parallel reviewers and failures.
+/// Keep only counts and timings. An unmetered call invalidates the total.
+class AgentStats {
+  final List<FeatureJson> _calls = [];
+
+  Future<FeatureJson> measure(
+    String role,
+    FeatureJson request,
+    Future<FeatureJson> Function(FeatureJson call) send,
+  ) async {
+    final call = <String, dynamic>{
+      'role': role,
+      if (request['attempt'] is int) 'attempt': request['attempt'],
+      if (role == 'builder' && request['candidate'] is int)
+        'candidate': request['candidate']
+      else if (role == 'builder' && request['phase'] == 'repair')
+        'repair': true,
+      'answered': false,
+    };
+    _calls.add(call);
+    final clock = Stopwatch()..start();
+    try {
+      final response = await send(call);
+      call['answered'] = true;
+      return response;
+    } finally {
+      call['elapsedMs'] = clock.elapsedMilliseconds;
+    }
+  }
+
+  static void readUsage(FeatureJson call, Object? usage) {
+    bool count(Object? n) => n is int && n >= 0 && n <= 1000000000;
+    if (usage is! Map ||
+        !count(usage['inputTokens']) ||
+        !count(usage['outputTokens'])) {
+      return;
+    }
+    call['inputTokens'] = usage['inputTokens'];
+    call['outputTokens'] = usage['outputTokens'];
+    final cached = usage['cachedInputTokens'];
+    if (count(cached) && cached <= usage['inputTokens']) {
+      call['cachedInputTokens'] = cached;
+    }
+  }
+
+  FeatureJson get summary {
+    int sum(String key) => _calls.fold(0, (n, c) => n + (c[key] as int? ?? 0));
+    final reported = _calls.where((c) => c.containsKey('inputTokens')).length;
+    final input = sum('inputTokens'), output = sum('outputTokens');
+    final candidates = _calls.where((c) => c.containsKey('candidate')).length;
+    return {
+      'calls': _calls.length,
+      'repairCalls': _calls.where((c) => c['repair'] == true).length,
+      if (candidates > 0) 'candidateCalls': candidates,
+      'reportedCalls': reported,
+      if (reported > 0) ...{
+        'inputTokens': input,
+        'outputTokens': output,
+        if (_calls.where((c) => c.containsKey('cachedInputTokens')).length ==
+            reported)
+          'cachedInputTokens': sum('cachedInputTokens'),
+        if (reported == _calls.length) 'totalTokens': input + output,
+      },
+    };
+  }
+
+  FeatureJson get report => {...summary, 'byCall': _calls};
+}
+
 /// Team executables must be explicitly selected by the CLI caller. A plan
 /// received from an app or checked into a repo cannot select an executable.
 class FeatureTeam {
-  FeatureTeam(FeatureJson specification) {
+  final AgentStats? stats;
+
+  FeatureTeam(FeatureJson specification, {this.stats}) {
     const roles = {'planner', 'builder', 'design', 'testing', 'performance'};
     if (specification.isEmpty || !specification.keys.every(roles.contains)) {
       throw const FormatException(
@@ -61,6 +132,18 @@ class FeatureTeam {
     String role,
     FeatureJson request,
     Duration timeout,
+  ) {
+    Future<FeatureJson> send(FeatureJson? call) =>
+        _ask(root, role, request, timeout, call);
+    return stats?.measure(role, request, send) ?? send(null);
+  }
+
+  Future<FeatureJson> _ask(
+    Directory root,
+    String role,
+    FeatureJson request,
+    Duration timeout,
+    FeatureJson? call,
   ) async {
     final answer = await _run(
       root,
@@ -75,9 +158,10 @@ class FeatureTeam {
         'instructions': role == 'planner'
             ? plannerInstructions
             : role == 'builder'
-            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Check controls for required selectors and expose stable keys directly on the matching widgets. Use measured findings by phase and state. Preserve screens that passed. For grid measurements, keep as many complete cells visible as readability permits. Treat gridSpace as a trial height. Check long labels and large text. Never shrink text or touch targets to fit more. For targets, fix the failing sessions while preserving every passing one. When candidate is present, propose a distinct repair for the original sources. Use the candidate number and priorCandidates to vary the approach. Treat repairHistory as associations to verify. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
+            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Check controls for required selectors and expose stable keys directly on the matching widgets. Use measured findings by phase and state. Preserve screens that passed. For grid measurements, keep as many complete cells visible as readability permits. Treat gridSpace as a trial height. Check long labels and large text. Never shrink text or touch targets to fit more. For targets, fix the failing sessions while preserving every passing one. When candidate is present, propose a distinct repair for the original sources. Use the candidate number and priorCandidates to vary the approach. Treat repairHistory as associations to verify. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once with exact indentation. LF and CRLF are adapted to the file. Use null only for a new file. Do not edit files directly.'
             : 'Review independently. Check every named session in evidence.targets when present. Match visual.artifacts to the measured phase, state and viewport. Only describe images you actually received. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
         ...request,
+        if (call != null) 'reportUsage': true,
       },
     );
     if (answer.code != 0 || answer.clipped) {
@@ -87,6 +171,7 @@ class FeatureTeam {
     if (value is! FeatureJson) {
       throw const FormatException('Adapter response must be a JSON object.');
     }
+    if (call != null) AgentStats.readUsage(call, value.remove('usage'));
     if (role == 'planner') return value;
     if (role == 'builder') {
       if (value.length != 1 || value['edits'] is! List) {

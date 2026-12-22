@@ -176,6 +176,12 @@ class FeatureCommand extends Command<void> {
         defaultsTo: '180',
         help: 'Seconds per adapter or local test command, 1–1800.',
       )
+      ..addFlag(
+        'agent-stats',
+        negatable: false,
+        help:
+            'Record per-role timing and reported model token counts with a team. Use run or plan --out.',
+      )
       ..addFlag('json', negatable: false, help: 'Print compact JSON.');
   }
 
@@ -213,6 +219,13 @@ class FeatureCommand extends Command<void> {
 
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
+    final stats = args['agent-stats'] == true ? AgentStats() : null;
+    if (stats != null &&
+        (args['team'] == null ||
+            !(args.rest.firstOrNull == 'run' ||
+                args.rest.firstOrNull == 'plan' && args['out'] != null))) {
+      usageException('Use --agent-stats with --team for run or plan --out.');
+    }
     if (args['save-design'] != null &&
         (args.rest.isEmpty || args.rest.first != 'run')) {
       usageException('Use --save-design ID with feature run.');
@@ -323,7 +336,7 @@ class FeatureCommand extends Command<void> {
         }
         final team = teamPath == null || brief.containsKey('criteria')
             ? null
-            : FeatureTeam(await _input(teamPath));
+            : FeatureTeam(await _input(teamPath), stats: stats);
         final plan = await generatePlan(
           brief,
           store,
@@ -339,6 +352,7 @@ class FeatureCommand extends Command<void> {
         return {
           'ok': true,
           'plan': file.path,
+          'agentStats': ?stats?.report,
           'cases': plan.phases.length,
           'requiresRestart': plan.needsRestart,
           if (plan.needsRestart) 'readbackCases': plan.readback.phases.length,
@@ -469,7 +483,7 @@ class FeatureCommand extends Command<void> {
         }
         final team = teamPath == null
             ? null
-            : FeatureTeam(await _input(teamPath));
+            : FeatureTeam(await _input(teamPath), stats: stats);
         final runner = FeatureWorkflow(
           store,
           session.request,
@@ -502,6 +516,11 @@ class FeatureCommand extends Command<void> {
           'status': result['status'],
           'run': result['run'],
           'attempts': attempts.length,
+          if (stats != null)
+            'agentStats': {
+              ...stats.summary,
+              'firstPass': ?result['agentStats']?['firstPass'],
+            },
           'comparison': ?result['comparison'],
           if (result['targets'] case final Map targets)
             'targets': _shortTargets(targets, evidence?['targets']),

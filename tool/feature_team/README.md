@@ -34,6 +34,9 @@ against the evidence before looking up any image. It takes one preview
 per session in turn, prioritizing failed states within each session.
 `attachedPreviews` lists session names and image IDs in attachment order.
 With more than four writers some will have only textual evidence.
+A single session with more than four previews also prioritizes failed
+states, preserving their relative order and filling any free slots with
+the earliest remaining images.
 
 After you [save a design reference](../../docs/feature-workflow.md#reuse-design-references-across-sessions),
 the planner, builder and reviewers can receive `designMemory` and
@@ -54,3 +57,47 @@ This is a role adapter, separate from the operator that instruments an
 entire [benchmark assignment](../feature_bench/README.md). Run the offline
 adapter contract tests from the repository root with
 `python -B -m unittest discover -s tool/feature_team`.
+
+## Choose source files
+
+To give a builder a small, known set of files directly, append `--source`
+once per file to the trusted argv. For the ConverterNOW filter trial we used
+
+```json
+{
+  "builder": ["python", "D:/src/FlutterPilot/tool/feature_team/codex_adapter.py",
+              "--source", "lib/pages/initial_page.dart",
+              "--source", "lib/utils/utils_widgets.dart"]
+}
+```
+
+Choose one to four unique UTF-8 Dart files under `lib/` using forward
+slashes. Their combined size on disk must fit in 64 KiB. Links and
+traversal are refused. The adapter sends the full current contents on
+each call, including repairs, and asks the model to answer without tools.
+Only these paths can appear in the builder's proposed edits. This option
+restricts proposals at file granularity. It cannot restrict what the model
+can read or enforce method-level instructions. Send only reviewed source.
+With no `--source` option, the model can inspect the project as before.
+
+## Report token usage
+
+[`--agent-stats`](../../docs/feature-workflow.md#measure-agent-usage)
+adds `"reportUsage":true` to the adapter request. A compatible adapter
+may include a top-level `usage` alongside its normal result. For example,
+
+```json
+{"passed":true,"findings":[],"usage":{"inputTokens":1200,"cachedInputTokens":800,"outputTokens":90}}
+```
+
+The total here is 1,290 tokens. Cached input is a subset of input. Use
+nonnegative integers up to one billion per count. Omit unknown counts.
+Both input and output are required for a call to count as reported.
+FlutterPilot strips the usage object before role validation and keeps only
+valid counts. Returning the usual role result without usage still works.
+
+The Codex adapter enables JSON event streaming only for metered calls.
+It reads counts from a single `turn.completed` event and discards the
+transcript. Ambiguous, missing or invalid totals stay unreported. The
+adapter gets the actual proposal from the schema-constrained answer file.
+A model cannot add its own usage fields to that answer.

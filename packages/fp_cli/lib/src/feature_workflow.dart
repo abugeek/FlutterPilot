@@ -153,6 +153,16 @@ class FeatureWorkflow {
       'started': DateTime.now().toUtc().toIso8601String(),
     };
     void stage(String name) {
+      final stats = team?.stats;
+      if (stats != null) {
+        output['agentStats'] = {
+          ...stats.report,
+          if (implement &&
+              attempts.isNotEmpty &&
+              attempts.first.containsKey('reviews'))
+            'firstPass': attempts.first['passed'] == true,
+        };
+      }
       output['stage'] = name;
       output['elapsedMs'] = timer.elapsedMilliseconds;
       output['files'] = edits.files;
@@ -581,6 +591,8 @@ class FeatureWorkflow {
     } on TimeoutException {
       output['reason'] =
           'Timed out. Inspect the target and worktree before another action.';
+    } on EditMismatch catch (e) {
+      output['reason'] = e.message;
     } on FormatException {
       output['reason'] =
           'Invalid agent edits, reviewer reply or app evidence. Inspect the current step.';

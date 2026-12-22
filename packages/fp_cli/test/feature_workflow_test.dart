@@ -107,6 +107,249 @@ void main() {
   });
   tearDown(() => root.deleteSync(recursive: true));
 
+  group('literal builder edits', () {
+    for (final eol in ['\n', '\r\n']) {
+      test(
+        'preserves ${jsonEncode(eol)}, BOM and original bytes across hunks',
+        () {
+          final other = eol == '\n' ? '\r\n' : '\n';
+          final original = utf8.encode(
+            '\uFEFF// Café${eol}  first${eol}  second$eol',
+          );
+          source.writeAsBytesSync(original);
+          final edits = FeatureEdits(root);
+          edits.apply([
+            edit('  first${other}  second', '  third${other}  fourth'),
+            edit('fourth', 'fourth${other}  fifth'),
+          ], sourceRevision(root));
+          expect(
+            source.readAsBytesSync(),
+            utf8.encode(
+              '\uFEFF// Café${eol}  third${eol}  fourth${eol}  fifth$eol',
+            ),
+          );
+          expect(edits.rollback(), isEmpty);
+          expect(source.readAsBytesSync(), original);
+        },
+      );
+    }
+
+    test('mixed endings stay literal and failed hunks write nothing', () {
+      source.writeAsStringSync('first\r\n  private\nlast');
+      final edits = FeatureEdits(root);
+      final rev = sourceRevision(root);
+      expect(
+        () => edits.apply([
+          edit('first', 'changed'),
+          edit('changed\n  private', 'secret'),
+        ], rev),
+        throwsA(
+          isA<EditMismatch>().having(
+            (e) => e.message,
+            'reason',
+            allOf(
+              startsWith('Builder edit 2 did not match'),
+              isNot(contains('private')),
+              isNot(contains('secret')),
+            ),
+          ),
+        ),
+      );
+      expect(sourceRevision(root), rev);
+      expect(edits.files, isEmpty);
+      edits.apply([edit('first\r\n  private', 'ok')], rev);
+      expect(source.readAsStringSync(), 'ok\nlast');
+    });
+
+    test(
+      'still rejects indentation drift, duplicates, overlaps and normalized no-ops',
+      () {
+        source.writeAsStringSync('  a\r\n  a\r\nbbb\r\n');
+        final rev = sourceRevision(root);
+        for (final hunk in [
+          edit('a\n a', 'x'),
+          edit('  a\n', 'x'),
+          edit('bb', 'x'),
+          edit('bbb\n', 'bbb\r\n'),
+        ]) {
+          expect(
+            () => FeatureEdits(root).apply([hunk], rev),
+            throwsA(isA<EditMismatch>()),
+          );
+          expect(sourceRevision(root), rev);
+        }
+      },
+    );
+  });
+
+  group('metered workflow', () {
+    late FeatureTeam team;
+    setUp(() {
+      final script = File(p.join(root.path, 'adapter.dart'))
+        ..writeAsStringSync(r'''
+import 'dart:io';
+import 'dart:convert';
+Future<void> main() async {
+  final body = jsonDecode(await stdin.transform(utf8.decoder).join());
+  final attempt = body['attempt'];
+  final role = body['role'];
+  stdout.write(jsonEncode({
+    if (role == 'builder') 'edits': [
+      {'path':'lib/main.dart', 'before':attempt == 1 ? '{}' : '{1;}', 'after':'{$attempt;}'}
+    ] else ...{'passed':true,'findings':[]},
+    if (body['reportUsage'] == true && role != 'testing')
+      'usage': {'inputTokens':20,'cachedInputTokens':15,'outputTokens':5,'private':'hidden text'},
+  }));
+}
+''');
+      team = FeatureTeam({
+        for (final role in ['builder', 'design', 'testing'])
+          role: [Platform.resolvedExecutable, script.path],
+      }, stats: AgentStats());
+    });
+
+    test(
+      'captures parallel reviewers without inventing a full total',
+      () async {
+        app.ok = true;
+        final result = await FeatureWorkflow(
+          store,
+          app.request,
+          team: team,
+          apply: true,
+          implement: true,
+        ).run(plan());
+        expect(result['passed'], isTrue, reason: jsonEncode(result));
+        final stats = result['agentStats'];
+        expect(stats['firstPass'], isTrue);
+        expect(stats['calls'], 3);
+        expect(stats['reportedCalls'], 2);
+        expect(stats['totalTokens'], isNull);
+        expect(stats['inputTokens'], 40);
+        expect(stats['outputTokens'], 10);
+        expect(stats['cachedInputTokens'], 30);
+        expect((stats['byCall'] as List).map((c) => c['role']), [
+          'builder',
+          'design',
+          'testing',
+        ]);
+        expect(jsonEncode(result), isNot(contains('hidden text')));
+        expect(jsonEncode(result['attempts']), isNot(contains('inputTokens')));
+      },
+    );
+
+    test('a successful repair does not become a first pass', () async {
+      team.commands.removeWhere((r, _) => r != 'builder');
+      final result = await FeatureWorkflow(
+        store,
+        (body) {
+          app.ok = app.checks > 0;
+          return app.request(body);
+        },
+        team: team,
+        apply: true,
+        implement: true,
+      ).run(plan());
+      expect(result['passed'], isTrue, reason: jsonEncode(result));
+      final stats = result['agentStats'];
+      expect(stats['firstPass'], isFalse);
+      expect(stats['repairCalls'], 1);
+      expect(stats['totalTokens'], 50);
+      expect(stats['byCall'].last['attempt'], 2);
+      expect(stats['byCall'].last['elapsedMs'], isNonNegative);
+      expect(stats['byCall'].last['answered'], isTrue);
+    });
+
+    test('incomplete evidence never counts as a verdict', () async {
+      app.incomplete = true;
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: team,
+        apply: true,
+        implement: true,
+      ).run(plan());
+      expect(result['status'], 'incomplete');
+      expect(result['agentStats']['totalTokens'], 25);
+      expect(result['agentStats'].containsKey('firstPass'), isFalse);
+      expect(source.readAsStringSync(), 'void main() {}');
+    });
+
+    test(
+      'an unmatched edit reports its index without source or firstPass',
+      () async {
+        source.writeAsStringSync('private content');
+        final result = await FeatureWorkflow(
+          store,
+          app.request,
+          team: team,
+          apply: true,
+          implement: true,
+        ).run(plan());
+        expect(result['status'], 'incomplete');
+        expect(result['reason'], startsWith('Builder edit 1 did not match'));
+        expect(result['agentStats'].containsKey('firstPass'), isFalse);
+        expect(result['reason'], isNot(contains('private content')));
+      },
+    );
+
+    test('opt out keeps the existing request and result', () async {
+      final plain = FeatureTeam({'builder': team.commands['builder']!});
+      app.ok = true;
+      final result = await FeatureWorkflow(
+        store,
+        app.request,
+        team: plain,
+        apply: true,
+        implement: true,
+      ).run(plan());
+      expect(result['passed'], isTrue);
+      expect(result.containsKey('agentStats'), isFalse);
+    });
+
+    test(
+      'invalid counts, missing replies, and comparison candidates stay distinct',
+      () async {
+        final stats = team.stats!;
+        for (final bad in [-1, 1.5, true, 1000000001, null, '0']) {
+          await stats.measure('builder', {'phase': 'repair', 'candidate': 1}, (
+            call,
+          ) async {
+            AgentStats.readUsage(call, {'inputTokens': bad, 'outputTokens': 2});
+            return {};
+          });
+        }
+        await expectLater(
+          stats.measure(
+            'testing',
+            {},
+            (_) async => throw StateError('private content'),
+          ),
+          throwsStateError,
+        );
+        expect(stats.summary, {
+          'calls': 7,
+          'repairCalls': 0,
+          'candidateCalls': 6,
+          'reportedCalls': 0,
+        });
+        expect(stats.report['byCall'].last['answered'], isFalse);
+        expect(jsonEncode(stats.report), isNot(contains('private content')));
+        await stats.measure('planner', {}, (call) async {
+          AgentStats.readUsage(call, {
+            'inputTokens': 0,
+            'outputTokens': 0,
+            'cachedInputTokens': 2,
+          });
+          return {};
+        });
+        expect(stats.summary['reportedCalls'], 1);
+        expect(stats.summary.containsKey('cachedInputTokens'), isFalse);
+        expect(stats.summary.containsKey('totalTokens'), isFalse);
+      },
+    );
+  });
+
   group('independent repair comparison', () {
     final spec = FeaturePlan({
       ...plan().data,

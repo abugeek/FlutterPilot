@@ -281,6 +281,28 @@ Map<String, String> sourceRevision(Directory root) {
 bool sameSources(Map<String, String> a, Map<String, String> b) =>
     a.length == b.length && a.keys.every((k) => a[k] == b[k]);
 
+/// Safe to show in the run report. Never include the proposed or current
+/// file contents (or an unvalidated path) in diagnostics.
+class EditMismatch extends FormatException {
+  EditMismatch(int index, String description)
+    : super('Builder edit $index $description');
+}
+
+// Match LF-based model output against CRLF checkouts and vice versa. Never
+// normalize other whitespace or guess a convention for mixed line endings.
+String? _lineEnding(String content) {
+  if (!content.contains('\n')) return null;
+  if (!content.contains('\r')) return '\n';
+  final rest = content.replaceAll('\r\n', '');
+  return rest.contains('\r') || rest.contains('\n') ? null : '\r\n';
+}
+
+String _adaptLines(String value, String? ending) {
+  if (ending == null || !value.contains('\n')) return value;
+  final lf = value.replaceAll('\r\n', '\n');
+  return ending == '\n' ? lf : lf.replaceAll('\n', '\r\n');
+}
+
 /// Compare-and-replace edits in existing app directories. All hunks are
 /// checked before a write. A failed verification restores only our own bytes.
 class FeatureEdits {
@@ -302,7 +324,8 @@ class FeatureEdits {
     }
     final staged = <String, String>{};
     final originals = <String, List<int>?>{};
-    for (final item in raw) {
+    final endings = <String, String?>{};
+    for (final (index, item) in raw.indexed) {
       if (item is! FeatureJson ||
           item.length != 3 ||
           !item.containsKey('before') ||
@@ -343,28 +366,53 @@ class FeatureEdits {
         }
         staged[name] = after;
       } else {
-        if (before is! String ||
-            before.trim().isEmpty ||
-            before == after ||
-            !content.contains(before) ||
-            content.indexOf(before) != content.lastIndexOf(before)) {
-          throw const FormatException(
-            'Each before string must match exactly once and change the source.',
+        if (before is! String || before.trim().isEmpty) {
+          throw EditMismatch(index + 1, 'needs a nonempty before string.');
+        }
+        final ending = endings.putIfAbsent(name, () => _lineEnding(content));
+        final anchor = _adaptLines(before, ending);
+        final replacement = _adaptLines(after, ending);
+        final first = content.indexOf(anchor);
+        if (first == -1) {
+          throw EditMismatch(
+            index + 1,
+            'did not match. Reread the current source and check indentation and earlier edits.',
           );
         }
-        staged[name] = content.replaceFirst(before, after);
+        if (first != content.lastIndexOf(anchor)) {
+          throw EditMismatch(
+            index + 1,
+            'matched more than once. Include more surrounding context.',
+          );
+        }
+        if (anchor == replacement) {
+          throw EditMismatch(index + 1, 'would leave the source unchanged.');
+        }
+        staged[name] = content.replaceRange(
+          first,
+          first + anchor.length,
+          replacement,
+        );
       }
     }
+    final outputs = <String, List<int>>{};
     for (final entry in staged.entries) {
+      // utf8.decode consumes a leading byte order mark. Keep it on write.
+      final original = originals[entry.key];
+      final bytes = utf8.encode(switch (original) {
+        [0xef, 0xbb, 0xbf, ...] => '\uFEFF${entry.value}',
+        _ => entry.value,
+      });
+      outputs[entry.key] = bytes;
       if (entry.value.trim().isEmpty ||
-          utf8.encode(entry.value).length > 1024 * 1024 ||
-          expected[entry.key] == _digest(utf8.encode(entry.value))) {
+          bytes.length > 1024 * 1024 ||
+          expected[entry.key] == _digest(bytes)) {
         throw const FormatException('Empty, unchanged or oversized output.');
       }
     }
-    for (final entry in staged.entries) {
+    for (final entry in outputs.entries) {
       final file = checkedFile(root, entry.key, source: true);
-      final bytes = utf8.encode(entry.value);
+      final bytes = entry.value;
       if (file.existsSync()) {
         if (_digest(file.readAsBytesSync()) != expected[entry.key]) {
           throw StateError('Source changed before write.');

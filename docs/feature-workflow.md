@@ -756,10 +756,45 @@ Use only trusted programs and an isolated app checkout. The optional
   input and 512 KiB output.
 * Reviewers return `{"passed":false,"findings":["Name field clips at 390 dp"]}`.
   A builder returns `{"edits":[{"path":"lib/profile.dart","before":"...","after":"..."}]}`.
-  Each of 1–24 literal replacements must match once. Use `null` for the
+  Each of 1–24 literal replacements must match exactly once, including
+  indentation. For a file with consistent LF or CRLF endings, the workflow
+  adapts line breaks in both strings to match the file. Mixed endings require
+  literal matches. A mismatch identifies the edit number without quoting
+  source. Staging checks every edit before the first write. Use `null` for the
   previous content of a new file in an existing lib directory. Link traversal,
   paths outside lib, .g.dart and .freezed.dart files are rejected. Hot reload
   cannot apply native, asset or startup changes. Rebuild those separately.
+
+## Measure agent usage
+
+Add `--agent-stats` with `--team`. For a single attempt on a disposable
+checkout, start a writer session, open the starting screen and run
+
+```sh
+fp feature run plan.json --team /trusted/team.json --implement --apply --repairs 0 --agent-stats --json
+```
+
+The compact `agentStats` object counts adapter `calls`, sequential builder
+`repairCalls` and `reportedCalls` with usable token data. Independent
+alternatives have their own `candidateCalls` count. With `--implement`,
+`firstPass` records the first completed verdict across the selected runtime
+checks, local commands and reviewers. A later repair cannot change it.
+A first attempt interrupted before a verdict omits this field. Track those
+runs separately when comparing workflows.
+
+The run report adds `byCall` with each role, elapsed milliseconds, whether
+it returned a valid reply and, when available, attempt and usage. Reviewers
+can overlap. Use the run's `elapsedMs` for overall time. `inputTokens` and
+`outputTokens` cover reporting calls only. `cachedInputTokens` is included
+in input and shown when each reporting call supplied it. `totalTokens`
+appears only with at least one call and complete coverage. Counts come
+from the adapters. They do not include a parent agent's conversation.
+
+For planning, use `fp feature plan brief.json --team /trusted/team.json
+--out plan.json --agent-stats --json`. The CLI reports usage separately
+from the plan. Prewritten criteria run locally and use zero adapter calls.
+See the [adapter protocol](../tool/feature_team/README.md#report-token-usage)
+and [measured Android examples](feature-pilot-results.md#live-agent-trials-on-android).
 
 ## Compare independent repairs
 
