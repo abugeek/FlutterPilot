@@ -50,34 +50,49 @@ mixin _VerificationToolsMixin
         },
       ),
       callback: (params, extra) async {
-        final criteria = (params['criteria'] as List?)
-            ?.map((c) => '$c'.trim())
-            .where((c) => c.isNotEmpty)
-            .toList();
+        // Validate the entire plan before loading a scenario, replacing a
+        // verification or clearing any evidence in _selectCriterion.
+        final criteria = params['criteria'] as List?;
+        final asserts = params['asserts'] as List?;
+        final single = params['assert'] as Map<String, dynamic>?;
+        if (criteria != null && params['criterion'] != null) {
+          return _verifyError('Pass criteria or criterion separately.');
+        }
+        if (single != null && params['criterion'] == null) {
+          return _verifyError('assert needs a criterion.');
+        }
+        if (asserts != null &&
+            (criteria == null || asserts.length != criteria.length)) {
+          return _verifyError(
+            'Pass one entry in asserts per item in criteria.',
+          );
+        }
+        if (criteria != null &&
+            criteria.any((c) => c is! String || c.trim().isEmpty)) {
+          return _verifyError('Each criterion must be a non-empty string.');
+        }
+        final checks = <Map<String, dynamic>>[];
+        final raw = asserts ?? [?single];
+        for (final (i, check) in raw.indexed) {
+          final path = asserts == null ? 'assert' : 'asserts[$i]';
+          final checked = _inlineAssertion(check, path);
+          if (checked.problem != null) return _verifyError(checked.problem!);
+          checks.add(checked.args);
+        }
         if (criteria != null) {
           final startResult = await _startVerification(
             params['feature']?.toString() ?? 'Feature',
-            criteria,
+            [for (final c in criteria) (c as String).trim()],
             params['scenario']?.toString(),
             extra,
           );
-          if (startResult.isError) return startResult;
-          final v = _verification;
-          final asserts = params['asserts'] as List?;
-          if (v != null && asserts != null && asserts.isNotEmpty) {
-            final assertTool = _toolCallbacks['assert_widget'];
-            for (var i = 0; i < asserts.length && i < v.criteria.length; i++) {
-              await _selectCriterion(v, i + 1, extra);
-              final check = asserts[i];
-              if (check is Map<String, dynamic> && assertTool != null) {
-                await assertTool(check, extra);
-              }
-            }
-            if (params['finish'] != false) {
-              return _finishVerification(v, extra);
-            }
+          if (startResult.isError || checks.isEmpty) return startResult;
+          final v = _verification!;
+          for (final (i, check) in checks.indexed) {
+            await _selectCriterion(v, i + 1, extra);
+            await _runInlineAssertion(v, check, extra);
           }
-          return startResult;
+          if (params['finish'] != false) return _finishVerification(v, extra);
         }
         final v = _verification;
         if (v == null) {
@@ -91,25 +106,15 @@ mixin _VerificationToolsMixin
             return _verifyError('criterion is 1–${v.criteria.length}.');
           }
           final selectRes = await _selectCriterion(v, n, extra);
-          final singleAssert = params['assert'];
-          if (singleAssert is Map<String, dynamic>) {
-            final assertTool = _toolCallbacks['assert_widget'];
-            if (assertTool != null) {
-              final assertRes = await assertTool(singleAssert, extra);
-              final text = assertRes.content
-                  .whereType<TextContent>()
-                  .map((c) => c.text)
-                  .join('\n');
-              final selText = selectRes.content
-                  .whereType<TextContent>()
-                  .map((c) => c.text)
-                  .join('\n');
-              return CallToolResult(
-                content: [TextContent(text: '$selText\nAssert: $text')],
-              );
-            }
-          }
-          return selectRes;
+          if (single == null) return selectRes;
+          final result = await _runInlineAssertion(v, checks.single, extra);
+          return CallToolResult(
+            isError: result.failed,
+            content: [
+              ...selectRes.content,
+              TextContent(text: 'Assert: ${result.text}'),
+            ],
+          );
         }
         if (params['finish'] == true) return _finishVerification(v, extra);
         return CallToolResult(
@@ -126,6 +131,73 @@ mixin _VerificationToolsMixin
         );
       },
     );
+  }
+
+  /// Reuse assert_widget's argument gate. Its arguments are optional in
+  /// isolation, but each criterion must specify one unambiguous check.
+  ({Map<String, dynamic> args, String? problem}) _inlineAssertion(
+    Map<String, dynamic> check,
+    String path, {
+    bool allowBatch = true,
+  }) {
+    final (args: args, problem: problem) = _toolArgGates['assert_widget']!(
+      check,
+    );
+    if (problem != null) return (args: args, problem: '$path: $problem');
+    final batch = args['asserts'];
+    if (allowBatch && args.length == 1 && batch is List && batch.isNotEmpty) {
+      final items = <Map<String, dynamic>>[];
+      for (final (i, item) in batch.indexed) {
+        final child = _inlineAssertion(
+          item,
+          '$path.asserts[$i]',
+          allowBatch: false,
+        );
+        if (child.problem != null) return child;
+        items.add(child.args);
+      }
+      return (args: {'asserts': items}, problem: null);
+    }
+    bool nonEmpty(Object? value) => value is String && value.trim().isNotEmpty;
+    final valid =
+        (nonEmpty(args['text']) &&
+            args.keys.every(const {'text', 'exact'}.contains)) ||
+        (nonEmpty(args['type']) &&
+            args['count'] is int &&
+            args['count'] >= 0 &&
+            args.length == 2) ||
+        (nonEmpty(args['key'] ?? args['target']) &&
+            args.length == (args.containsKey('enabled') ? 2 : 1));
+    return (
+      args: args,
+      problem: valid
+          ? null
+          : '$path needs text, key (optionally with enabled), or type with count.',
+    );
+  }
+
+  /// Nested callbacks bypass the top-level MCP handler that normally records
+  /// evidence. Attribute this check to the criterion we just selected.
+  Future<({String text, bool failed})> _runInlineAssertion(
+    Verification v,
+    Map<String, dynamic> args,
+    RequestHandlerExtra extra,
+  ) async {
+    final result = await _toolCallbacks['assert_widget']!(args, extra);
+    final text = result.content
+        .whereType<TextContent>()
+        .map((c) => c.text)
+        .join('\n');
+    final failed =
+        result.isError || result.structuredContent?['passed'] == false;
+    v.record(
+      'assert_widget',
+      args,
+      text,
+      isError: failed,
+      structured: result.structuredContent,
+    );
+    return (text: text, failed: failed);
   }
 
   /// A refusal before a verdict exists (no running verification, bad
@@ -175,10 +247,13 @@ mixin _VerificationToolsMixin
         .toLowerCase()
         .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
         .replaceAll(RegExp(r'^_+|_+$'), '');
-    _reportDir = Directory(
-      '$root/flutterpilot/reports/'
+    // Two retries (or two agents) can finish the same feature in one minute.
+    // Reserve a distinct directory before writing any screenshot.
+    final reports = Directory('$root/flutterpilot/reports')
+      ..createSync(recursive: true);
+    _reportDir = reports.createTempSync(
       '${slug.isEmpty ? 'feature' : slug}-${started.year}${two(started.month)}'
-      '${two(started.day)}-${two(started.hour)}${two(started.minute)}',
+      '${two(started.day)}-${two(started.hour)}${two(started.minute)}-',
     );
     // The requests each criterion makes come from dart:io's profile.
     await _enableHttpProfiling(const {});
@@ -294,7 +369,6 @@ mixin _VerificationToolsMixin
     final current = v.current;
     if (current != null) await _closeCriterion(current, extra);
     v.current = null;
-    _verification = null;
     final dir = _reportDir!..createSync(recursive: true);
     final context = await _deviceContextForParameters(const {});
     final report = File('${dir.path}/report.md')
@@ -306,6 +380,7 @@ mixin _VerificationToolsMixin
         ),
       );
     final result = verifyFeatureResult(v, report.path);
+    if (identical(v, _verification)) _verification = null;
     return CallToolResult(
       content: [TextContent(text: result.text)],
       structuredContent: result.structured,

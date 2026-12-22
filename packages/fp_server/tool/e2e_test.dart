@@ -464,6 +464,20 @@ Future<void> main(List<String> args) async {
         4096,
       );
 
+      // The very first frame has nothing to compare with. It cannot prove
+      // visual correctness, even if the capture itself succeeded.
+      await check(
+        'first previous-frame comparison only creates a baseline',
+        'compare_screenshot',
+        {'comparePrevious': true},
+        ['Initial baseline captured'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['PASSED'],
+      );
+
       // Performance budgets (ROADMAP §10): the median of 5 calls after 2
       // untimed ones, as the client sees it. Exact on a local macOS run; CI runners and other
       // devices get 3× + 100 ms (an Android emulator's trivial read took
@@ -2064,6 +2078,64 @@ Future<void> main(List<String> args) async {
       print(
         '${ok ? '✅' : '❌'} the report and its screenshots are written'
         '${ok ? '' : '\n   ${report?.readAsStringSync()}'}',
+      );
+    }
+
+    if (!zeroCode) {
+      await check(
+        'inline checks count both successful and failed assertions',
+        'verify_feature',
+        {
+          'feature': 'Inline evidence',
+          'criteria': ['Send is visible', 'Missing sentinel is visible'],
+          'asserts': [
+            {'key': 'Send'},
+            {'text': 'fp_missing_sentinel', 'exact': true},
+          ],
+        },
+        ['FAILED: 1 of 2 criteria passed, 1 failed'],
+      );
+      await check('start evidence test', 'verify_feature', {
+        'feature': 'Evidence types',
+        'criteria': ['Failed check', 'Setup only'],
+      });
+      await check(
+        'a failed inline check surfaces its error',
+        'verify_feature',
+        {
+          'criterion': 1,
+          'assert': {'text': 'fp_missing_sentinel', 'exact': true},
+        },
+        ['ASSERTION FAILED'],
+        true,
+      );
+      await check('pass after failed check', 'assert_widget', {'key': 'Send'});
+      await check(
+        'reject malformed inline plan before replacing evidence',
+        'verify_feature',
+        {
+          'feature': 'Invalid replacement',
+          'criteria': ['A', 'B'],
+          'asserts': [
+            {'key': 'Send'},
+          ],
+        },
+        [],
+        true,
+      );
+      await check('select setup only', 'verify_feature', {'criterion': 2});
+      await check('pump a frame', 'wait_for', {'frames': 1});
+      await check('save a baseline', 'compare_screenshot', {
+        'name': 'setup_only',
+        'save': true,
+      });
+      await check(
+        'a failed check sticks and setup alone proves nothing',
+        'verify_feature',
+        {'finish': true},
+        [
+          'Evidence types: FAILED: 0 of 2 criteria passed, 1 failed, 1 not verified',
+        ],
       );
     }
 

@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42398 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 42450 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -420,7 +420,7 @@ Visual diff with changed bounds against a baseline or previous frame.
 |---|---|---:|---|
 | `name` | string | no | Baseline name. |
 | `key` | string | no | Crop to widget. |
-| `comparePrevious` | boolean | no | Compare against previous frame. |
+| `comparePrevious` | boolean | no | Compare to the previous frame. The first call without one only captures a baseline. |
 | `save` | boolean | no | Save current screen as baseline. |
 | `threshold` | number | no | Allowed diff % before failing (default 1.0). |
 | `scale` | number | no | 0.2–1.0 (default 0.5). |

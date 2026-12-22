@@ -676,7 +676,8 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           'name': JsonSchema.string(description: 'Baseline name.'),
           'key': JsonSchema.string(description: 'Crop to widget.'),
           'comparePrevious': JsonSchema.boolean(
-            description: 'Compare against previous frame.',
+            description:
+                'Compare to the previous frame. The first call without one only captures a baseline.',
           ),
           'save': JsonSchema.boolean(
             description: 'Save current screen as baseline.',
@@ -778,14 +779,11 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
             content: [
               TextContent(
                 text:
-                    'Visual comparison PASSED — diff: 0.00% (initial frame captured as previous baseline)',
+                    'Visual comparison skipped. Initial baseline captured. '
+                    'Call compare_screenshot(comparePrevious: true) again to compare.',
               ),
             ],
-            structuredContent: {
-              'passed': true,
-              'diffPercent': 0.0,
-              'diffPixels': 0,
-            },
+            structuredContent: {'baselineCaptured': true},
           );
         }
         final baseline = namedBaseline ?? previous!;
