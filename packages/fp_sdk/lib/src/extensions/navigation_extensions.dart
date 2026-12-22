@@ -206,7 +206,10 @@ extension _NavigationExtensions on FlutterPilot {
       final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
       Duration pollInterval = const Duration(milliseconds: 50);
       while (DateTime.now().isBefore(deadline)) {
-        final element = PilotWidgetInspector.findElement(key);
+        final element = _WidgetExtensions._findTarget(
+          key,
+          parameters['visibility'] ?? 'visible',
+        );
         if (element != null) {
           TestRecorder.add('waitFor', element: element);
           return ServiceExtensionResponse.result(

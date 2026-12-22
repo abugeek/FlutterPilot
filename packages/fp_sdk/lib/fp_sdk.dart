@@ -6,20 +6,30 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
-import 'package:flutter/cupertino.dart' show CupertinoButton;
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoButton,
+        CupertinoCheckbox,
+        CupertinoSlider,
+        CupertinoSwitch,
+        CupertinoTextField;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart'
     show
         BackButton,
         ButtonStyleButton,
         Checkbox,
+        CheckboxListTile,
         CloseButton,
         DrawerButton,
         EndDrawerButton,
         IconButton,
+        ListTile,
+        RangeSlider,
         RefreshIndicatorState,
         Slider,
         Switch,
+        SwitchListTile,
         TextField,
         TextFormField;
 import 'package:flutter/rendering.dart';
@@ -92,6 +102,32 @@ part 'src/extensions/navigation_extensions.dart';
 part 'src/extensions/state_extensions.dart';
 part 'src/extensions/diagnostics_extensions.dart';
 part 'src/extensions/recording_extensions.dart';
+
+/// Per-request, mutually exclusive stage durations. No selectors, field values
+/// or screen content, and no watch or timing map unless requested.
+class _ActionTrace {
+  static _ActionTrace? start(Map<String, String> p, String first) =>
+      p['trace'] == 'true' ? _ActionTrace(first) : null;
+  _ActionTrace(this._stage);
+  final _clock = Stopwatch()..start();
+  final _durations = <String, int>{};
+  String? _stage;
+  int _last = 0;
+
+  void stage(String? next) {
+    final now = _clock.elapsedMicroseconds;
+    if (_stage case final key?) {
+      _durations[key] = (_durations[key] ?? 0) + now - _last;
+    }
+    _last = now;
+    _stage = next;
+  }
+
+  Map<String, int> finish() {
+    stage(null);
+    return _durations;
+  }
+}
 
 /// Shadows `dart:developer`'s registerExtension for every ext.flutterpilot.*
 /// handler in this library: each call first makes sure the screen is fresh.
@@ -232,7 +268,7 @@ class FlutterPilot {
   /// The contract with the FlutterPilot server, as a number both carry (see
   /// the server's sdk_protocol.dart): raised together whenever the server
   /// starts relying on something new here.
-  static const protocol = 3;
+  static const protocol = 4;
 
   /// Set by the app to describe work in progress that should survive (or not)
   /// navigation: `() => 'cart: 3 items, customer Acme'`, null when there is
@@ -398,7 +434,6 @@ class FlutterPilot {
       'focusedElement': focusedInfo,
       'performance': {
         'fps': _lastFps,
-        'effectiveFps': frameProfile['effectiveFps'] ?? _lastFps,
         'frameCount': _frameCount,
         'jankPercentage': jankPct,
         'jankSampleCount': frameProfile['sampleCount'] ?? 0,
@@ -570,6 +605,10 @@ class FlutterPilot {
 
   static double? _lastKeyboardTop;
   static final _keyboardChange = Stopwatch();
+
+  static bool get _keyboardStable =>
+      SoftKeyboard.topY == _lastKeyboardTop &&
+      (!_keyboardChange.isRunning || _keyboardChange.elapsedMilliseconds >= 64);
 
   static Future<bool> _waitForScreenSettled({
     Duration timeout = const Duration(seconds: 2),
@@ -785,6 +824,8 @@ class FlutterPilot {
   /// Call this during teardown or hot-restart cleanup to prevent
   /// stale frame callbacks from accumulating.
   static void dispose() {
+    TestRecorder.dispose();
+    FrameBudgetProfiler.clear();
     _fpsCounterRunning = false;
     _frameCount = 0;
     _lastFps = 0;
@@ -1149,7 +1190,12 @@ class FlutterPilot {
   }
 
   static Future<({Uint8List bytes, List<Map<String, dynamic>> marks})?>
-  _captureScreenshotData({double scale = 1.0, bool labeled = false}) async {
+  _captureScreenshotData({
+    double scale = 1.0,
+    bool labeled = false,
+    _ActionTrace? trace,
+  }) async {
+    trace?.stage('capture');
     try {
       final basePixelRatio =
           WidgetsBinding
@@ -1176,6 +1222,7 @@ class FlutterPilot {
         marks = List.of(SetOfMark.activeMarks);
       }
       if (image != null) {
+        trace?.stage('encode');
         final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
         image.dispose();
         final bytes = byteData?.buffer.asUint8List();

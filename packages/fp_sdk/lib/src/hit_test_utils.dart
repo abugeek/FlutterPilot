@@ -5,6 +5,54 @@ import 'soft_keyboard.dart';
 
 /// Utilities for verifying widget hittability and occlusion.
 class HitTestUtils {
+  static bool _hidden(RenderObject node) =>
+      (node is RenderOpacity && node.opacity == 0) ||
+      (node is RenderAnimatedOpacity && node.opacity.value == 0) ||
+      (node is RenderOffstage && node.offstage);
+
+  /// Geometry, paint clips and opacity, independent of whether a label
+  /// receives taps. A partly visible widget can be viewed but its centre may
+  /// still be unreachable. Flutter only exposes *approximate* paint clips.
+  static bool isElementVisible(Element element) {
+    final box = element.renderObject;
+    if (box is! RenderBox ||
+        !box.attached ||
+        !box.hasSize ||
+        box.size.isEmpty) {
+      return false;
+    }
+    final view =
+        element.findAncestorWidgetOfExactType<View>()?.view ??
+        WidgetsBinding.instance.platformDispatcher.implicitView;
+    if (view == null) return false;
+    final size = view.physicalSize / view.devicePixelRatio;
+    final screen = Rect.fromLTRB(
+      0,
+      0,
+      size.width,
+      SoftKeyboard.top(view) ?? size.height,
+    );
+    var visible = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    ).intersect(screen);
+    if (!visible.isFinite || visible.isEmpty) return false;
+    RenderObject child = box;
+    while (true) {
+      if (_hidden(child)) return false;
+      final parent = child.parent;
+      if (parent == null) return true;
+      final clip = parent.describeApproximatePaintClip(child);
+      if (clip != null && clip.isFinite) {
+        visible = visible.intersect(
+          MatrixUtils.transformRect(parent.getTransformTo(null), clip),
+        );
+        if (!visible.isFinite || visible.isEmpty) return false;
+      }
+      child = parent;
+    }
+  }
+
   /// Checks if the [element] can receive pointer events.
   ///
   /// Performs a hit test at the center of the element and checks whether its
@@ -53,6 +101,14 @@ class HitTestUtils {
 
       for (final entry in result.path) {
         if (entry.target == renderObject) {
+          // Opacity(0) can still receive pointer events.
+          for (
+            RenderObject? node = renderObject;
+            node != null;
+            node = node.parent
+          ) {
+            if (_hidden(node)) return false;
+          }
           return true;
         }
       }

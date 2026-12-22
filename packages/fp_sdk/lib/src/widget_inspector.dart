@@ -3,7 +3,6 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'ai_overlay_manager.dart';
 import 'form_inspector.dart';
 import 'hit_test_utils.dart';
-import 'soft_keyboard.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
 
@@ -266,7 +265,12 @@ class PilotWidgetInspector {
 
   /// With [partial] false, text only matches whole: a lazy list being
   /// searched for "Item 3" must not stop at "Item 399".
-  static Element? findElement(String query, {bool partial = true}) {
+  static Element? findElement(
+    String query, {
+    bool partial = true,
+    bool Function(Element)? accept,
+    bool unique = false,
+  }) {
     lastMatchPartial = false;
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
@@ -282,21 +286,35 @@ class PilotWidgetInspector {
           .where((p) => p.isNotEmpty)
           .toList();
       Element? currentScope = root;
-      for (final part in parts) {
+      for (final (index, part) in parts.indexed) {
         if (currentScope == null) return null;
-        currentScope = _findSingleElementUnder(currentScope, part, partial);
+        currentScope = _findSingleElementUnder(
+          currentScope,
+          part,
+          partial,
+          accept: index == parts.length - 1 ? accept : null,
+          unique: unique,
+        );
       }
       return currentScope;
     }
 
-    return _findSingleElementUnder(root, cleanQuery, partial);
+    return _findSingleElementUnder(
+      root,
+      cleanQuery,
+      partial,
+      accept: accept,
+      unique: unique,
+    );
   }
 
   static Element? _findSingleElementUnder(
     Element root,
     String query,
-    bool partial,
-  ) {
+    bool partial, {
+    bool Function(Element)? accept,
+    required bool unique,
+  }) {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
 
@@ -348,7 +366,13 @@ class PilotWidgetInspector {
 
       // Visible (hittable) elements win ties, so a widget on the route or
       // dialog underneath never beats the one the user actually sees.
+      // Filter matched candidates, never entire subtrees. A hidden duplicate
+      // must not mask a visible match elsewhere in the list.
+      bool? accepted;
+      bool allowed() =>
+          targetIndex != null || (accepted ??= accept?.call(element) ?? true);
       void consider(int priority) {
+        if (!allowed()) return;
         final effective = priority + (isHittable() ? 5 : 0);
         if (effective > bestPriority) {
           bestMatch = element;
@@ -371,16 +395,11 @@ class PilotWidgetInspector {
             (cleanKey != null && cleanKey == queryToSearch);
         final idMatches = id != null && id == queryToSearch;
 
-        if (keyMatches || idMatches) {
-          final priority = (keyMatches ? 100 : 98) + (isHittable() ? 5 : 0);
-          if (priority > bestPriority) {
-            bestMatch = element;
-            bestPriority = priority;
-            matches.add(element);
-            if (targetIndex == null && isHittable()) {
-              foundExact = true;
-              return;
-            }
+        if ((keyMatches || idMatches) && allowed()) {
+          consider(keyMatches ? 100 : 98);
+          if (!unique && targetIndex == null && isHittable()) {
+            foundExact = true;
+            return;
           }
         }
       }
@@ -389,7 +408,7 @@ class PilotWidgetInspector {
       // ElevatedButton['Sign In']): the exact value beats a substring even
       // when the substring match is the visible one (+5).
       if (typeTarget != null &&
-          (targetIndex != null || bestPriority < 96 + 5)) {
+          (targetIndex != null || unique || bestPriority < 96 + 5)) {
         if (_isMatchingType(typeName, typeTarget)) {
           if (valueTarget == null || valueTarget.isEmpty) {
             consider(90);
@@ -448,7 +467,7 @@ class PilotWidgetInspector {
       // By type name as well: an app built on the separate material_ui /
       // cupertino_ui packages has its own TextField class, which `is` from
       // flutter/material does not match.
-      if ((targetIndex != null || bestPriority < 75 + 5) &&
+      if ((targetIndex != null || unique || bestPriority < 75 + 5) &&
           (widget is TextField ||
               widget is CupertinoTextField ||
               typeName == 'TextField' ||
@@ -490,6 +509,7 @@ class PilotWidgetInspector {
           }
         } else if (partial &&
             widget is EditableText &&
+            !widget.obscureText &&
             (targetIndex != null || bestPriority < 60 + 5)) {
           if (widget.controller.text.toLowerCase().contains(
             queryToSearch.toLowerCase(),
@@ -546,7 +566,8 @@ class PilotWidgetInspector {
 
     if (targetIndex != null) {
       if (targetIndex >= 0 && targetIndex < matches.length) {
-        return matches[targetIndex];
+        final selected = matches[targetIndex];
+        return accept == null || accept(selected) ? selected : null;
       }
       return null;
     }
@@ -561,6 +582,11 @@ class PilotWidgetInspector {
         ? bestPriority - 5
         : bestPriority;
     lastAmbiguity = null;
+    if (unique && bestElements.toSet().length > 1) {
+      lastAmbiguity =
+          '"$cleanQuery" matches multiple widgets. Use a unique key.';
+      return null;
+    }
     final substringOnly = raw == 90 || raw == 69 || raw == 60 || raw == 50;
     final bestTexts = substringOnly
         ? {for (final e in bestElements) _labelOf(e)}
@@ -668,7 +694,11 @@ class PilotWidgetInspector {
 
   /// Text assertions include field values (also used by SelectableText).
   /// Keep them separate from action selectors and never match a secret.
-  static bool hasVisibleText(String expected, {required bool exact}) {
+  static bool hasVisibleText(
+    String expected, {
+    required bool exact,
+    bool Function(Element) accept = HitTestUtils.isElementVisible,
+  }) {
     var found = false;
     void visit(Element element) {
       if (found) return;
@@ -680,7 +710,7 @@ class PilotWidgetInspector {
       };
       if (text != null &&
           (exact ? text == expected : text.contains(expected)) &&
-          !SoftKeyboard.covers(element)) {
+          accept(element)) {
         found = true;
         return;
       }
@@ -1577,6 +1607,30 @@ class PilotWidgetInspector {
     } catch (_) {
       return null;
     }
+  }
+
+  /// A control or one of its labels. Enabled state is checked separately.
+  static bool isActionTarget(Element element) {
+    bool handles(Element e) {
+      final w = e.widget;
+      if (w is ListTile) return w.onTap != null || w.onLongPress != null;
+      return _isNamedControl(e) ||
+          w is EditableText ||
+          w is TextField ||
+          w is TextFormField ||
+          w is CupertinoTextField ||
+          (w is GestureDetector && !_isDragOnly(w)) ||
+          (w is InkResponse && w.onTap != null) ||
+          (w is Semantics && w.properties.onTap != null);
+    }
+
+    if (handles(element)) return true;
+    var found = false;
+    element.visitAncestorElements((ancestor) {
+      found = handles(ancestor);
+      return !found && ancestor.widget is! Navigator;
+    });
+    return found;
   }
 
   /// Widgets that actually receive taps/text/drags.
