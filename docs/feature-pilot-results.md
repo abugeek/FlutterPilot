@@ -1138,3 +1138,54 @@ We restored both original app files and verified a hot restart with no
 uncaught errors. These trials establish a narrow correction path for
 existing widgets with stable source locations. They do not evaluate
 new screen composition or general visual quality.
+
+## Grouping on new guide screens
+
+We added a temporary three-section guide to two Android debug apps. Each
+opened from a new help button. Notive `8423e8d` used a Column per pair in
+its Notes guide. ConverterNOW `0b5da2b` used one flat Column in Conversion
+tips with its own Material library. Both ran on a Pixel 10a emulator
+(API 37, 411 × 923 dp). We used the apps' own themes and tested at the
+normal scale and 2×. The guide designs and defects were introduced for
+this trial. The original home screens produced no `sectionSpacing` hint.
+
+### What the checks caught
+
+| Draft | Observed outcome in both apps |
+| --- | --- |
+| No keys, 16 dp inside pairs, 8 dp between sections | The ordinary design audit identified the second heading and measured the reversed gaps at both scales. A feature run passed with an advisory. Adding `"failOn":["sectionSpacing"]` failed it. |
+| Uniform 8 dp gaps everywhere | Both the automatic hint and the keyed rule flagged the ambiguous boundary at the normal scale. |
+| Reversed gaps plus a body-style second heading, a centered second paragraph and an accent-colored third paragraph | The title and three heading assertions passed. `sectionStack` failed at both sizes and matched `title2` to `body1`. The same result identified the other affected positions. |
+| 8 dp inside pairs and 24 dp between sections, with consistent styles and aligned starts | Both sizes passed the rule. The existing theme colors still produced `outsideScheme` advisories. |
+
+The [sample plan](fixtures/section-stack.json) targets the Notive guide
+when open. See [the section rule](feature-workflow.md#check-heading-and-paragraph-groups)
+for inference limits and design choices.
+
+For the mixed failures we ran `fp feature run` with one repair slot per
+app. A scripted builder checked the request for the measured gaps and
+secondary findings before returning a prepared edit. Each run used one
+builder call and two verification attempts. We compared the repaired
+source bytes with the intended versions, restored the original files
+and confirmed clean hot restarts. This demonstrates the information
+available to a builder. It does not measure a model's ability to design
+or repair a screen.
+
+### Cost of the explicit rule
+
+On the corrected ConverterNOW guide, we alternated a design audit with
+and without `sectionStack`. We used the same warm named session at the
+normal scale, with no previews. Both paths ran automatic discovery where
+applicable. After two warm-up pairs we measured 12 pairs, alternating
+which ran first. Each check took one call to `audit_screen_health`.
+
+| Mode | Median tool time | Median CLI round trip (range) | CLI JSON bytes |
+| --- | ---: | ---: | ---: |
+| Design audit | 145.5 ms | 171 ms (141–198) | 1,472 |
+| With the explicit rule | 156.5 ms | 180.5 ms (156–215) | 1,797 |
+
+The observed median difference was 9.5 ms and the response grew by 325
+bytes. Other tests were running on the host and the timing ranges overlap.
+The comparison does not isolate automatic discovery overhead or estimate
+model token use. The full all-platform MCP tool list grew by 26 bytes
+(42,512 to 42,538), with 67 tool names unchanged.

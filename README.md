@@ -36,6 +36,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Check the app and MCP setup | `fp doctor` |
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
 | Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
+| Check a new screen’s headings, text alignment and section spacing | [Section checks](docs/feature-workflow.md#check-heading-and-paragraph-groups) · [Android trial](docs/feature-pilot-results.md#grouping-on-new-guide-screens) |
 | Find spare grid space, misaligned icons and weak list headings | [Visual checks](docs/feature-workflow.md#check-grid-spacing-and-alignment) and [Android results](docs/android-field-trials.md#choosing-between-grid-repairs) |
 | Match a new feature to nearby screens before editing | [Find local components and style examples](docs/feature-workflow.md#find-local-design-examples) · [Held-out views and Android measurements](docs/feature-pilot-results.md#learning-from-nearby-screens) |
 | Reuse measured project styles across screens and agent sessions | [Save and recall design references](docs/feature-workflow.md#reuse-design-references-across-sessions) |

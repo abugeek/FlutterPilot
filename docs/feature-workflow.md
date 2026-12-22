@@ -652,6 +652,67 @@ percentages. It skips complex controls and groups covered by a declared
 rule. Absence of a hint cannot prove that a group was measured.
 See the [two-app trials](feature-pilot-results.md#two-independent-summary-features).
 
+### Check heading and paragraph groups
+
+On a new screen, check that a heading is closer to its own text than to
+the preceding paragraph. Even a layout that uses only 8 dp gaps can
+make section boundaries hard to follow.
+
+Run `audit_screen_health(designQuality: true, preview: true)` in a debug
+build. A `sectionSpacing` hint shows the first ambiguous boundary in a
+group, with the measured space above the heading and the two nearby
+heading-to-body gaps. Check the screenshot for intentional grouping.
+The hint is advisory unless you add `"failOn":["sectionSpacing"]` to
+`visual`. For guaranteed coverage of a given group, declare it explicitly.
+
+```json
+{
+  "visual": {
+    "learn": "off",
+    "states": ["largeText"],
+    "designSpec": {
+      "composition": [
+        {
+          "check": "sectionStack",
+          "keys": ["title1", "body1", "title2", "body2", "title3", "body3"]
+        }
+      ]
+    }
+  }
+}
+```
+
+Use 2–6 pairs of visible plain Text widgets in reading order. Place the
+keys directly on the Text widgets. This preset suits a guide or a help
+page with uniform sections. For intentionally distinct sections, choose
+individual checks. See the [sample feature plan](fixtures/section-stack.json).
+
+* Leave 4–16 dp from each heading box to its paragraph. Put at least
+  8 dp more between sections than inside **either** adjacent pair.
+  For example, try 8 dp inside and 24 dp between. Keep each set of gaps
+  consistent within 2 dp. Wrapped lines can increase the paragraph height.
+* Align leading text edges within 2 dp, using the right edge in RTL.
+  Use a larger scaled heading or a heavier weight at the same size.
+  Match scaled size, weight and solid text color including ancestor
+  opacity across headings, and separately across bodies.
+* Keep every block visible. Missing or unsupported keys leave the check
+  incomplete. Measured clipping, including ellipsized lines, fails it.
+  Split a long scrollable page into visible groups at separate checkpoints.
+
+The first failure identifies a target and a peer. The result also lists
+other issues by role and section number when they fit. With only two
+different examples, compare both before choosing which to change.
+The check returns positions and measurements without copying the text.
+
+Automatic discovery considers up to 48 app-created Columns with 3–24
+children. It looks for 3–6 complete pairs in a flat Column or adjacent
+two-text Columns with a repeating, stronger heading style. It skips
+mixed content, dividers, partial groups and declared pairs. The hint
+compares gaps only and is more conservative than the preset. It looks for
+a section break no larger than the bigger adjacent internal gap (4–32 dp),
+allowing for rounding. No hint by itself proves coverage. These thresholds
+are FlutterPilot design choices. See the [Android trials](feature-pilot-results.md#grouping-on-new-guide-screens).
+
 ### Start with a pattern when there are no peers
 
 Run `fp feature patterns` anywhere for the offline catalog and example.
@@ -682,6 +743,7 @@ learning when implementing a new screen.
 | --- | --- | --- |
 | `fieldPair` | Two equally important TextField or TextFormField controls in reading order | Visible widths of 144–560 dp, 8–32 dp apart. Match widths and align the start edges in a column or top edges in a row within 2 dp. |
 | `emptyState` | Two plain Text widgets, heading then explanation | A larger heading or a heavier one at equal scaled size. Leave 4–24 dp between boxes. All lines must be visible, up to 560 dp wide, with starts or centers aligned within 2 dp. |
+| `sectionStack` | 2–6 plain Text heading and body pairs | Keep each heading with its paragraph, with aligned starts, consistent styles per role and larger gaps between sections. |
 | `summaryRows` | 3–6 pairs of plain Text widgets, label then value in each row | Aligned columns, consistent text styles per column, even spacing with no clipped lines. |
 | `primaryAction` | One enabled Material touch button | At least 48×48 dp visible with a hittable center. No tap is sent. Check the actual outcome separately. |
 

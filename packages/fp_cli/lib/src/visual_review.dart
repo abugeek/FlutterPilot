@@ -62,11 +62,12 @@ void _validateComposition(Object? rules) {
           'hierarchy',
           'fieldPair',
           'summaryRows',
+          'sectionStack',
           'emptyState',
           'primaryAction',
         }.contains(rule['check'])) {
       throw const FormatException(
-        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, summaryRows, emptyState or primaryAction with keys.',
+        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, summaryRows, sectionStack, emptyState or primaryAction with keys.',
       );
     }
     if (rule.containsKey('at') &&
@@ -76,10 +77,13 @@ void _validateComposition(Object? rules) {
     final keys = rule['keys'];
     final check = rule['check'];
     final summary = check == 'summaryRows';
+    final sections = check == 'sectionStack';
     final count = check == 'maxWidth' || check == 'primaryAction' ? 1 : 2;
     if (keys is! List ||
-        (summary
-            ? keys.length < 6 || keys.length > 12 || keys.length.isOdd
+        (summary || sections
+            ? keys.length < (sections ? 4 : 6) ||
+                  keys.length > 12 ||
+                  keys.length.isOdd
             : keys.length != count) ||
         keys.toSet().length != keys.length ||
         keys.any(
@@ -91,7 +95,9 @@ void _validateComposition(Object? rules) {
               RegExp(r'[\x00-\x1f]').hasMatch(k),
         )) {
       throw FormatException(
-        summary
+        sections
+            ? 'sectionStack needs 2–6 distinct heading and body key pairs in reading order.'
+            : summary
             ? 'summaryRows needs 3–6 pairs of distinct label and value keys in row order.'
             : '$check needs $count distinct explicit widget key(s).',
       );
@@ -287,6 +293,10 @@ const _auditHints = {
     'Misaligned form fields',
     'Compare directional padding and width constraints with adjacent inputs.',
   ),
+  'sectionSpacing': (
+    'Unclear section boundaries',
+    'Keep each heading closer to its own paragraph than the previous one. Use sectionStack to check uniform sections.',
+  ),
   'summaryDrift': (
     'Inconsistent summary rows',
     'Check the measured row against its peers. Preserve intended status colors and totals. Use summaryRows for uniform groups.',
@@ -352,6 +362,8 @@ const _auditHints = {
 /// Explicit alternatives for a new component with no local peers. Send
 /// only the contracts selected by the author, once per distinct pattern.
 const designPatterns = {
+  'sectionStack':
+      'Use 2–6 plain Text heading/body pairs in order. Align starts and match size, weight and color per role. Headings need larger type or heavier weight at equal size. Keep 4–16dp inside each pair and at least 8dp more between sections. Match starts and each gap group within 2dp. Allow wrapping at 2×.',
   'summaryRows':
       'Use 3–6 plain Text label/value pairs in row order. Align label starts and value ends, use a consistent type and text color per column and equal vertical gaps. Allow labels to wrap, keep at least 8dp between columns and check at 2×. Exclude emphasized totals and status colors.',
   'fieldPair':
@@ -392,6 +404,7 @@ const _advisory = {
   'narrowText',
   'fieldAlignment',
   'summaryDrift',
+  'sectionSpacing',
   'peerDrift',
   'cardStack',
   'rowAlignment',
@@ -825,9 +838,9 @@ class _Review {
         failed++;
         final keys = rule['keys'] as List;
         final heading = check == 'hierarchy';
-        final summary = check == 'summaryRows';
+        final indexed = check == 'summaryRows' || check == 'sectionStack';
         final target = row['targetIndex'], reference = row['referenceIndex'];
-        if (summary &&
+        if (indexed &&
             (target is! int ||
                 reference is! int ||
                 target == reference ||
@@ -837,7 +850,7 @@ class _Review {
                 reference >= keys.length)) {
           missing(
             'composition',
-            'Missing or invalid row indices. Update the SDK and server.',
+            'Missing or invalid pair indices. Update the SDK and server.',
           );
           continue;
         }
@@ -846,12 +859,12 @@ class _Review {
           'kind': check,
           'viewport': view,
           'rule': index,
-          'target': summary
+          'target': indexed
               ? keys[target]
               : heading
               ? keys.first
               : keys.last,
-          if (summary)
+          if (indexed)
             'reference': keys[reference]
           else if (keys.length == 2)
             'reference': heading ? keys.last : keys.first,

@@ -37,23 +37,22 @@ void main() {
     },
   );
 
-  test(
-    'summary rows require three to six distinct pairs and indexed failures',
-    () {
+  for (final (check, min) in [('summaryRows', 6), ('sectionStack', 4)]) {
+    test('$check needs distinct pairs and valid failure indices', () {
       Map<String, dynamic> parse(List keys) => parseDesignSpec({
         'composition': [
-          {'check': 'summaryRows', 'keys': keys},
+          {'check': check, 'keys': keys},
         ],
       });
       final keys = List.generate(14, (i) => 'k$i');
-      for (final n in [0, 1, 2, 4, 5, 7, 13, 14]) {
+      for (final n in [0, 1, 2, 3, if (min == 6) 4, 5, 7, 13, 14]) {
         expect(() => parse(keys.take(n).toList()), throwsFormatException);
       }
       expect(
         () => parse(['a', 'b', 'c', 'd', 'e', 'a']),
         throwsFormatException,
       );
-      for (final n in [6, 8, 10, 12]) {
+      for (final n in [if (min == 4) 4, 6, 8, 10, 12]) {
         final spec = parse(keys.take(n).toList());
         for (final index in [null, 0, 1, -1, n]) {
           final problem = designCoverageIssue({
@@ -64,7 +63,7 @@ void main() {
             'composition': [
               {
                 'rule': 1,
-                'check': 'summaryRows',
+                'check': check,
                 'passed': false,
                 'actual': 'color differs',
                 'expected': 'same role',
@@ -76,8 +75,8 @@ void main() {
           expect(problem == null, index == 1);
         }
       }
-    },
-  );
+    });
+  }
   test(
     'a clean audit alone cannot prove the requested layout was measured and restored',
     () {

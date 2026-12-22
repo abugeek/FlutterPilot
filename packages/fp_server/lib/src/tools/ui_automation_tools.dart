@@ -1508,7 +1508,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'colors': JsonSchema.array(items: JsonSchema.string()),
               'composition': JsonSchema.array(
                 description:
-                    'Two keys in order. summaryRows: 3–6 label/value Text pairs. hierarchy/emptyState: title, body. One key for primaryAction/maxWidth. dp for gaps/maxWidth.',
+                    'Two keys in order. Text pairs for summaryRows (3–6 labels/values) and sectionStack (2–6 headings/bodies). One key for primaryAction/maxWidth. dp for gaps/maxWidth.',
                 items: JsonSchema.object(
                   properties: {
                     'check': JsonSchema.string(
@@ -1518,6 +1518,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                         'hierarchy',
                         'fieldPair',
                         'summaryRows',
+                        'sectionStack',
                         'emptyState',
                         'primaryAction',
                         'gapX',
@@ -2038,6 +2039,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 'smallNavigation': 'Undersized selection labels (review)',
                 'narrowText': 'Narrow text columns (review)',
                 'fieldAlignment': 'Misaligned form fields (review)',
+                'sectionSpacing': 'Unclear section boundaries (review)',
                 'summaryDrift': 'Inconsistent summary rows (review)',
                 'peerDrift': 'Style differs from peers (review)',
                 'cardStack': 'Repeated single-action cards (review)',
@@ -2152,6 +2154,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'narrowText',
               'fieldAlignment',
               'summaryDrift',
+              'sectionSpacing',
               'peerDrift',
             ])
               if (data.containsKey(key)) key: n(key),

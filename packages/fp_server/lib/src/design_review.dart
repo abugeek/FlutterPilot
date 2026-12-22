@@ -16,11 +16,12 @@ void _validateComposition(Object? rules) {
           'hierarchy',
           'fieldPair',
           'summaryRows',
+          'sectionStack',
           'emptyState',
           'primaryAction',
         }.contains(rule['check'])) {
       throw const FormatException(
-        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, summaryRows, emptyState or primaryAction with keys.',
+        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, summaryRows, sectionStack, emptyState or primaryAction with keys.',
       );
     }
     if (rule.containsKey('at') &&
@@ -30,10 +31,13 @@ void _validateComposition(Object? rules) {
     final keys = rule['keys'];
     final check = rule['check'];
     final summary = check == 'summaryRows';
+    final sections = check == 'sectionStack';
     final count = check == 'maxWidth' || check == 'primaryAction' ? 1 : 2;
     if (keys is! List ||
-        (summary
-            ? keys.length < 6 || keys.length > 12 || keys.length.isOdd
+        (summary || sections
+            ? keys.length < (sections ? 4 : 6) ||
+                  keys.length > 12 ||
+                  keys.length.isOdd
             : keys.length != count) ||
         keys.toSet().length != keys.length ||
         keys.any(
@@ -45,7 +49,9 @@ void _validateComposition(Object? rules) {
               RegExp(r'[\x00-\x1f]').hasMatch(k),
         )) {
       throw FormatException(
-        summary
+        sections
+            ? 'sectionStack needs 2–6 distinct heading and body key pairs in reading order.'
+            : summary
             ? 'summaryRows needs 3–6 pairs of distinct label and value keys in row order.'
             : '$check needs $count distinct explicit widget key(s).',
       );
@@ -149,7 +155,8 @@ String? designCoverageIssue(Map data, Map? spec, {String? viewport}) {
             row['rule'] != i + 1 ||
             row['check'] != rules[i]['check'] ||
             row['passed'] is! bool ||
-            (row['check'] == 'summaryRows' &&
+            ((row['check'] == 'summaryRows' ||
+                    row['check'] == 'sectionStack') &&
                 row['passed'] == false &&
                 !_validPair(row, (rules[i]['keys'] as List).length)) ||
             row['actual'] is! String ||

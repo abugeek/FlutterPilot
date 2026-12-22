@@ -41,28 +41,47 @@ int _typical(List<int> indices, Object Function(int) property) {
   );
 }
 
-_Json _summaryRows(List<(Element, Rect)> items, bool rtl) {
-  if (items.length < 6 || items.length > 12 || items.length.isOdd) {
-    return {'reason': 'Use 3–6 label and value pairs.'};
+({int target, int peer, String values})? _roleMismatch(
+  List<_Cell> cells,
+  List<int> role, {
+  required bool type,
+}) {
+  Object property(int i) => type ? cells[i].type : cells[i].color;
+  String describe(int i) =>
+      type ? _describe(cells[i].type) : _hexInk(cells[i].color);
+  final peer = _typical(role, property);
+  for (final i in role) {
+    if (property(i) != property(peer)) {
+      return (
+        target: i,
+        peer: peer,
+        values: '${describe(i)} vs ${describe(peer)}',
+      );
+    }
   }
-  final cells = <_Cell>[];
+  return null;
+}
+
+// Share line geometry and opacity checks across both keyed text patterns.
+String? _readTextCells(
+  List<(Element, Rect)> items,
+  List<_Cell> cells,
+  bool rtl, {
+  required bool trailingValues,
+}) {
   for (final (i, (element, box)) in items.indexed) {
     final type = _type(element);
     if (type == null) {
-      return {
-        'reason': 'Key ${i + 1} needs plain Text with a measurable style.',
-      };
+      return 'Key ${i + 1} needs plain Text with a measurable style.';
     }
     final paragraph = element.renderObject as RenderParagraph;
     final color = _inkColor(paragraph);
     final lines = _lines(element);
     if (color == null || lines.isEmpty) {
-      return {
-        'reason': 'Key ${i + 1} needs measurable lines and a solid text color.',
-      };
+      return 'Key ${i + 1} needs measurable lines and a solid text color.';
     }
     final ink = lines.reduce((a, b) => a.expandToInclude(b));
-    final left = i.isEven != rtl;
+    final left = (i.isEven || !trailingValues) != rtl;
     cells.add((
       box: box,
       ink: ink,
@@ -80,6 +99,16 @@ _Json _summaryRows(List<(Element, Rect)> items, bool rtl) {
           ),
     ));
   }
+  return null;
+}
+
+_Json _summaryRows(List<(Element, Rect)> items, bool rtl) {
+  if (items.length < 6 || items.length > 12 || items.length.isOdd) {
+    return {'reason': 'Use 3–6 label and value pairs.'};
+  }
+  final cells = <_Cell>[];
+  final reason = _readTextCells(items, cells, rtl, trailingValues: true);
+  if (reason != null) return {'reason': reason};
   final count = cells.length ~/ 2;
   _Json issue(int target, int reference, String actual, String expected) => {
     'passed': false,
@@ -143,22 +172,16 @@ _Json _summaryRows(List<(Element, Rect)> items, bool rtl) {
   for (final offset in [0, 1]) {
     final column = [for (var i = offset; i < cells.length; i += 2) i];
     for (final type in [true, false]) {
-      Object property(int i) => type ? cells[i].type : cells[i].color;
-      String describe(int i) =>
-          type ? _describe(cells[i].type) : _hexInk(cells[i].color);
-      final reference = _typical(column, property);
-      for (final i in column) {
-        if (property(i) != property(reference)) {
-          return issue(
-            i,
-            reference,
-            '${describe(i)} vs ${describe(reference)} in row ${reference ~/ 2 + 1}',
-            type
-                ? 'Match the column’s scaled size and weight.'
-                : 'Match the column’s text color and opacity. Exclude intentionally tinted statuses.',
-          );
-        }
-      }
+      final diff = _roleMismatch(cells, column, type: type);
+      if (diff == null) continue;
+      return issue(
+        diff.target,
+        diff.peer,
+        '${diff.values} in row ${diff.peer ~/ 2 + 1}',
+        type
+            ? 'Match the column’s scaled size and weight.'
+            : 'Match the column’s text color and opacity. Exclude intentionally tinted statuses.',
+      );
     }
     final sorted = [...column]
       ..sort((a, b) => cells[a].edge.compareTo(cells[b].edge));

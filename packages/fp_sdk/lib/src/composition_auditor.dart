@@ -8,6 +8,7 @@ import 'type_names.dart';
 
 part 'composition_patterns.dart';
 part 'summary_rows.dart';
+part 'section_stack.dart';
 part 'screen_composition.dart';
 part 'list_composition.dart';
 part 'grid_composition.dart';
@@ -91,7 +92,9 @@ class CompositionAuditor {
     for (final rule in rules) {
       for (final key in rule['keys']) {
         _matches[key] = [];
-        if (rule['check'] == 'summaryRows') _declared.add(key);
+        if (rule['check'] == 'summaryRows' || rule['check'] == 'sectionStack') {
+          _declared.add(key);
+        }
         if (rule['check'] == 'primaryAction') _clipped[key] = [];
       }
     }
@@ -100,6 +103,7 @@ class CompositionAuditor {
   final List rules;
   final _declared = <String>{};
   int _groupsLeft = 8;
+  int _sectionColumnsLeft = 48;
   final _matches = <String, List<(Element, Rect)>>{};
   final _clipped = <String, List<(Element, Rect)>>{};
   final _suggestions = <String, _Json>{};
@@ -151,6 +155,13 @@ class CompositionAuditor {
         widget.children.length <= 32 &&
         _groupsLeft > 0) {
       _discoverRows(element);
+    }
+    if (widget is Column &&
+        widget.children.length >= 3 &&
+        widget.children.length <= 24 &&
+        _sectionColumnsLeft > 0) {
+      _sectionColumnsLeft--;
+      _discoverSections(element);
     }
     if (widget is Flex && widget.children.length >= 5) {
       _reviewGaps(element, widget);
@@ -252,6 +263,7 @@ class CompositionAuditor {
         'rowAlignment',
         'unevenGaps',
         'summaryDrift',
+        'sectionSpacing',
         'textHeight',
         'smallNavigation',
         'narrowText',
@@ -296,6 +308,11 @@ class CompositionAuditor {
     final (last, b) = _matches[keys.last]!.single;
     final check = rule['check'];
     final rtl = Directionality.maybeOf(first) == TextDirection.rtl;
+    if (check == 'sectionStack') {
+      return _sectionStack([
+        for (final key in keys) _matches[key]!.single,
+      ], rtl);
+    }
     if (check == 'summaryRows') {
       return _summaryRows([for (final key in keys) _matches[key]!.single], rtl);
     }

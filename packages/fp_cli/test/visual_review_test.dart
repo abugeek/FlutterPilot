@@ -195,66 +195,77 @@ void main() {
       expect(screen.calls, ['audit_screen_health']);
     },
   );
-  test(
-    'automatic numeric row feedback is advisory, declared pairs can block',
-    () async {
-      final screen = _Screen()..audit = _audit(counts: {'summaryDrift': 1});
-      final advice = await visualReview({}, screen.call);
-      expect(advice['passed'], isTrue);
-      expect(advice['findings'].single['severity'], 'advisory');
+  for (final (pattern, hint) in [
+    ('summaryRows', 'summaryDrift'),
+    ('sectionStack', 'sectionSpacing'),
+  ]) {
+    test(
+      '$hint is advisory by default and $pattern identifies the failing keys',
+      () async {
+        final screen = _Screen()..audit = _audit(counts: {hint: 1});
+        final advice = await visualReview({}, screen.call);
+        expect(advice['passed'], isTrue);
+        expect(advice['findings'].single['severity'], 'advisory');
 
-      const keys = ['l1', 'n1', 'l2', 'n2', 'l3', 'n3'];
-      Map<String, dynamic> plan(List ids) => {
-        'designSpec': {
-          'composition': [
-            {'check': 'summaryRows', 'keys': ids},
-          ],
-        },
-      };
-      for (final ids in [
-        keys.take(4).toList(),
-        keys.take(5).toList(),
-        [...keys, 'z', 'l1'],
-      ]) {
-        await expectLater(
-          visualReview(plan(ids), screen.call),
-          throwsFormatException,
-        );
-      }
-      expect(screen.calls, hasLength(1));
-      expect(selectedPatterns(plan(keys)).keys, ['summaryRows']);
-      for (final index in [1, 0, -1, 6, null]) {
-        screen.audit = _audit(
-          counts: {'compositionErrors': 1},
-          facts: {
+        const keys = ['l1', 'n1', 'l2', 'n2', 'l3', 'n3'];
+        Map<String, dynamic> plan(List ids) => {
+          'designSpec': {
             'composition': [
-              {
-                'rule': 1,
-                'check': 'summaryRows',
-                'viewport': '390x810',
-                'passed': false,
-                'targetIndex': index,
-                'referenceIndex': 0,
-                'actual': 'Column misalignment',
-                'expected': '8dp clearance',
-                'source': 'lib/stats.dart:1:2',
-                'reference': 'lib/stats.dart:1:1',
-              },
+              {'check': pattern, 'keys': ids},
             ],
           },
-        );
-        final result = await visualReview(plan(keys), screen.call);
-        expect(result['passed'], isFalse);
-        expect(result['incomplete'], index != 1);
-        if (index == 1) {
-          final finding = result['findings'].single;
-          expect(finding['target'], 'n1');
-          expect(finding['reference'], 'l1');
-          expect(finding['location'], 'lib/stats.dart:1:2');
+        };
+        for (final ids in [
+          keys.take(pattern == 'summaryRows' ? 4 : 2).toList(),
+          keys.take(5).toList(),
+          [...keys, 'z', 'l1'],
+        ]) {
+          await expectLater(
+            visualReview(plan(ids), screen.call),
+            throwsFormatException,
+          );
         }
-      }
-    },
-  );
+        expect(screen.calls, hasLength(1));
+        expect(selectedPatterns(plan(keys)).keys, [pattern]);
+        final strict = await visualReview({
+          'failOn': [hint],
+        }, screen.call);
+        expect(strict['passed'], isFalse);
+        expect(strict['findings'].single['kind'], hint);
+        expect(screen.calls, hasLength(2));
+        for (final index in [1, 0, -1, 6, null]) {
+          screen.audit = _audit(
+            counts: {'compositionErrors': 1},
+            facts: {
+              'composition': [
+                {
+                  'rule': 1,
+                  'check': pattern,
+                  'viewport': '390x810',
+                  'passed': false,
+                  'targetIndex': index,
+                  'referenceIndex': 0,
+                  'actual': 'Column misalignment',
+                  'expected': '8dp clearance',
+                  'source': 'lib/stats.dart:1:2',
+                  'reference': 'lib/stats.dart:1:1',
+                },
+              ],
+            },
+          );
+          final result = await visualReview(plan(keys), screen.call);
+          expect(result['passed'], isFalse);
+          expect(result['incomplete'], index != 1);
+          if (index == 1) {
+            final finding = result['findings'].single;
+            expect(finding['target'], 'n1');
+            expect(finding['reference'], 'l1');
+            expect(finding['location'], 'lib/stats.dart:1:2');
+          }
+        }
+      },
+    );
+  }
   test(
     'captures three labelled screens, learns on the first only and attributes errors',
     () async {
@@ -472,6 +483,10 @@ void main() {
           'check': 'summaryRows',
           'keys': ['la', 'va', 'lb', 'vb', 'lc', 'vc'],
         },
+        {
+          'check': 'sectionStack',
+          'keys': ['h1', 'b1', 'h2', 'b2'],
+        },
       ];
       Map<String, dynamic> spec(List items) => {
         'designSpec': {'composition': items},
@@ -511,7 +526,7 @@ void main() {
       );
       final review = await visualReview(spec(rules), screen.call);
       expect(screen.calls, ['audit_screen_health']);
-      expect(review['audit']['compositionChecked'], 4);
+      expect(review['audit']['compositionChecked'], rules.length);
       expect(review['passed'], false);
       expect(review['incomplete'], false);
       final finding = review['findings'].single;

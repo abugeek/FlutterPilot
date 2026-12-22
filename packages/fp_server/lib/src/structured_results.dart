@@ -1065,6 +1065,7 @@ const _extraAuditCounts = [
   'narrowText',
   'fieldAlignment',
   'summaryDrift',
+  'sectionSpacing',
   'peerDrift',
 ];
 

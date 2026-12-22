@@ -75,7 +75,7 @@ Check scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
 Use `designSpec.composition` for relationships between visible keys,
 e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
 viewport with `at`. See `fp feature patterns` for fieldPair, emptyState,
-summaryRows and primaryAction. Review spacing and type hints first.
+summaryRows, sectionStack and primaryAction. Review spacing and type hints first.
 Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
 for a screenshot and audit. Check narrow widths. Use audit condition
 `largeText` or `keyboardOpen` after typing. Verify fixes and measure with

@@ -74,7 +74,10 @@ Run `fp feature patterns` offline. Select only patterns that suit the job
 and place them in `visual.designSpec.composition`. Use `fieldPair` for
 two equally important fields, `emptyState` for a title and explanation,
 and `primaryAction` for an enabled touch button. Put keys on the widgets
-themselves. Use `summaryRows` for 3–6 uniform label/value pairs in row
+themselves. For 2–6 sections, use `sectionStack` with alternating heading
+and body Text keys. Leave at least 8dp more between sections than within
+them. Review `sectionSpacing` hints for groups inferred without keys.
+Use `summaryRows` for 3–6 uniform label/value pairs in row
 order. Compare the reported row with its peer before changing a shared
 style. Keep intentional status colors and totals separate. Check project
 UI imports and localization delegates first.
