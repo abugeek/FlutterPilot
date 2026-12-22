@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'primary_view.dart';
+
 /// Overrides the locale and text scale the app gets from the device, with no
 /// wiring in the app.
 ///
@@ -124,7 +126,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
   /// is only seen this way. Returns `inset` (what the app's screens get)
   /// and `height` (the view's height).
   Future<Map<String, Object?>> setKeyboardInset(double? inset) async {
-    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final view = primaryView;
     final height = view == null
         ? null
         : view.physicalSize.height / view.devicePixelRatio;
@@ -306,6 +308,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
   static List<Element> _rootMediaQueries() {
     final found = <Element>[];
     void visit(Element element, int depth) {
+      if (isSecondaryView(element.widget)) return;
       if (element.widget is MediaQuery) {
         found.add(element);
       } else if (depth < 32) {
@@ -346,7 +349,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
   static Element? _find<T extends Widget>() {
     Element? found;
     void visit(Element element) {
-      if (found != null) return;
+      if (found != null || isSecondaryView(element.widget)) return;
       if (element.widget is T) {
         found = element;
       } else {

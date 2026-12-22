@@ -516,13 +516,22 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
       }
 
       // Deduplicate identical errors
-      final Map<String, Map<String, dynamic>> deduped = {};
+      final deduped =
+          <(String, Object?, Object?, Object?), Map<String, dynamic>>{};
       for (final item in errors) {
         if (item is Map) {
-          final key = item['exception']?.toString() ?? 'unknown';
+          final message = item['exception']?.toString() ?? 'unknown';
+          final key = (
+            message,
+            item['widget'],
+            item['duringReview'],
+            item['viewport'],
+          );
           if (!deduped.containsKey(key)) {
             deduped[key] = {
-              'exception': key,
+              'exception': message,
+              'duringReview': item['duringReview'],
+              'viewport': item['viewport'],
               'count': 1,
               'timestamp': item['timestamp'],
               'stackTrace': item['stackTrace'],
@@ -570,7 +579,10 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
             final prescription =
                 prescribeOverflowText(exception) ??
                 prescribeOverflow(exception);
-            return '--- Error (x${e['count']}) ---\n$exception\n'
+            final during = e['duringReview'] == null
+                ? ''
+                : 'During ${e["duringReview"]} review at ${e["viewport"]}.\n';
+            return '--- Error (x${e['count']}) ---\n$exception\n$during'
                 '${e['widget'] != null ? 'Widget: ${e['widget']}\n' : ''}'
                 '${sourceLoc != null ? 'Source: $sourceLoc\n' : ''}'
                 '${prescription != null ? 'Prescription: $prescription\n' : ''}'

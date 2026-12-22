@@ -59,6 +59,7 @@ import 'src/hit_test_utils.dart';
 import 'src/keyboard_simulator.dart';
 import 'src/layout_explorer.dart';
 import 'src/screen_capture.dart';
+import 'src/primary_view.dart';
 import 'src/scroll_jump.dart';
 import 'src/scroll_simulator.dart';
 import 'src/set_of_mark.dart';
@@ -401,7 +402,7 @@ class FlutterPilot {
     final logs = _consoleBuffer.toList();
     final recentLogs = logs.length > 15 ? logs.sublist(logs.length - 15) : logs;
 
-    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final view = primaryView;
     final physicalSize = view?.physicalSize ?? ui.Size.zero;
     final devicePixelRatio = view?.devicePixelRatio ?? 1.0;
     final logicalWidth = physicalSize.width / devicePixelRatio;

@@ -5,12 +5,15 @@ import 'form_inspector.dart';
 import 'hit_test_utils.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
+import 'primary_view.dart';
 
 extension on Element {
   /// On-screen children, minus FlutterPilot's own overlay (the AI tap badge).
   void visitScreenChildren(ElementVisitor visitor) =>
       debugVisitOnstageChildren((c) {
-        if (c.widget is! AiOverlayMarker) visitor(c);
+        if (c.widget is! AiOverlayMarker && !isSecondaryView(c.widget)) {
+          visitor(c);
+        }
       });
 }
 

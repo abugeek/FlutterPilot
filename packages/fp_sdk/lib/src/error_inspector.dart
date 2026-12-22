@@ -1,6 +1,7 @@
 import 'ring_buffer.dart';
 import 'package:flutter/widgets.dart';
 import 'redaction.dart';
+import 'review_condition.dart';
 import 'test_recorder.dart';
 
 /// Intercepts Flutter framework and platform errors and maintains a
@@ -159,6 +160,10 @@ class ErrorInspector {
       // An exception message may quote a URL or body with credentials.
       'exception': exceptionText,
       'overflowDiagnosis': ?overflowDiagnosis,
+      if (ReviewCondition.measuring case final review?) ...{
+        'duringReview': review.condition,
+        'viewport': review.viewport,
+      },
       'stackTrace': compactStackTrace(rawStack),
       'rawStackTrace': rawStack,
       'library': details.library,

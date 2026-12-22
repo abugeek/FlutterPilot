@@ -113,6 +113,66 @@ _Json _sample(String name, {int keyboard = 0, String view = '360x752'}) => {
 
 void main() {
   test(
+    'automatic numeric row feedback is advisory, declared pairs can block',
+    () async {
+      final screen = _Screen()..audit = _audit(counts: {'summaryDrift': 1});
+      final advice = await visualReview({}, screen.call);
+      expect(advice['passed'], isTrue);
+      expect(advice['findings'].single['severity'], 'advisory');
+
+      const keys = ['l1', 'n1', 'l2', 'n2', 'l3', 'n3'];
+      Map<String, dynamic> plan(List ids) => {
+        'designSpec': {
+          'composition': [
+            {'check': 'summaryRows', 'keys': ids},
+          ],
+        },
+      };
+      for (final ids in [
+        keys.take(4).toList(),
+        keys.take(5).toList(),
+        [...keys, 'z', 'l1'],
+      ]) {
+        await expectLater(
+          visualReview(plan(ids), screen.call),
+          throwsFormatException,
+        );
+      }
+      expect(screen.calls, hasLength(1));
+      expect(selectedPatterns(plan(keys)).keys, ['summaryRows']);
+      for (final index in [1, 0, -1, 6, null]) {
+        screen.audit = _audit(
+          counts: {'compositionErrors': 1},
+          facts: {
+            'composition': [
+              {
+                'rule': 1,
+                'check': 'summaryRows',
+                'viewport': '390x810',
+                'passed': false,
+                'targetIndex': index,
+                'referenceIndex': 0,
+                'actual': 'Column misalignment',
+                'expected': '8dp clearance',
+                'source': 'lib/stats.dart:1:2',
+                'reference': 'lib/stats.dart:1:1',
+              },
+            ],
+          },
+        );
+        final result = await visualReview(plan(keys), screen.call);
+        expect(result['passed'], isFalse);
+        expect(result['incomplete'], index != 1);
+        if (index == 1) {
+          final finding = result['findings'].single;
+          expect(finding['target'], 'n1');
+          expect(finding['reference'], 'l1');
+          expect(finding['location'], 'lib/stats.dart:1:2');
+        }
+      }
+    },
+  );
+  test(
     'captures three labelled screens, learns on the first only and attributes errors',
     () async {
       final calls = <_Json>[];
@@ -325,6 +385,10 @@ void main() {
           'check': 'primaryAction',
           'keys': ['clear'],
         },
+        {
+          'check': 'summaryRows',
+          'keys': ['la', 'va', 'lb', 'vb', 'lc', 'vc'],
+        },
       ];
       Map<String, dynamic> spec(List items) => {
         'designSpec': {'composition': items},
@@ -364,7 +428,7 @@ void main() {
       );
       final review = await visualReview(spec(rules), screen.call);
       expect(screen.calls, ['audit_screen_health']);
-      expect(review['audit']['compositionChecked'], 3);
+      expect(review['audit']['compositionChecked'], 4);
       expect(review['passed'], false);
       expect(review['incomplete'], false);
       final finding = review['findings'].single;

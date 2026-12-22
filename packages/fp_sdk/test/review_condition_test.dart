@@ -1,7 +1,10 @@
+import 'dart:ui' show FlutterView;
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fp_sdk/src/app_settings_override.dart';
+import 'package:fp_sdk/src/primary_view.dart';
 import 'package:fp_sdk/src/review_condition.dart';
 import 'package:fp_sdk/src/soft_keyboard.dart';
 
@@ -12,7 +15,31 @@ Future<T> settle<T>(WidgetTester tester, Future<T> result) async {
   return result;
 }
 
+class _CompanionView extends Fake implements FlutterView {
+  _CompanionView(this.viewId);
+  @override
+  final int viewId;
+}
+
 void main() {
+  testWidgets(
+    'settings and audits can distinguish a primary view from an auxiliary window',
+    (tester) async {
+      final view = primaryView!;
+      expect(view.viewId, tester.view.viewId);
+      expect(
+        isSecondaryView(View(view: view, child: const SizedBox())),
+        isFalse,
+      );
+      expect(
+        isSecondaryView(
+          View(view: _CompanionView(view.viewId + 1), child: const SizedBox()),
+        ),
+        isTrue,
+      );
+      expect(isSecondaryView(const SizedBox()), isFalse);
+    },
+  );
   final settings = AppSettingsOverride.instance;
   Future<void> start(WidgetTester tester) async {
     addTearDown(settings.reset);
@@ -58,6 +85,7 @@ void main() {
       await settle(tester, settings.setTextScale(1.4));
       final result = ReviewCondition.run('largeText', () async {
         expectSync(settings.effectiveTextScale(), 2);
+        expectSync(ReviewCondition.measuring?.condition, 'largeText');
         try {
           await ReviewCondition.run('current', () async => {});
           fail('concurrent review accepted');
@@ -69,6 +97,7 @@ void main() {
       await settle(tester, expectLater(result, throwsFormatException));
       expect(settings.effectiveTextScale(), 1.4);
       expect(settings.textScale, 1.4);
+      expect(ReviewCondition.measuring, isNull);
       final next = await ReviewCondition.run('current', () async => {});
       expect(next['condition']['scale'], 1.4);
     },

@@ -120,6 +120,22 @@ class FeatureCommand extends Command<void> {
     return object;
   }
 
+  // Surface the actual blocker even if all visible controls passed. The
+  // complete entries stay in the run report.
+  List<FeatureJson> _shortErrors(List errors) => [
+    for (final row in errors.whereType<Map>().take(3))
+      {
+        for (final key in [
+          'kind',
+          'message',
+          'location',
+          'duringReview',
+          'viewport',
+        ])
+          if (row[key] case final String text) key: text.takeFeature(220),
+      },
+  ];
+
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
     if (args.rest case ['patterns']) {
@@ -326,6 +342,8 @@ class FeatureCommand extends Command<void> {
           'casesPassed': ?evidence?['cases']?['completed'],
           'totalCases': ?evidence?['cases']?['total'],
           'failure': ?evidence?['failure'],
+          if (evidence?['errors'] case final List errors when errors.isNotEmpty)
+            'errors': _shortErrors(errors),
           if (evidence?['restart'] case final Map fresh)
             'restart': {
               'passed': fresh['passed'],
@@ -334,6 +352,9 @@ class FeatureCommand extends Command<void> {
               'elapsedMs': fresh['elapsedMs'],
               'casesPassed': ?fresh['cases']?['completed'],
               'totalCases': ?fresh['cases']?['total'],
+              'failure': ?fresh['failure'],
+              if (fresh['errors'] case final List errors when errors.isNotEmpty)
+                'errors': _shortErrors(errors),
               'findings': ?fresh['visual']?['findings'],
               'artifacts': ?fresh['visual']?['artifacts'],
             },

@@ -11,6 +11,7 @@ import 'package:flutter/widgets.dart';
 
 import 'ai_overlay_manager.dart';
 import 'hit_test_utils.dart';
+import 'primary_view.dart';
 import 'screen_capture.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
@@ -82,7 +83,9 @@ class AccessibilityAuditor {
         onTimeout: () {},
       );
     }
+    final id = primaryView?.viewId;
     for (final view in RendererBinding.instance.renderViews) {
+      if (id != null && view.flutterView.viewId != id) continue;
       final root = view.owner?.semanticsOwner?.rootSemanticsNode;
       if (root != null) return root;
     }
@@ -335,6 +338,7 @@ class AccessibilityAuditor {
     final corners = <Rect>[];
     void visit(Element element) {
       final widget = element.widget;
+      if (isSecondaryView(widget)) return;
       if (widget is Banner) {
         final ro = element.renderObject;
         if (ro is RenderBox && ro.attached && ro.hasSize) {
@@ -523,7 +527,7 @@ class AccessibilityAuditor {
   ];
 
   static Rect? _viewport() {
-    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final view = primaryView;
     if (view == null) return null;
     return Offset.zero & (view.physicalSize / view.devicePixelRatio);
   }

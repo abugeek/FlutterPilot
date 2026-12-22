@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'soft_keyboard.dart';
+import 'primary_view.dart';
 import 'type_names.dart';
 
 /// Utilities for verifying widget hittability and occlusion.
@@ -9,6 +10,7 @@ class HitTestUtils {
   /// The marker every route puts around its page; `isCurrent` is false
   /// once another route (a dialog, a sheet, a pushed page) is on top.
   static bool isRouteBelowTop(Widget widget) {
+    if (isSecondaryView(widget)) return true;
     if (widget is! InheritedWidget ||
         typeNameOf(widget) != '_ModalScopeStatus') {
       return false;

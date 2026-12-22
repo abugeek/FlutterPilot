@@ -195,7 +195,10 @@ assertion for your app. The state checks themselves never tap or retype.
 | `["keyboardOpen"]` | Starting layout with a measured system keyboard inset |
 | `["keyboardOpen","largeText"]` | Starting scale and 2×, both with the same system inset |
 
-Use a single-view debug build with a Navigator. A real keyboard check waits
+Use a debug build with a Navigator. In a multi-window app the audit targets
+the primary Flutter view. A companion window should not supply its tap
+targets, contrast samples or screenshot. A conditional review requires
+a default view or one unambiguous view. A real keyboard check waits
 briefly for a focused editor's keyboard. A hardware keyboard with no system
 inset leaves the check incomplete. Desktop simulation measures layout and
 hit testing and cannot establish how the Android or iOS keyboard will behave.
@@ -210,6 +213,12 @@ state and viewport. A design reviewer needs the actual images to critique
 them. The Codex adapter requires explicit `--attach-previews` to supply them.
 Use synthetic data and keep previews private. Convention learning and
 pair comparisons use the starting state.
+
+The compact result includes up to three current runtime errors with their
+available source locations. An error observed during a conditional audit
+can carry `duringReview` and `viewport`. Check these even when the visible
+controls passed. A page under a dialog may still overflow as it resizes.
+Reproduce the error with the dialog closed to check its origin.
 
 For one measurement, call `audit_screen_health(condition: "largeText", preview: true)`
 on the current screen. The app restores prior overrides even if the audit
@@ -292,6 +301,52 @@ different components, start with suggestions and use explicit relationships
 for the design requirements you know. An internally consistent screen can
 still be visually weak.
 
+### Check repeated labels and values
+
+Run `audit_screen_health(designQuality: true)`. The audit can recognize
+a short column of repeated text labels and numeric values, even without
+widget keys. A `summaryDrift` hint shows the first inconsistency in a
+group and its source. Review deliberate emphasis, totals and status
+colors before changing shared styles. Only the explicit rule blocks a
+feature on these differences.
+
+For a uniform table, place keys directly on the Text widgets. List the
+pairs in reading order. This example checks total, open and completed
+task counts, each rendered with equal emphasis.
+
+```json
+{
+  "check": "summaryRows",
+  "keys": ["totalLabel", "totalValue", "openLabel", "openValue",
+           "doneLabel", "doneValue"]
+}
+```
+
+Put this object in `visual.designSpec.composition`. See the
+[complete test plan](fixtures/summary-rows.json) for the separate numeric
+assertions. The rule checks the actual text positions, including RTL.
+Equally sized wrappers can still contain misaligned text.
+
+* Align label starts and value ends within 2 dp. Allow at least 8 dp
+  between columns. Wrapped labels may share a row with a single-line value.
+* Leave at least 4 dp between row boxes and keep the range of these gaps
+  within 2 dp. A taller label can use more vertical space.
+* Match scaled size, weight and solid text color including ancestor opacity
+  within each column. This compares resolved text styles. Background
+  blending, font family and custom painting need separate inspection.
+
+The first failure identifies a target and a peer. The structured indices
+are zero-based positions in the supplied keys. The feature runner maps them
+back to keys. A majority style, when present, provides a reference even if
+the first row is the outlier. A tie needs human judgment. The rule returns
+measurements without label or value text.
+
+Automatic discovery checks up to eight groups of 3–6 adjacent numeric rows
+in small Columns. It supports common layout wrappers, plain numbers and
+percentages. It skips complex controls and groups covered by a declared
+rule. Absence of a hint cannot prove that a group was measured.
+See the [two-app trials](feature-pilot-results.md#two-independent-summary-features).
+
 ### Start with a pattern when there are no peers
 
 Run `fp feature patterns` anywhere for the offline catalog and example.
@@ -322,6 +377,7 @@ learning when implementing a new screen.
 | --- | --- | --- |
 | `fieldPair` | Two equally important TextField or TextFormField controls in reading order | Visible widths of 144–560 dp, 8–32 dp apart. Match widths and align the start edges in a column or top edges in a row within 2 dp. |
 | `emptyState` | Two plain Text widgets, heading then explanation | A larger heading or a heavier one at equal scaled size. Leave 4–24 dp between boxes. All lines must be visible, up to 560 dp wide, with starts or centers aligned within 2 dp. |
+| `summaryRows` | 3–6 pairs of plain Text widgets, label then value in each row | Aligned columns, consistent text styles per column, even spacing with no clipped lines. |
 | `primaryAction` | One enabled Material touch button | At least 48×48 dp visible with a hittable center. No tap is sent. Check the actual outcome separately. |
 
 These are FlutterPilot presets for specific layouts. The ranges are design

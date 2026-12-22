@@ -6,6 +6,79 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'a rendered overflow carries its concrete location and review context',
+    () {
+      final entries =
+          errorsVerdict(
+                since: [
+                  {
+                    'exception':
+                        'A RenderFlex overflowed by 331 pixels on the bottom.',
+                    'widget': 'Column (lib/editor.dart:162:16)',
+                    'duringReview': 'largeText',
+                    'viewport': '390x810',
+                  },
+                  {
+                    'exception': 'Bad state',
+                    'widget': 'private value',
+                    'duringReview': 'other',
+                    'viewport': 'sensitive',
+                  },
+                ],
+                before: const [],
+              )['errors']
+              as List;
+      expect(entries.first['location'], 'lib/editor.dart:162:16');
+      expect(entries.first['duringReview'], 'largeText');
+      expect(entries.first['viewport'], '390x810');
+      expect(entries.last.containsKey('location'), isFalse);
+      expect(entries.last.containsKey('duringReview'), isFalse);
+      expect(entries.last.containsKey('viewport'), isFalse);
+    },
+  );
+
+  test(
+    'summary rows require three to six distinct pairs and indexed failures',
+    () {
+      Map<String, dynamic> parse(List keys) => parseDesignSpec({
+        'composition': [
+          {'check': 'summaryRows', 'keys': keys},
+        ],
+      });
+      final keys = List.generate(14, (i) => 'k$i');
+      for (final n in [0, 1, 2, 4, 5, 7, 13, 14]) {
+        expect(() => parse(keys.take(n).toList()), throwsFormatException);
+      }
+      expect(
+        () => parse(['a', 'b', 'c', 'd', 'e', 'a']),
+        throwsFormatException,
+      );
+      for (final n in [6, 8, 10, 12]) {
+        final spec = parse(keys.take(n).toList());
+        for (final index in [null, 0, 1, -1, n]) {
+          final problem = designCoverageIssue({
+            'design': {
+              'widgets': n,
+              'specChecked': ['composition'],
+            },
+            'composition': [
+              {
+                'rule': 1,
+                'check': 'summaryRows',
+                'passed': false,
+                'actual': 'color differs',
+                'expected': 'same role',
+                'targetIndex': index,
+                'referenceIndex': 0,
+              },
+            ],
+          }, spec);
+          expect(problem == null, index == 1);
+        }
+      }
+    },
+  );
+  test(
     'a clean audit alone cannot prove the requested layout was measured and restored',
     () {
       const proof = {

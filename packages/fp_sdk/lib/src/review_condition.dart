@@ -2,11 +2,17 @@ import 'package:flutter/widgets.dart';
 
 import 'app_settings_override.dart';
 import 'soft_keyboard.dart';
+import 'primary_view.dart';
 
 /// Keep temporary settings in the isolate. Even if the MCP client disconnects
 /// while taking a preview, the SDK still unwinds the override.
 class ReviewCondition {
   static bool _active = false;
+  static ({String condition, String viewport})? _measuring;
+
+  /// Rendering errors observed during a review may originate behind a
+  /// dialog. This describes when they occurred, without assigning blame.
+  static ({String condition, String viewport})? get measuring => _measuring;
 
   static Future<Map<String, dynamic>> run(
     String name,
@@ -37,7 +43,7 @@ class ReviewCondition {
         focus?.context?.findAncestorWidgetOfExactType<EditableText>() == null) {
       return;
     }
-    final view = WidgetsBinding.instance.platformDispatcher.views.singleOrNull;
+    final view = primaryView;
     if (view == null) return;
     var prior = 0.0;
     var stable = 0;
@@ -61,10 +67,10 @@ class ReviewCondition {
     final originalScale = settings.textScale;
     final originalInset = settings.keyboardInset;
     final original = settings.effectiveMedia();
-    final view = WidgetsBinding.instance.platformDispatcher.views.singleOrNull;
+    final view = primaryView;
     if (view == null || original == null) {
       throw StateError(
-        'Review requires a single view with a Navigator MediaQuery.',
+        'Review requires an identifiable primary view with a Navigator MediaQuery.',
       );
     }
     final real = view.viewInsets.bottom / view.devicePixelRatio;
@@ -96,12 +102,18 @@ class ReviewCondition {
     }
     bool matches() {
       final current = settings.effectiveMedia();
-      return current != null &&
+      return primaryView?.viewId == view.viewId &&
+          current != null &&
           current.scale == scale &&
           (current.inset - inset).abs() <= 0.5 &&
           (view.viewInsets.bottom / view.devicePixelRatio - real).abs() <= 0.5;
     }
 
+    final width = view.physicalSize.width / view.devicePixelRatio;
+    _measuring = (
+      condition: name,
+      viewport: '${width.round()}x${height.round()}',
+    );
     try {
       if (large) await settings.setTextScale(2);
       if (simulate) await settings.setKeyboardInset(inset);
@@ -124,6 +136,7 @@ class ReviewCondition {
         result.remove('conditionPreview');
       }
     } finally {
+      _measuring = null;
       if (large) await settings.setTextScale(originalScale);
       if (simulate) await settings.setKeyboardInset(originalInset);
       condition['restored'] =

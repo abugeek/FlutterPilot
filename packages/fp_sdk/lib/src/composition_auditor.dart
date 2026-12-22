@@ -7,6 +7,7 @@ import 'source_locator.dart';
 import 'type_names.dart';
 
 part 'composition_patterns.dart';
+part 'summary_rows.dart';
 
 typedef _Json = Map<String, dynamic>;
 typedef _Type = ({double size, int weight});
@@ -87,12 +88,15 @@ class CompositionAuditor {
     for (final rule in rules) {
       for (final key in rule['keys']) {
         _matches[key] = [];
+        if (rule['check'] == 'summaryRows') _declared.add(key);
         if (rule['check'] == 'primaryAction') _clipped[key] = [];
       }
     }
   }
 
   final List rules;
+  final _declared = <String>{};
+  int _groupsLeft = 8;
   final _matches = <String, List<(Element, Rect)>>{};
   final _clipped = <String, List<(Element, Rect)>>{};
   final _suggestions = <String, _Json>{};
@@ -126,6 +130,12 @@ class CompositionAuditor {
         return false;
       });
       if (heading != null && _heading == null) _reviewType(heading, element);
+    }
+    if (widget is Column &&
+        widget.children.length >= 3 &&
+        widget.children.length <= 32 &&
+        _groupsLeft > 0) {
+      _discoverRows(element);
     }
     if (widget is Flex && widget.children.length >= 5) {
       _reviewGaps(element, widget);
@@ -209,7 +219,7 @@ class CompositionAuditor {
   }
 
   Map<String, dynamic> result() => {
-    for (final kind in ['weakHierarchy', 'unevenGaps'])
+    for (final kind in ['weakHierarchy', 'unevenGaps', 'summaryDrift'])
       if (_suggestions.values.any((row) => row['kind'] == kind))
         kind: _suggestions.values
             .where((row) => row['kind'] == kind)
@@ -248,6 +258,9 @@ class CompositionAuditor {
     final (last, b) = _matches[keys.last]!.single;
     final check = rule['check'];
     final rtl = Directionality.maybeOf(first) == TextDirection.rtl;
+    if (check == 'summaryRows') {
+      return _summaryRows([for (final key in keys) _matches[key]!.single], rtl);
+    }
     final info = {
       'source': ?SourceLocator.locationOf(last),
       if (first != last) 'reference': ?SourceLocator.locationOf(first),

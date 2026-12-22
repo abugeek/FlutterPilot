@@ -394,3 +394,69 @@ The byte counts measure transport size. Model token usage depends on the
 client, tokenizer and which images the agent receives. This checks tool
 behavior and overhead. It does not measure model design quality or the
 likelihood of a first-pass repair. See the [state review guide](feature-workflow.md#check-the-keyboard-and-large-text).
+
+## Two independent summary features
+
+On December 22, 2026 two independent coding agents each submitted one
+feature to an instrumented Windows debug build. One added a live To-do
+summary to Streak and one added a notes summary to Notive. The brief gave
+the agents the keys, the layout criteria and both viewport sizes. They
+could read the app and use static analysis. A separate host exercised
+their first submissions without providing repair feedback.
+
+| First submission | Stored counts before and after a UI change | Layout contracts | Overall run |
+| --- | --- | --- | --- |
+| Streak 2.13.0 | Total/open/completed 2/0/2 → 2/1/1 after reopening a task | 12/12 | Passed |
+| Notive 1.0.0 | Total/pinned/unpinned 1/0/1 → 1/1/0 after pinning a note | 12/12 | Failed on a host overflow |
+
+We used isolated copies of the [public app trials](public-app-trials.md)
+and synthetic test data. We opened each summary from the host, verified
+the three exact text values against Hive or SQLite, checked that Done
+returned to the original actionable control, changed a record through the
+UI and reopened the dialog. We verified the updated values again.
+The initial layout checks covered heading hierarchy, the label/value
+group and primary action at 390×810 and 1180×800, each at the original
+scale and 2×. The [example plan](fixtures/summary-rows.json) assumes the
+Streak test dialog is already open with two completed tasks.
+
+### What the host exposed
+
+* Streak mounted a second window. Initially the review rejected the
+  multi-view app, and a separate audit counted an unrelated 120×6 dp
+  gesture target from the companion window. Scoping the audit and its
+  previews to the primary view let the unchanged submission run.
+* In Notive the original role grouping treated a 22 sp dialog title as
+  a fourth 16 sp body label. Recognizing the title above its wrappers
+  removed that advisory. The 331 px bottom overflow at 390×810 and 2×
+  text remained. We reproduced it with the dialog closed at
+  `lib/widgets/common/word_style_editor.dart:162:16`. The compact failure
+  now includes the source, viewport and condition. We left the host
+  editor unchanged.
+
+### Controlled defects and cost
+
+After recording first submissions, we temporarily changed one property
+at a time in the Notive dialog. The explicit rule caught all five changes.
+We repeated them without the six cell keys and the automatic design audit
+flagged the same five as advisory. The unmodified group produced no row
+advisory. We restored the original submission after each series.
+
+| Change | Observation |
+| --- | --- |
+| First value tint | #FFB6DA9C against #FFA0CAFD in the second row |
+| Second label weight | 800 against 400 at 16 dp |
+| Centered second label | 123.19 dp spread in column starts |
+| Extra space after the first row | 35 dp gap against 25 dp |
+| Long label with a one-line ellipsis | Second label clipped |
+
+With each dialog open, we interleaved plain, design and explicit-rule
+audits. After one warm-up per mode, seven measurements per mode used
+the session timer and omitted previews. The median design audit before
+and after automatic row discovery was 16 and 16 ms on Streak, 15 and
+14 ms on Notive. The explicit audit took 19 and 16 ms respectively
+afterwards. These small differences do not establish a speedup.
+
+This is a two-feature diagnostic exercise. It does not estimate general
+first-pass success, aesthetic preference or the relative effectiveness
+of different agents. The [balanced study](../tool/feature_bench/README.md)
+requires separate assignments and independent reviews.

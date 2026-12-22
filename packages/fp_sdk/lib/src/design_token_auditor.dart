@@ -54,6 +54,7 @@ class DesignTokenAuditor {
     if (!debugIsWidgetLocalCreation(widget)) return;
     _appWidgets++;
     _composition.observe(element);
+    _conventions.observeTitle(widget);
     final type = widget.runtimeType.toString();
     String? source;
     String? at() => source ??= SourceLocator.locationOf(element);

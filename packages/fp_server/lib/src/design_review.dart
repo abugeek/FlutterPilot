@@ -15,11 +15,12 @@ void _validateComposition(Object? rules) {
           'maxWidth',
           'hierarchy',
           'fieldPair',
+          'summaryRows',
           'emptyState',
           'primaryAction',
         }.contains(rule['check'])) {
       throw const FormatException(
-        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, emptyState or primaryAction with keys.',
+        'Use start, top, gapX, gapY, maxWidth, hierarchy, fieldPair, summaryRows, emptyState or primaryAction with keys.',
       );
     }
     if (rule.containsKey('at') &&
@@ -28,10 +29,13 @@ void _validateComposition(Object? rules) {
     }
     final keys = rule['keys'];
     final check = rule['check'];
+    final summary = check == 'summaryRows';
     final count = check == 'maxWidth' || check == 'primaryAction' ? 1 : 2;
     if (keys is! List ||
-        keys.length != count ||
-        keys.toSet().length != count ||
+        (summary
+            ? keys.length < 6 || keys.length > 12 || keys.length.isOdd
+            : keys.length != count) ||
+        keys.toSet().length != keys.length ||
         keys.any(
           (k) =>
               k is! String ||
@@ -41,7 +45,9 @@ void _validateComposition(Object? rules) {
               RegExp(r'[\x00-\x1f]').hasMatch(k),
         )) {
       throw FormatException(
-        '$check needs $count distinct explicit widget key(s).',
+        summary
+            ? 'summaryRows needs 3–6 pairs of distinct label and value keys in row order.'
+            : '$check needs $count distinct explicit widget key(s).',
       );
     }
     final dp = rule['dp'];
@@ -106,6 +112,17 @@ Map<String, List<Object>> parseDesignSpec(Map spec) {
   return normalized;
 }
 
+bool _validPair(Map row, int count) {
+  final target = row['targetIndex'], reference = row['referenceIndex'];
+  return target is int &&
+      reference is int &&
+      target != reference &&
+      target >= 0 &&
+      target < count &&
+      reference >= 0 &&
+      reference < count;
+}
+
 /// Missing measurements cannot establish agreement with a project rule.
 String? designCoverageIssue(Map data, Map? spec, {String? viewport}) {
   if (data['unavailable'] != null) return '${data['unavailable']}';
@@ -132,6 +149,9 @@ String? designCoverageIssue(Map data, Map? spec, {String? viewport}) {
             row['rule'] != i + 1 ||
             row['check'] != rules[i]['check'] ||
             row['passed'] is! bool ||
+            (row['check'] == 'summaryRows' &&
+                row['passed'] == false &&
+                !_validPair(row, (rules[i]['keys'] as List).length)) ||
             row['actual'] is! String ||
             row['expected'] is! String ||
             row['reason'] != null) {

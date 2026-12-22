@@ -230,6 +230,8 @@ final StructuredSpec _errorSpec = StructuredSpec.object({
   'message': _req(StructuredSpec.string()),
   'location': _opt(StructuredSpec.string()),
   'beforeReload': _req(StructuredSpec.boolean()),
+  'duringReview': _opt(StructuredSpec.string()),
+  'viewport': _opt(StructuredSpec.string()),
 });
 
 final _auditCounts = StructuredSpec.object({
@@ -392,6 +394,8 @@ final structuredContracts = <String, StructuredSpec>{
         StructuredSpec.object({
           'rule': _req(StructuredSpec.integer()),
           'check': _req(StructuredSpec.string()),
+          'targetIndex': _opt(StructuredSpec.integer()),
+          'referenceIndex': _opt(StructuredSpec.integer()),
           'viewport': _req(StructuredSpec.string()),
           'passed': _opt(StructuredSpec.boolean()),
           for (final field in [
@@ -843,10 +847,31 @@ Map<String, dynamic> _structuredError(
 }) {
   final message = error['exception']?.toString() ?? 'Unknown error';
   final stack = error['stackTrace']?.toString();
+  // Flutter's render stack often contains only framework frames. The
+  // SDK already identified the widget's creation site in the error text.
+  final widgetLocation = RegExp(
+    r'\(((?:lib|test|bin|integration_test)/[\w./-]+\.dart:\d+:\d+)\)$',
+  ).firstMatch(error['widget']?.toString() ?? '')?.group(1);
+  final kind = _errorKind(message);
+  final stackLocation = firstAppStackLocation(stack);
+  final review = error['duringReview'], viewport = error['viewport'];
   return {
-    'kind': _errorKind(message),
+    'kind': kind,
     'message': message,
-    'location': ?firstAppStackLocation(stack),
+    'location': ?(kind == 'overflow'
+        ? widgetLocation ?? stackLocation
+        : stackLocation ?? widgetLocation),
+    if (const {
+          'current',
+          'keyboardOpen',
+          'largeText',
+          'simulatedKeyboard',
+        }.contains(review) &&
+        viewport is String &&
+        RegExp(r'^\d{1,5}x\d{1,5}$').hasMatch(viewport)) ...{
+      'duringReview': review,
+      'viewport': viewport,
+    },
     'beforeReload': beforeReload,
   };
 }
@@ -936,6 +961,7 @@ const _extraAuditCounts = [
   'compositionErrors',
   'unevenGaps',
   'weakHierarchy',
+  'summaryDrift',
   'peerDrift',
 ];
 

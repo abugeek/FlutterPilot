@@ -20,7 +20,31 @@ class DesignConventions {
   final _groups = <_Group, Map<String, _Sample>>{};
   bool _limited = false;
 
-  static String? _role(Element element) {
+  // Dialog titles can share their nearest two wrappers with body labels.
+  // Track title roots during the existing parent-first traversal. Scrollable
+  // dialogs can put the owner far beyond the normal ancestor search limit.
+  final _titles = Set<Widget>.identity();
+  void observeTitle(Widget widget) {
+    if (widget is AlertDialog && widget.title != null) {
+      _titles.add(widget.title!);
+    }
+    if (widget is AppBar && widget.title != null) _titles.add(widget.title!);
+  }
+
+  bool _title(Element element) {
+    if (!_titles.contains(element.widget)) return false;
+    // A const widget may also be reused outside the title.
+    return identical(
+          element.findAncestorWidgetOfExactType<AlertDialog>()?.title,
+          element.widget,
+        ) ||
+        identical(
+          element.findAncestorWidgetOfExactType<AppBar>()?.title,
+          element.widget,
+        );
+  }
+
+  String? _role(Element element) {
     if (!HitTestUtils.isElementVisible(element)) return null;
     final widget = element.widget;
     final types = [baseTypeNameOf(widget)];
@@ -33,8 +57,13 @@ class DesignConventions {
     var parents = 0;
     var selected = false;
     var disabled = false;
+    var header = widget is Text && _title(element);
     element.visitAncestorElements((parent) {
       final w = parent.widget;
+      if (widget is Text && !header) {
+        header =
+            (w is Semantics && w.properties.header == true) || _title(parent);
+      }
       if (w is Semantics) {
         selected |= w.properties.selected == true;
         disabled |= w.properties.enabled == false;
@@ -54,6 +83,7 @@ class DesignConventions {
       return ++depth < 18 && w is! Scrollable;
     });
     if (parents == 0) return null;
+    if (header && !types.contains('Header')) types.insert(0, 'Header');
     if (selected) types.insert(0, 'Selected');
     if (disabled) types.insert(0, 'Disabled');
     final dir = Directionality.maybeOf(element) ?? TextDirection.ltr;

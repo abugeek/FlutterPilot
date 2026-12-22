@@ -25,6 +25,12 @@ class RepairMemory {
       'expand': 'Expanded(',
       'wrap': 'Wrap(',
     },
+    'summaryRows': {
+      'expand': 'Expanded(',
+      'alignment': 'TextAlign.end',
+      'sharedType': 'textTheme.',
+      'themeColor': 'colorScheme.',
+    },
     'emptyState': {
       'typeScale': 'textTheme.',
       'alignment': 'textAlign:',

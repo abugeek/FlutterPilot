@@ -1510,7 +1510,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'colors': JsonSchema.array(items: JsonSchema.string()),
               'composition': JsonSchema.array(
                 description:
-                    'Two keys in reading order. fieldPair: equal fields. hierarchy/emptyState: heading, body. primaryAction: one touch button. dp for gaps/maxWidth (one key).',
+                    'Two keys in order. summaryRows: 3–6 label/value Text pairs. hierarchy/emptyState: title, body. One key for primaryAction/maxWidth. dp for gaps/maxWidth.',
                 items: JsonSchema.object(
                   properties: {
                     'check': JsonSchema.string(
@@ -1519,6 +1519,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                         'top',
                         'hierarchy',
                         'fieldPair',
+                        'summaryRows',
                         'emptyState',
                         'primaryAction',
                         'gapX',
@@ -1968,6 +1969,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                       'viewport': viewport,
                       'rule': row['rule'],
                       'check': row['check'],
+                      for (final index in ['targetIndex', 'referenceIndex'])
+                        if (row[index] is int) index: row[index],
                       if (row['passed'] is bool) 'passed': row['passed'],
                       for (final field in [
                         'source',
@@ -2016,6 +2019,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 design?['mismatchCount'] as int? ?? 0,
               );
               for (final entry in const {
+                'summaryDrift': 'Inconsistent summary rows (review)',
                 'peerDrift': 'Style differs from peers (review)',
                 'weakHierarchy': 'Weak heading emphasis (review)',
                 'unevenGaps': 'Uneven gaps between peers (review)',
@@ -2110,6 +2114,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               'coveredText',
               'unevenGaps',
               'weakHierarchy',
+              'summaryDrift',
               'peerDrift',
             ])
               if (data.containsKey(key)) key: n(key),

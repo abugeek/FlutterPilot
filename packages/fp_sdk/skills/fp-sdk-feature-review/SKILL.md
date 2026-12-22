@@ -19,8 +19,8 @@ and sources. Reuse the theme and components in matching states.
 Check scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
 Use `designSpec.composition` for relationships between visible keys,
 e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
-viewport with `at`. Run `fp feature patterns` for fieldPair, emptyState
-and primaryAction checks. Review gap and heading hints before editing.
+viewport with `at`. See `fp feature patterns` for fieldPair, emptyState,
+summaryRows and primaryAction. Review spacing and type hints first.
 Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
 for a screenshot and audit. Check narrow widths. Use audit condition
 `largeText` or `keyboardOpen` after typing. Verify fixes and measure with
@@ -73,7 +73,10 @@ Run `fp feature patterns` offline. Select only patterns that suit the job
 and place them in `visual.designSpec.composition`. Use `fieldPair` for
 two equally important fields, `emptyState` for a title and explanation,
 and `primaryAction` for an enabled touch button. Put keys on the widgets
-themselves. Check project UI imports and localization delegates first.
+themselves. Use `summaryRows` for 3–6 uniform label/value pairs in row
+order. Compare the reported row with its peer before changing a shared
+style. Keep intentional status colors and totals separate. Check project
+UI imports and localization delegates first.
 A compact theme can shrink the actual target even with minimumSize set.
 Verify the measured bounds, then test the action and its result.
 
