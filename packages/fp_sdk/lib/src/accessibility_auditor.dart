@@ -265,10 +265,12 @@ class AccessibilityAuditor {
           ro.hasSize &&
           checked < 200) {
         final text = ro.text.toPlainText().trim();
-        final rect = ro.localToGlobal(Offset.zero) & ro.size;
-        if (text.isNotEmpty && ribbons.any(rect.overlaps)) {
+        // Content can extend past a scroll viewport or under the IME.
+        // Pixels outside the clip belong to other surfaces, not this label.
+        final rect = HitTestUtils.visibleBounds(element);
+        if (rect != null && text.isNotEmpty && ribbons.any(rect.overlaps)) {
           underBanner++;
-        } else if (text.isNotEmpty) {
+        } else if (rect != null && text.isNotEmpty) {
           checked++;
           final color = ro.text.style?.color;
           final pair = dominantPair(

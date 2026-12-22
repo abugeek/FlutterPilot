@@ -28,18 +28,23 @@ class HitTestUtils {
   /// Geometry, paint clips and opacity, independent of whether a label
   /// receives taps. A partly visible widget can be viewed but its centre may
   /// still be unreachable. Flutter only exposes *approximate* paint clips.
-  static bool isElementVisible(Element element) {
+  static bool isElementVisible(Element element) =>
+      visibleBounds(element) != null;
+
+  /// The visible part of a render box after viewport and ancestor clips.
+  /// Overlapping siblings can still intercept taps. Test those separately.
+  static Rect? visibleBounds(Element element) {
     final box = element.renderObject;
     if (box is! RenderBox ||
         !box.attached ||
         !box.hasSize ||
         box.size.isEmpty) {
-      return false;
+      return null;
     }
     final view =
         element.findAncestorWidgetOfExactType<View>()?.view ??
         WidgetsBinding.instance.platformDispatcher.implicitView;
-    if (view == null) return false;
+    if (view == null) return null;
     final size = view.physicalSize / view.devicePixelRatio;
     final screen = Rect.fromLTRB(
       0,
@@ -51,18 +56,18 @@ class HitTestUtils {
       box.getTransformTo(null),
       Offset.zero & box.size,
     ).intersect(screen);
-    if (!visible.isFinite || visible.isEmpty) return false;
+    if (!visible.isFinite || visible.isEmpty) return null;
     RenderObject child = box;
     while (true) {
-      if (_hidden(child)) return false;
+      if (_hidden(child)) return null;
       final parent = child.parent;
-      if (parent == null) return true;
+      if (parent == null) return visible;
       final clip = parent.describeApproximatePaintClip(child);
       if (clip != null && clip.isFinite) {
         visible = visible.intersect(
           MatrixUtils.transformRect(parent.getTransformTo(null), clip),
         );
-        if (!visible.isFinite || visible.isEmpty) return false;
+        if (!visible.isFinite || visible.isEmpty) return null;
       }
       child = parent;
     }
