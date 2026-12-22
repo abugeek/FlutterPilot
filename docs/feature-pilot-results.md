@@ -1189,3 +1189,68 @@ bytes. Other tests were running on the host and the timing ranges overlap.
 The comparison does not isolate automatic discovery overhead or estimate
 model token use. The full all-platform MCP tool list grew by 26 bytes
 (42,512 to 42,538), with 67 tool names unchanged.
+
+## Comparing Appearance settings in ConverterNOW
+
+We opened the existing `/settings` page in ConverterNOW `0b5da2b` on a
+Pixel 10a Android API 37 emulator. The debug view was 411 × 923 dp.
+The untouched page produced no panel hints. The English
+[comparison plan](fixtures/settings-panels.json) asserted four labels
+and the `language` key. Its checkpoint used both the current scale and
+2× text. Only `panelAlignment` was promoted to a blocking finding.
+
+We kept the app's own controls, theme and handlers. We introduced a
+wrapper around the settings rows. An early test with colored DecoratedBoxes
+raised Flutter's warning about hiding ListTile ink effects. We removed
+that variant and restarted. The comparison used nested Material Cards
+with zero elevation instead. A local script returned prewritten patches.
+
+| Layout | Directional outer insets | Decoration | Scored findings across both scales |
+| --- | --- | --- | ---: |
+| Seeded draft | 56 dp start, 16 dp end, plus 12 dp at the start of Theme | Two Cards | 16 |
+| Alignment repair | 56 dp start and 16 dp end for every row | Two Cards | 13 |
+| Single layer | 16 dp on both sides | One Card | 11 |
+
+At the normal scale the Theme row was 327.43 dp wide against 339.43 dp
+on four peers. The five outer layers added 80 dp in height. At 2× only
+three complete rows fit. The outlier still left two matching peers and
+all three rows had excessive insets and nested surfaces. The check
+located the Padding in `settings_page.dart`. The measured widget itself
+was a ListTile created in a shared helper.
+
+### A false regression at large text
+
+An initial comparison rejected both candidates and restored the draft.
+Fixing the outlier made a third row match its peers at 2× and exposed
+previously unreported decoration. The more compact proposal also brought
+the Theme color swatch into view. Its 18 dp padding and explicit color
+were already visible at ordinary scale. Counting them as new regressions
+blocked that proposal.
+
+We separated the alignment and decoration checks, then added
+[matching across text scales](feature-workflow.md#when-more-content-fits-at-large-text).
+For the final comparison the temporary wrapper lived in a helper below
+the original source. Changing it left the existing swatch and banner
+locations stable. The strict count check still applies when locations
+shift. The two advisories remained in the single-layer total.
+
+| Scripted proposal order | Selected | Fresh confirmation | CLI wall time |
+| --- | --- | --- | ---: |
+| Alignment, single layer | 2 | Passed | 9.12 s |
+| Single layer, alignment | 1 | Passed | 8.37 s |
+| Single layer with changed swatch padding, single layer with original padding | 2 | Passed | 8.37 s |
+
+In the third run, changing 18 dp to 22 dp left both candidates with
+11 findings. The changed version failed the comparison because the
+additional large-text spacing advisory could no longer be matched to
+the original measurement. Each run used two builder calls and four
+verifications including the baseline and a fresh check of the selected
+patch. The winner matched the intended file bytes in all three runs.
+We opened and dismissed the language picker on the selected screen.
+We restored the original source, hot restarted and checked the original
+settings page with no new errors.
+
+These are seeded variants on one existing page. The counts include
+repeated advisories at each scale. They measure specific layout checks.
+Overall aesthetic quality, live model performance and token savings
+remain unmeasured.

@@ -96,6 +96,9 @@ Use `summaryRows` for 3–6 uniform label/value pairs in row
 order. Compare the reported row with its peer before changing a shared
 style. Keep intentional status colors and totals separate. Check project
 UI imports and localization delegates first.
+Review `panelGutters`, `panelAlignment` and `nestedPanels` on repeated
+rows. Compare a shared inset or a single surface with the original at
+both text scales. Keep deliberate hierarchy and separate actions.
 A compact theme can shrink the actual target even with minimumSize set.
 Verify the measured bounds, then test the action and its result.
 

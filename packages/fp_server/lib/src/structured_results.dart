@@ -404,6 +404,16 @@ final structuredContracts = <String, StructuredSpec>{
           'name': _req(StructuredSpec.string()),
           'viewport': _req(StructuredSpec.string()),
           'anchorVisible': _opt(StructuredSpec.boolean()),
+          'styleSites': _opt(
+            StructuredSpec.object({
+              for (final key in [
+                'outsideScheme',
+                'offGridSpacing',
+                'offGridRadii',
+              ])
+                key: _opt(StructuredSpec.list(StructuredSpec.string())),
+            }),
+          ),
           'grid': _opt(
             StructuredSpec.object({
               'visible': _req(StructuredSpec.integer()),
@@ -1065,6 +1075,9 @@ const _extraAuditCounts = [
   'narrowText',
   'fieldAlignment',
   'summaryDrift',
+  'panelGutters',
+  'panelAlignment',
+  'nestedPanels',
   'sectionSpacing',
   'peerDrift',
 ];

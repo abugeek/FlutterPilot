@@ -15,6 +15,41 @@ part 'repair_comparison.dart';
 
 typedef FeatureRequest = Future<FeatureJson> Function(FeatureJson message);
 
+// Comparison fingerprints are useful only to the local selector. Keep
+// the actual issue counts and layout measurements in agent requests.
+FeatureJson _agentEvidence(FeatureJson evidence) {
+  final visual = evidence['visual'];
+  return {
+    ...evidence,
+    if (evidence['targets'] case final Map targets)
+      'targets': {
+        for (final e in targets.entries) e.key: _agentEvidence(e.value),
+      },
+    if (evidence['evidence'] case final FeatureJson nested)
+      'evidence': _agentEvidence(nested),
+    if (visual is Map && visual['checkpoints'] is List)
+      'visual': {
+        ...visual,
+        'checkpoints': [
+          for (final screen in visual['checkpoints'])
+            if (screen is Map && screen['states'] is List)
+              {
+                ...screen,
+                'states': [
+                  for (final state in screen['states'])
+                    if (state is Map)
+                      {...state}..remove('sharedStyles')
+                    else
+                      state,
+                ],
+              }
+            else
+              screen,
+        ],
+      },
+  };
+}
+
 /// No actions are automatically replayed after an incomplete observation.
 /// Declared writes may repeat only on a disposable fixture selected by the user.
 class FeatureWorkflow {
@@ -456,7 +491,7 @@ class FeatureWorkflow {
               'context': intelligence,
               'attempt': index + 1,
               'phase': index == 0 ? 'implement' : 'repair',
-              'evidence': ?previous,
+              if (previous != null) 'evidence': _agentEvidence(previous),
               if (rejected != null)
                 'rejectedProposal': {
                   'issues': rejected,
@@ -664,7 +699,7 @@ class FeatureWorkflow {
                     ...roleInput,
                     'context': intelligence,
                     'attempt': index + 1,
-                    'evidence': evidence,
+                    'evidence': _agentEvidence(evidence),
                     'layoutHints': ?attempt['layoutHints'],
                     'quality': commands,
                   }, timeout)

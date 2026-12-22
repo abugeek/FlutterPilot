@@ -846,6 +846,40 @@ estimate uses current layout boxes. Offscreen labels, overlays and
 custom drawing can change the result. Neither finding fails a check
 unless included in `visual.failOn`.
 
+### Compare rows across a screen
+
+On a phone, open the screen and run
+`audit_screen_health(designQuality: true, preview: true)`. Repeat with
+`condition: "largeText"`. The same checks run on feature checkpoints.
+They measure repeated layout boxes, including margins. A painted edge
+can differ from its layout box.
+
+| Advisory | What to inspect |
+| --- | --- |
+| `panelAlignment` | One row starts or ends 6–64 dp away from the shared edge of its peers. Compare the reported width and directional insets. Preserve deliberate indentation. |
+| `panelGutters` | On a phone-width view, rows occupy 45–72% of the available width, or one margin is at least 40 dp with at least 32 dp of imbalance. Check for cumulative padding. |
+| `nestedPanels` | Each decorated row contains another large decorated surface. The hint totals their height differences. Compare one layer while preserving touch feedback and intentional grouping. |
+
+The scan considers up to 64 app-created Material tiles, Cards and
+rectangular decorated Containers or DecoratedBoxes. It looks for at least
+three fully visible rows of the same broad kind in a vertical Column or
+list. Each needs at least 144 dp of width, 40–280 dp of height and at
+most 24 dp between neighbors. The margin check uses a full-width scroll
+area or Scaffold on a 300–600 dp view after horizontal safe insets.
+Nested surfaces must occupy at least 70% of the row width and 55% of its
+height, with at least 16 dp of width and 8 dp of height outside them.
+When available, inset hints point to the local Padding with the largest
+horizontal contribution between the row and its list. Inspect the
+surrounding constraints before editing it.
+
+These are review suggestions. For example, promote only `panelAlignment`
+with `visual.failOn` to require aligned controls while letting the other
+hints inform [repair comparison](#compare-independent-repairs).
+Assert the items that must remain on screen. A shorter list or a custom
+painter can produce fewer hints without a better layout. See the
+[Settings example](fixtures/settings-panels.json) and
+[Android comparison](feature-pilot-results.md#comparing-appearance-settings-in-converternow).
+
 ### Review repeated list rows
 
 Use `audit_screen_health(designQuality: true, preview: true)` in a debug
@@ -1186,8 +1220,9 @@ fp feature run category-repairs.json --team /trusted/team.json --apply --compare
 * The same assertions, reviews, analysis and tests requested for the
   run apply to each candidate. The measured phase, state, viewport,
   text scale and keyboard insets must match. An increased issue count
-  in any scored category for a phase and state rules out a candidate,
-  even when other counts fell. `gridSpace` is a trial suggestion and
+  in a scored category for a phase and state rules out a candidate,
+  with the [repeated style exception](#when-more-content-fits-at-large-text)
+  below. `gridSpace` is a trial suggestion and
   excluded from scoring. An explicit `failOn` still applies. Counts
   combine all viewports in that state.
   A changed location or severity within one count can escape detection.
@@ -1203,6 +1238,34 @@ fp feature run category-repairs.json --team /trusted/team.json --apply --compare
   confirmation. Compare one screen first, then verify the selected edit
   with a separate full flow on each target. See the
   [two-emulator trial](android-field-trials.md#feature-checkpoints-and-repair-selection).
+
+### When more content fits at large text
+
+A shorter layout can reveal a swatch or spacer already visible on the
+same page at ordinary scale. The comparison keeps its advisory in the
+total. Increasing `outsideScheme`, `offGridSpacing` or `offGridRadii`
+at 2× does not disqualify a repair when all of these checks pass for
+that category and session.
+
+* The checkpoint covers one viewport at the current scale below 2× and
+  at 2×, with no keyboard inset.
+* Both attempts have the same complete set of current-scale observations,
+  including repetitions. A site includes the source path, line, column,
+  widget type and measured value. Each attempt's 2× observations are
+  fully contained in its own current-scale set.
+* The requested checks still pass. Explicit `failOn` rules, accessibility
+  findings and layout problems retain their usual behavior. Confirmation
+  rechecks the evidence against the baseline and cannot increase any
+  scored count over the chosen proposal.
+
+`comparison.candidates[].alreadyVisibleAtCurrentScale` records the extra
+counts. Anchored audits can return compact site identifiers under
+`conditions[].styleSites`. The worker compares those locally. The CLI
+omits comparison fingerprints from builder and reviewer requests.
+Missing evidence, shifted source locations, incomplete samples, more
+than 15 sites in a category or older workers retain the strict count
+check. A matching site describes a style in code. It cannot establish
+the identity or intent of a data item rendered there.
 
 ### Keep grid items in view
 

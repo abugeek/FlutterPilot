@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 part 'review_states.dart';
 
 typedef _Json = Map<String, dynamic>;
@@ -293,6 +295,18 @@ const _auditHints = {
     'Misaligned form fields',
     'Compare directional padding and width constraints with adjacent inputs.',
   ),
+  'panelGutters': (
+    'Wide or uneven side margins',
+    'Check for cumulative horizontal insets. Try one shared directional inset and compare at large text. Keep intentional space for other controls.',
+  ),
+  'panelAlignment': (
+    'Inconsistent row bounds',
+    'Compare this row’s outer padding and width constraints with its neighbors. Preserve intentional indentation.',
+  ),
+  'nestedPanels': (
+    'Repeated nested surfaces',
+    'Try a single decorated layer per row. Keep separate surfaces for independent actions and recheck touch targets.',
+  ),
   'sectionSpacing': (
     'Unclear section boundaries',
     'Keep each heading closer to its own paragraph than the previous one. Use sectionStack to check uniform sections.',
@@ -404,6 +418,9 @@ const _advisory = {
   'narrowText',
   'fieldAlignment',
   'summaryDrift',
+  'panelGutters',
+  'panelAlignment',
+  'nestedPanels',
   'sectionSpacing',
   'peerDrift',
   'cardStack',
@@ -581,6 +598,7 @@ class _Review {
   bool restored = false;
   List? samples;
   _Json? issues;
+  Map? styleSites;
   _Review(this.call);
 
   _Json result() => {
@@ -740,6 +758,13 @@ class _Review {
     // Keep uncapped counts for comparisons even when the human-facing
     // list of advisory examples is shortened.
     if (anchor != null) {
+      final proofs = facts['conditions'];
+      if (proofs is List &&
+          proofs.length == 1 &&
+          proofs.first is Map &&
+          proofs.first['styleSites'] is Map) {
+        styleSites = proofs.first['styleSites'] as Map;
+      }
       issues = {
         for (final item in counts.entries)
           if (item.value != 0) item.key: item.value,

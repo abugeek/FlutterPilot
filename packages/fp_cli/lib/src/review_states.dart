@@ -116,6 +116,39 @@ bool hasCheckpointCoverage(_Json spec, List states) {
   return true;
 }
 
+// On a single anchored layout, a repair may make a pre-existing
+// token visible at 2×. Require the complete large-text multiset to be
+// contained in the current one. Preserve only a compact fingerprint of
+// the latter for comparisons across attempts. Never send raw sites.
+Map<String, String>? _sharedStyles(_Review baseline, _Review large) {
+  if (baseline.styleSites == null || large.styleSites == null) return null;
+  final proof = <String, String>{};
+  for (final kind in ['offGridSpacing', 'offGridRadii', 'outsideScheme']) {
+    List<String>? sites(_Review review) {
+      final rows = review.styleSites?[kind];
+      if (rows is! List ||
+          rows.length > 15 ||
+          rows.length != (review.issues?[kind] ?? 0) ||
+          rows.any(
+            (id) =>
+                id is! String || !RegExp(r'^[a-zA-Z0-9_-]{16}$').hasMatch(id),
+          )) {
+        return null;
+      }
+      return List<String>.from(rows)..sort();
+    }
+
+    final a = sites(baseline), b = sites(large);
+    if (a == null || a.isEmpty || b == null) continue;
+    final available = [...a];
+    if (!b.every(available.remove)) continue;
+    proof[kind] = base64Url.encode(
+      sha256.convert(utf8.encode(a.join())).bytes.sublist(0, 12),
+    );
+  }
+  return proof.isEmpty ? null : proof;
+}
+
 Future<_Json> _reviewStates(
   _Json spec,
   _Call call,
@@ -195,6 +228,8 @@ Future<_Json> _reviewStates(
       'restored': review.restored,
       'measurements': ?samples,
       'issues': ?review.issues,
+      if (anchor != null && name == 'largeText' && order.first == 'current')
+        'sharedStyles': ?_sharedStyles(baseline, review),
       'compositionChecked': ?review.summary['compositionChecked'],
     });
     for (final finding in review.findings) {

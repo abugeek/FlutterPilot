@@ -11,6 +11,7 @@ part 'summary_rows.dart';
 part 'section_stack.dart';
 part 'screen_composition.dart';
 part 'list_composition.dart';
+part 'panel_composition.dart';
 part 'grid_composition.dart';
 
 typedef _Json = Map<String, dynamic>;
@@ -110,6 +111,9 @@ class CompositionAuditor {
   Element? _heading;
   final _lists = <Element, List<(Element, Element?)>>{};
   int _tilesLeft = 48;
+  final _panels = <Element, _Panel>{};
+  final _panelGroups = <Element, List<_Panel>>{};
+  int _panelsLeft = 64;
   final _cells = <Element, List<Element>>{};
   int _cellsLeft = 48;
   int _fieldsLeft = 48;
@@ -149,6 +153,7 @@ class CompositionAuditor {
     if (_cellsLeft > 0 && widget is Column && widget.children.length == 2) {
       _collectCell(element);
     }
+    if (_panelsLeft > 0) _collectPanel(element);
     if (_tilesLeft > 0 && _isListTile(widget)) _collectTile(element);
     if (widget is Column &&
         widget.children.length >= 3 &&
@@ -253,11 +258,15 @@ class CompositionAuditor {
   Map<String, dynamic> result() {
     _reviewFields();
     _reviewLists();
+    _reviewPanels();
     _reviewGrids();
     return {
       for (final kind in [
         'weakHierarchy',
         'cardStack',
+        'panelGutters',
+        'panelAlignment',
+        'nestedPanels',
         'gridAlignment',
         'gridSpace',
         'rowAlignment',

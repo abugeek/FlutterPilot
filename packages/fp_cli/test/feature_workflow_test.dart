@@ -773,6 +773,8 @@ Future<void> main() async {
 
     Future<FeatureJson> compare({
       List<Map<String, int>> issues = const [{}, {}, {}],
+      List<String?>? overlap,
+      List<int> largeCounts = const [0, 1, 1, 1],
       int? reject,
       Set<int> broken = const {},
       int? incomplete,
@@ -789,6 +791,7 @@ Future<void> main() async {
         expect(role, 'builder');
         expect(source.readAsStringSync(), original);
         expect(request['evidence']['number'], 1);
+        expect(jsonEncode(request), isNot(contains('sharedStyles')));
         final id = request['candidate'] as int;
         expect(request['priorCandidates'], hasLength(id - 1));
         proposals.add(id);
@@ -844,6 +847,24 @@ Future<void> main() async {
                     },
                   ],
                 },
+                if (overlap != null)
+                  {
+                    'name': 'largeText',
+                    'incomplete': false,
+                    'restored': true,
+                    'issues': {'offGridSpacing': largeCounts[index]},
+                    'sharedStyles': {'offGridSpacing': overlap[index]},
+                    'measurements': [
+                      {
+                        'name': 'largeText',
+                        'viewport': '390x810',
+                        'scale': 2,
+                        'inset': 0,
+                        'deviceInset': 0,
+                        'anchorVisible': true,
+                      },
+                    ],
+                  },
               ],
             },
           ],
@@ -860,6 +881,56 @@ Future<void> main() async {
         compareRepairs: true,
         implement: implement,
       ).run(target ?? spec);
+    }
+
+    final scaled = FeaturePlan({
+      ...plan().data,
+      'visual': {
+        'checkpoints': true,
+        'states': ['largeText'],
+      },
+    });
+    const sites = 'abcdefghijklmnop';
+    const sameCurrent = [
+      {'offGridSpacing': 2},
+      {'offGridSpacing': 2},
+      {'offGridSpacing': 2},
+    ];
+    for (final missing in [null, 'different', '0123456789ABCDEF']) {
+      test(
+        'only reobserved advisories qualify when proof is $missing',
+        () async {
+          final result = await compare(
+            target: scaled,
+            issues: sameCurrent,
+            overlap: [sites, missing, sites, sites],
+          );
+          expect(result['passed'], true, reason: jsonEncode(result));
+          final comparison = result['comparison'];
+          expect(comparison['selected'], 2);
+          expect(comparison['candidates'].first['eligible'], false);
+          expect(comparison['confirmation']['issues'], 3);
+          expect(comparison['confirmation']['alreadyVisibleAtCurrentScale'], {
+            'offGridSpacing': 1,
+          });
+        },
+      );
+    }
+    for (final changedCount in [true, false]) {
+      test(
+        'confirmation rejects new exposure or changed proof (count $changedCount)',
+        () async {
+          final result = await compare(
+            target: scaled,
+            issues: sameCurrent,
+            overlap: [sites, sites, sites, changedCount ? sites : null],
+            largeCounts: [0, 1, 1, changedCount ? 2 : 1],
+          );
+          expect(result['passed'], false);
+          expect(result['comparison']['confirmation']['eligible'], false);
+          expect(source.readAsStringSync(), original);
+        },
+      );
     }
 
     test(

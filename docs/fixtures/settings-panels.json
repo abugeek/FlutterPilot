@@ -1,0 +1,57 @@
+{
+  "id": "settings-panels",
+  "brief": "Keep the appearance settings aligned and preserve all actions. Avoid redundant outer surfaces.",
+  "focus": "lib/pages/settings_page.dart",
+  "cases": [
+    {
+      "name": "Appearance",
+      "steps": [
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Language",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Theme",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Pure black theme",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Theme color",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "language"
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "learn": "off",
+    "checkpoints": true,
+    "preview": true,
+    "states": [
+      "largeText"
+    ],
+    "failOn": [
+      "panelAlignment"
+    ]
+  }
+}

@@ -98,7 +98,9 @@ class _Checkpoints {
         ...review,
         'states': [
           for (final state in review['states'])
-            {...state as FeatureJson}..remove('issues'),
+            {...state as FeatureJson}
+              ..remove('issues')
+              ..remove('sharedStyles'),
         ],
       };
     }

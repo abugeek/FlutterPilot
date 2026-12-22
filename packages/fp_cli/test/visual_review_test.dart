@@ -112,6 +112,60 @@ _Json _sample(String name, {int keyboard = 0, String view = '360x752'}) => {
 };
 
 void main() {
+  test(
+    'only complete style subsets at large text carry a local comparison proof',
+    () async {
+      const a = 'aaaaaaaaaaaaaaaa', b = 'bbbbbbbbbbbbbbbb';
+      Future<_Json> assess(List sites, {int count = 2}) => visualReview(
+        {
+          'preview': false,
+          'states': ['largeText'],
+        },
+        (tool, args) async {
+          final name = args['condition'] as String;
+          return _audit(
+            counts: {'outsideScheme': name == 'current' ? 3 : count},
+            facts: {
+              'conditions': [
+                {
+                  ..._sample(name),
+                  'anchorVisible': true,
+                  'styleSites': {
+                    'outsideScheme': name == 'current' ? [a, a, b] : sites,
+                  },
+                },
+              ],
+            },
+          );
+        },
+        anchor: 'settings',
+      );
+      for (final list in [
+        [a, b],
+        [a, a],
+        [b, b],
+        [a, 'bad'],
+        [a],
+        ['cccccccccccccccc', a],
+      ]) {
+        final result = await assess(list);
+        expect(result['passed'], isTrue);
+        final id = result['states'].last['sharedStyles']?['outsideScheme'];
+        expect(
+          id != null,
+          list.length == 2 &&
+              list.first == a &&
+              (list.last == a || list.last == b),
+        );
+        expect(jsonEncode(result), isNot(contains(a)));
+      }
+      final empty = await assess([], count: 0);
+      expect(
+        empty['states'].last['sharedStyles']['outsideScheme'],
+        hasLength(16),
+      );
+    },
+  );
   test('grid hints include measurements and respect failOn', () async {
     final screen = _Screen()
       ..audit = _audit(
@@ -138,6 +192,46 @@ void main() {
     expect(strict['passed'], false);
     expect(strict['findings'].first['kind'], 'gridAlignment');
   });
+  test(
+    'panel hints share a single audit and can block independently',
+    () async {
+      const kinds = ['panelGutters', 'panelAlignment', 'nestedPanels'];
+      final screen = _Screen()
+        ..audit = _audit(
+          counts: {for (final kind in kinds) kind: 1},
+          facts: {
+            'layoutHints': [
+              for (final kind in kinds)
+                {
+                  'kind': kind,
+                  'source': 'lib/settings.dart:42:3',
+                  'viewport': '411x923',
+                  'details': '3 rows use 267 of 411dp.',
+                },
+            ],
+          },
+        );
+      final result = await visualReview({}, screen.call);
+      expect(result['passed'], isTrue);
+      expect(screen.calls, ['audit_screen_health']);
+      expect(result['findings'], hasLength(3));
+      for (final finding in result['findings']) {
+        expect(finding['severity'], 'advisory');
+        expect(finding['example'], contains('267 of 411dp'));
+        expect(finding['location'], 'lib/settings.dart:42:3');
+      }
+      for (final kind in kinds) {
+        final strict = await visualReview({
+          'failOn': [kind],
+        }, screen.call);
+        expect(strict['passed'], isFalse);
+        final errors = (strict['findings'] as List).where(
+          (f) => f['severity'] == 'error',
+        );
+        expect(errors.single['kind'], kind);
+      }
+    },
+  );
   test('list suggestions are advisory unless explicitly required', () async {
     final screen = _Screen()
       ..audit = _audit(counts: {'cardStack': 1, 'rowAlignment': 1});

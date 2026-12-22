@@ -98,6 +98,12 @@ proposing another edit.
 
 ## Handle a rejected draft
 
+For [panel comparisons](../../docs/feature-workflow.md#compare-rows-across-a-screen),
+vary the layout around the same controls. Keep the labels, text scales,
+actions and assertion targets. Check `priorCandidates` for regressions.
+`alreadyVisibleAtCurrentScale` counts repeated style advisories exposed
+at 2×. They still contribute to the total.
+
 A builder may receive `rejectedProposal` with issues and instructions.
 The rejected draft was never applied. Use the current files for all
 replacement anchors. Any `evidence` is from an earlier applied version.

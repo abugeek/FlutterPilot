@@ -130,6 +130,7 @@ class _RepairComparison {
     final samples = <String, _RepairSample>{};
     final details = <String, FeatureJson>{};
     final blockers = <String>{};
+    final repeated = <String, int>{};
     String? reason;
     for (final entry in reference.entries) {
       final name = entry.key;
@@ -138,11 +139,20 @@ class _RepairComparison {
       final failed = target == null ? <String>{} : _blockers(target);
       blockers.addAll(failed);
       if (sample != null) samples[name] = sample;
+      final observed = <String, int>{};
       final regression = target?['passed'] == false
           ? 'Required checks failed.'
           : sample == null
           ? 'Missing checkpoint evidence.'
-          : sample.regression(entry.value);
+          : sample.regression(entry.value, confirm ? null : observed) ??
+                (confirm ? sample.regression(baseline[name]!, observed) : null);
+      for (final entry in observed.entries) {
+        repeated.update(
+          entry.key,
+          (n) => n + entry.value,
+          ifAbsent: () => entry.value,
+        );
+      }
       if (regression != null)
         reason ??= name.isEmpty ? regression : '$name: $regression';
       details[name] = {
@@ -154,6 +164,7 @@ class _RepairComparison {
     if (targets.length != reference.length) reason ??= 'Session set changed.';
     if (samples.length == reference.length) row['issues'] = _total(samples);
     if (evidence.containsKey('targets')) row['targets'] = details;
+    if (repeated.isNotEmpty) row['alreadyVisibleAtCurrentScale'] = repeated;
     if (attempt['quality']?['passed'] == false) blockers.add('quality');
     for (final entry in (attempt['reviews'] as Map).entries) {
       if (entry.value['passed'] != true) blockers.add(entry.key);
@@ -230,7 +241,8 @@ class _RepairComparison {
 }
 
 class _RepairSample {
-  _RepairSample(this.layouts, this.counts, this.grids);
+  _RepairSample(this.layouts, this.counts, this.grids, this.shared);
+  final Map<(String, String), String> shared;
   final Map<int, ({int visible, int total})> grids;
   final String layouts;
   final Map<(String, String, String), int> counts;
@@ -247,6 +259,7 @@ class _RepairSample {
     if (screens is! List || screens.length != plan.checkpoints.length)
       return null;
     final layouts = <Object>[];
+    final shared = <(String, String), String>{};
     final grids = <int, ({int visible, int total})>{};
     final counts = <(String, String, String), int>{};
     for (final (i, phase) in plan.checkpoints.keys.indexed) {
@@ -285,6 +298,36 @@ class _RepairSample {
             m['deviceInset'],
           ]);
         }
+        final sites = state['sharedStyles'];
+        if (name == 'largeText' &&
+            sites is Map &&
+            states.first['name'] == 'current' &&
+            (state['measurements'] as List).length == 1 &&
+            [states.first, state].every((s) {
+              final m = (s['measurements'] as List).single;
+              return m['deviceInset'] == 0 &&
+                  m['inset'] == 0 &&
+                  m['viewport'] == state['measurements'][0]['viewport'];
+            }) &&
+            states.first['measurements'][0]['scale'] < 2) {
+          for (final kind in [
+            'offGridSpacing',
+            'offGridRadii',
+            'outsideScheme',
+          ]) {
+            final proof = sites[kind];
+            final n = counts[(phase, 'current', kind)];
+            if (proof is String &&
+                RegExp(r'^[a-zA-Z0-9_-]{16}$').hasMatch(proof) &&
+                n != null &&
+                n > 0 &&
+                n <= 15 &&
+                (issues[kind] ?? 0) is int &&
+                (issues[kind] ?? 0) <= n) {
+              shared[(phase, kind)] = proof;
+            }
+          }
+        }
         for (final MapEntry(:key, :value) in issues.entries) {
           if (key is! String || value is! int || value < 0) return null;
           // A space-saving suggestion is an experiment, never a reason to
@@ -294,16 +337,32 @@ class _RepairSample {
         }
       }
     }
-    return _RepairSample(jsonEncode(layouts), counts, grids);
+    return _RepairSample(jsonEncode(layouts), counts, grids, shared);
   }
 
-  String? regression(_RepairSample prior) {
+  String? regression(_RepairSample prior, Map<String, int>? repeated) {
     if (layouts != prior.layouts)
       return 'Changed viewport, scale or keyboard evidence.';
     for (final MapEntry(:key, :value) in counts.entries) {
       final before = prior.counts[key] ?? 0;
       if (value > before) {
         final (phase, state, kind) = key;
+        // Allow only an existing advisory reappearing at large text.
+        // It still counts in ranking. Confirmation cannot add new issues.
+        final proof = shared[(phase, kind)];
+        if (repeated != null &&
+            state == 'largeText' &&
+            proof != null &&
+            prior.shared[(phase, kind)] == proof &&
+            counts[(phase, 'current', kind)] ==
+                prior.counts[(phase, 'current', kind)]) {
+          repeated.update(
+            kind,
+            (n) => n + value - before,
+            ifAbsent: () => value - before,
+          );
+          continue;
+        }
         return '$phase ($state) increased $kind from $before to $value.';
       }
     }

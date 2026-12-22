@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 // Keep this validation in sync with fp_cli visual_review.dart. Both entry points must
 // reject invalid rules before a tool changes the app's viewport.
 void _validateComposition(Object? rules) {
@@ -177,6 +181,56 @@ String? designCoverageIssue(Map data, Map? spec, {String? viewport}) {
   return null;
 }
 
+// Compare advisory observations at the same creation site across scales.
+// Reject truncated sets. Hash the exact source, widget and measured value
+// locally so no additional app paths or labels enter checkpoint responses.
+Map<String, List<String>> _styleSites(Map data) {
+  final result = <String, List<String>>{};
+  for (final (kind, rowsKey, countKey) in const [
+    ('outsideScheme', 'unthemedColors', 'unthemedColorCount'),
+    ('offGridSpacing', 'spacingGridIssues', 'spacingGridIssueCount'),
+    ('offGridRadii', 'offGridRadii', 'offGridRadiusCount'),
+  ]) {
+    final rows = data[rowsKey];
+    if (rows is! List ||
+        rows.length > 15 ||
+        data[countKey] is! int ||
+        rows.length != data[countKey]) {
+      continue;
+    }
+    final ids = <String>[];
+    for (final row in rows) {
+      if (row is! Map) break;
+      final source = row[kind == 'offGridSpacing' ? 'source' : 'location'];
+      final widget = row['widget'];
+      final value = switch (kind) {
+        'offGridSpacing' => row['details'],
+        'offGridRadii' => row['radius'],
+        _ => row['color'],
+      };
+      if (source is! String ||
+          source.length > 160 ||
+          !RegExp(r'^lib[/\\][\w./\\-]+\.dart:\d+:\d+$').hasMatch(source) ||
+          widget is! String ||
+          widget.isEmpty ||
+          widget.length > 120 ||
+          (kind == 'offGridRadii'
+              ? value is! num || !value.isFinite || value <= 0
+              : value is! String || value.isEmpty || value.length > 200) ||
+          (kind == 'offGridSpacing' &&
+              (row['count'] is! int || row['count'] < 1))) {
+        break;
+      }
+      final bytes = utf8.encode(
+        jsonEncode([kind, source, widget, value, row['count']]),
+      );
+      ids.add(base64Url.encode(sha256.convert(bytes).bytes.sublist(0, 12)));
+    }
+    if (ids.length == rows.length) result[kind] = ids;
+  }
+  return result;
+}
+
 /// Never infer a successful condition from a clean audit. An older SDK may
 /// have ignored the request, or the IME may have closed during capture.
 Map<String, dynamic>? reviewMeasurement(Map data, String name) {
@@ -212,7 +266,15 @@ Map<String, dynamic>? reviewMeasurement(Map data, String name) {
     _ => false,
   };
   if (!valid) return null;
+  final sites =
+      data['anchorVisible'] == true &&
+          inset == 0 &&
+          device == 0 &&
+          (name == 'current' || name == 'largeText')
+      ? _styleSites(data)
+      : const {};
   return {
+    if (sites.isNotEmpty) 'styleSites': sites,
     'name': name,
     'viewport': view,
     'scale': scale,

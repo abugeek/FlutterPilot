@@ -78,6 +78,68 @@ void main() {
     });
   }
   test(
+    'style site IDs need complete anchored data and reveal no labels or paths',
+    () {
+      const color = {
+        'widget': 'Container',
+        'location': 'lib/secret.dart:10:3',
+        'color': '#FF133456',
+      };
+      Map? sites(
+        List rows, {
+        int count = 1,
+        bool anchored = true,
+        int inset = 0,
+      }) => reviewMeasurement({
+        'condition': {
+          'name': 'current',
+          'verified': true,
+          'restored': true,
+          'scale': 1,
+          'inset': inset,
+          'deviceInset': inset,
+        },
+        'anchorVisible': anchored,
+        'window': '390x810',
+        'unthemedColorCount': count,
+        'unthemedColors': rows,
+        'spacingGridIssueCount': 0,
+        'spacingGridIssues': [],
+      }, 'current')?['styleSites'];
+      final proof = sites([color])!;
+      expect(proof['outsideScheme'].single, hasLength(16));
+      expect(proof['offGridSpacing'], isEmpty);
+      expect(proof.toString(), isNot(contains('secret')));
+      expect(
+        sites([
+          {...color, 'label': 'private'},
+        ]),
+        proof,
+      );
+      expect(sites([color], anchored: false), isNull);
+      expect(sites([color], inset: 100), isNull);
+      for (final row in [
+        {...color, 'color': '#FF133457'},
+        {...color, 'widget': 'Text'},
+        {...color, 'location': 'lib/secret.dart:11:3'},
+      ]) {
+        expect(sites([row]), isNot(proof));
+      }
+      expect(sites([color], count: 2)!['outsideScheme'], isNull);
+      expect(
+        sites([
+          {...color, 'location': '/home/private.dart:1:2'},
+        ])!['outsideScheme'],
+        isNull,
+      );
+      expect(
+        sites(List.filled(16, color), count: 16)!['outsideScheme'],
+        isNull,
+      );
+    },
+  );
+
+  test(
     'a clean audit alone cannot prove the requested layout was measured and restored',
     () {
       const proof = {
@@ -484,6 +546,9 @@ void main() {
       'rowAlignment': 17,
       'gridSpace': 18,
       'gridAlignment': 19,
+      'panelGutters': 20,
+      'panelAlignment': 21,
+      'nestedPanels': 22,
     };
     final hints = <Map<String, dynamic>>[];
     for (final view in ['390x810', '1180x800']) {
