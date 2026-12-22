@@ -155,6 +155,12 @@ class FeatureCommand extends Command<void> {
         negatable: false,
         help: 'Allow one verified process restart for an afterRestart plan.',
       )
+      ..addOption(
+        'reopen',
+        valueHelp: 'FILE',
+        help:
+            'Allow one guarded recheck after an initState change. Supply type, close and open in JSON. Requires --apply --repeat-cases.',
+      )
       ..addFlag(
         'repeat-cases',
         negatable: false,
@@ -221,6 +227,16 @@ class FeatureCommand extends Command<void> {
   Future<FeatureJson> _dispatch() async {
     final args = argResults!;
     final stats = args['agent-stats'] == true ? AgentStats() : null;
+    final reopenFile = args['reopen'] as String?;
+    if (reopenFile != null &&
+        (args.rest.firstOrNull != 'run' ||
+            reopenFile == '-' ||
+            args['repeat-cases'] != true ||
+            args['apply'] != true)) {
+      usageException(
+        'Use --reopen FILE with feature run --apply --repeat-cases on a disposable fixture.',
+      );
+    }
     if (stats != null &&
         (args['team'] == null ||
             !(args.rest.firstOrNull == 'run' ||
@@ -531,6 +547,9 @@ class FeatureCommand extends Command<void> {
           repairs: int.parse(args['repairs']),
           compareRepairs: args['compare-repairs'],
           repeatCases: args['repeat-cases'],
+          reopen: reopenFile == null
+              ? null
+              : FeatureReopen(await _input(reopenFile)),
           restart: args['restart'],
           timeout: Duration(seconds: seconds),
         );
@@ -553,6 +572,8 @@ class FeatureCommand extends Command<void> {
           'rejectedProposals': ?result['rejectedProposals'],
           'rejected': ?last?['rejected'],
           'reloadHints': ?last?['reloadHints'],
+          'recheck': ?result['recheck'],
+          'recheckAdvice': ?last?['recheckAdvice'],
           if (result['targets'] case final Map targets)
             'targets': _shortTargets(targets, evidence?['targets']),
           'elapsedMs': result['elapsedMs'],

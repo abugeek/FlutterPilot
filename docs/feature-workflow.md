@@ -816,6 +816,59 @@ candidate is ineligible and any earlier winner still needs confirmation.
 The compact result counts `rejectedProposals` and reports `rejected` on a
 final rejection. The saved report retains each attempt's diagnostics.
 
+## Recheck an open screen
+
+Hot reload preserves the state of an open dialog. A new listener registered
+in `initState` can be missing until you reopen it. By default FlutterPilot
+can return `recheckAdvice` after a failed assertion. It leaves the screen
+alone. For a disposable test where closing discards only test data, you can
+authorize one close and reopen before another builder call.
+
+Pick both controls yourself. Keep them in a separate, trusted JSON file,
+such as [this Notive example](fixtures/notive-reopen.json).
+
+```json
+{"type":"CreateFolderDialog","close":"Cancel","open":"New Folder"}
+```
+
+Open the dialog in a debug writer session. Review the entire plan, including
+any side effects of typing values again. For a single builder proposal run
+
+```sh
+fp feature run plan.json --team /trusted/team.json --implement --apply --repeat-cases --reopen /trusted/reopen.json --repairs 0 --agent-stats --json
+```
+
+* `--reopen` requires `--apply --repeat-cases` and one writer session.
+  Each case must contain only `name` and `steps`. Visual checkpoints work.
+  Run setup, retries, per-case reviews, repair comparisons, profiling and
+  process restarts separately. The `reopen` actions in persistence criteria
+  serve a different purpose and cannot authorize these taps.
+* A change to `initState` in a class extending `State<T>` must match the
+  selected widget type `T`. The first failure must be a confirmed
+  `assert_widget` after only assertions, waits or text entry. Any earlier
+  tap, current app error, incomplete evidence or blocking visual finding
+  rules out a recheck.
+* In one action chain the worker checks for one matching widget, waits for
+  the close control, taps it, waits for the open control, checks the widget
+  is gone, taps open and verifies the control and widget returned. This
+  checks visibility. Flutter can still reuse state. Choose a screen whose
+  close action actually disposes it.
+* The same worker reruns the original cases and visual checks on the same
+  app and device, without a second reload or builder call. The regular
+  quality checks and reviewers still decide the outcome. A persistent
+  failure follows the usual repair budget. A broken transition stops the
+  run. If `needsInspection` is set, inspect the app and files before
+  `fp feature acknowledge RUN_ID`.
+
+The summary's `recheck` identifies the attempt, original case and step,
+widget type, outcome and duration. `transitionFailedStep` identifies a
+failed step in the eight-step transition when available. The local report
+keeps the original observation in `attempts[].beforeReopen` and the new
+one in `attempts[].evidence`. The next agent gets the new evidence and
+compact recheck result. A first attempt that needed reopening always has
+`firstPass: false` with `--implement --agent-stats`. See the
+[Android results](feature-pilot-results.md#rechecking-a-mounted-notive-dialog).
+
 ## Measure agent usage
 
 Add `--agent-stats` with `--team`. For a single attempt on a disposable

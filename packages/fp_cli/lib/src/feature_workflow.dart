@@ -31,6 +31,7 @@ class FeatureWorkflow {
     this.implement = false,
     this.apply = false,
     this.repeatCases = false,
+    this.reopen,
     this.restart = false,
     this.repairs = 1,
     this.compareRepairs = false,
@@ -47,6 +48,7 @@ class FeatureWorkflow {
   final String? saveDesign, designScope;
   final bool useDesignMemory;
   final bool implement, apply, repeatCases, analyze, restart;
+  final FeatureReopen? reopen;
   final int repairs;
   final bool compareRepairs;
   final String tests;
@@ -63,6 +65,18 @@ class FeatureWorkflow {
       throw const FormatException(
         'Use --apply with a builder team. --implement requires --apply. Allow 0–3 repairs.',
       );
+    }
+    if (reopen != null) {
+      if (!apply ||
+          !repeatCases ||
+          compareRepairs ||
+          also.isNotEmpty ||
+          restart) {
+        throw const FormatException(
+          'Use --reopen with --apply --repeat-cases on one disposable session without restart or comparison.',
+        );
+      }
+      reopen!.validate(plan);
     }
     if (compareRepairs &&
         (!apply ||
@@ -161,8 +175,11 @@ class FeatureWorkflow {
           if (implement &&
               attempts.isNotEmpty &&
               (attempts.first.containsKey('reviews') ||
+                  attempts.first.containsKey('beforeReopen') ||
                   attempts.first.containsKey('rejected')))
-            'firstPass': attempts.first['passed'] == true,
+            'firstPass':
+                attempts.first['passed'] == true &&
+                !attempts.first.containsKey('beforeReopen'),
         };
       }
       output['stage'] = name;
@@ -172,6 +189,7 @@ class FeatureWorkflow {
     }
 
     String? instance, device;
+    var triedReopen = false;
     Future<FeatureJson> probe({
       bool prepare = false,
       bool reload = false,
@@ -187,6 +205,10 @@ class FeatureWorkflow {
         'expectedInstance': ?instance,
         'expectedDevice': ?device,
         'plan': plan.data,
+        if (reopen != null &&
+            (prepare ||
+                (reload && !triedReopen && reopen!.matches(edits.reloadHints))))
+          'reopen': reopen!.data,
         'prepare': prepare,
         'reload': reload,
       });
@@ -260,6 +282,11 @@ class FeatureWorkflow {
       if (fleet != null) output['targets'] = prepared['targets'];
       if (prepared['ready'] != true) {
         throw StateError(prepared['reason'] ?? 'Readiness check failed.');
+      }
+      if (reopen != null && prepared['reopenSupported'] != true) {
+        throw StateError(
+          'Reopen unavailable. Restart the writer session with the updated CLI.',
+        );
       }
       final restartDevice = prepared['restartDevice'];
       if (restart && (restartDevice is! String || restartDevice.isEmpty)) {
@@ -426,12 +453,53 @@ class FeatureWorkflow {
                 reload: change,
                 observe: collectDesign() ? observe : null,
               );
+        if (evidence['recheck'] case final FeatureJson recheck) {
+          final prior = evidence.remove('beforeReopen');
+          final trigger = prior is FeatureJson
+              ? reopenTrigger(plan, prior)
+              : null;
+          attempt['beforeReopen'] = prior;
+          attempt['evidence'] = evidence;
+          output['recheck'] = {...recheck, 'attempt': index + 1};
+          if (reopen == null ||
+              triedReopen ||
+              !change ||
+              !reopen!.matches(edits.reloadHints) ||
+              prior is! FeatureJson ||
+              prior['instance'] != instance ||
+              prior['device'] != device ||
+              trigger == null ||
+              trigger['case'] != recheck['case'] ||
+              trigger['failedStep'] != recheck['failedStep'] ||
+              recheck['widgetType'] != reopen!.type ||
+              (evidence['incomplete'] == false &&
+                  (evidence['reopened'] != true ||
+                      recheck['reopened'] != true ||
+                      recheck['status'] !=
+                          (evidence['passed'] == true
+                              ? 'passed'
+                              : 'failed')))) {
+            throw StateError(
+              'Unconfirmed reopen evidence. Inspect the app before retrying.',
+            );
+          }
+          triedReopen = true;
+        }
         if (fleet == null &&
             (evidence['instance'] != instance ||
                 evidence['device'] != device)) {
           throw StateError(
             evidence['reason'] ?? 'The app changed during review.',
           );
+        }
+        if (fleet == null &&
+            change &&
+            reopen == null &&
+            !restart &&
+            edits.reloadHints.any((hint) => hint['hook'] == 'initState') &&
+            reopenTrigger(plan, evidence) != null) {
+          attempt['recheckAdvice'] =
+              'An edited initState may not have run on the open screen. Reopen it safely and verify before rewriting. For disposable runs use --reopen FILE --repeat-cases.';
         }
         if (fleet == null) observe(sessionName, evidence);
         if (evidence['incomplete'] == false) baseline?.compare(evidence);
@@ -513,7 +581,11 @@ class FeatureWorkflow {
           verifySources();
         }
         attempt['reviews'] = reviews;
-        measured = attempt;
+        // Keep the first observation in the local report only. Reviewers
+        // and the next builder get the compact recheck and current evidence.
+        measured = attempt.containsKey('beforeReopen')
+            ? (Map<String, dynamic>.of(attempt)..remove('beforeReopen'))
+            : attempt;
         final passed =
             evidence['passed'] == true &&
             commands['passed'] == true &&

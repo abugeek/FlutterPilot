@@ -776,9 +776,9 @@ parameters in ConverterNOW.
 The 24 controlled drafts added a sample widget to one existing file per
 app in memory. Each pair tested an unbounded dialog builder, an expanded
 child in a scrolling column or an unfinished expression against a bounded
-or complete version. ConverterNOW uses `material_ui`, so these controls
-included a prefixed Flutter import. The checks do not infer which widgets
-a third-party library re-exports. Only Notive ran on-device in this trial.
+or complete version. ConverterNOW imports `package:material_ui/material_ui.dart`,
+so its controls included a prefixed Flutter import. The checks do not infer
+which widgets a third-party library re-exports. Only Notive ran on-device in this trial.
 All app source changes were restored.
 
 ### Local cost
@@ -804,3 +804,47 @@ The analyzer dependency increased the executable from 10,117,632 to
 Use the built-in check in `feature run` to avoid an extra process. The
 offline command is for inspecting an edit without a live session. Neither
 the timing trial nor the controlled replays establish a token saving.
+
+## Rechecking a mounted Notive dialog
+
+On December 22, 2026 we repeated the controller listener experiment above
+on Notive `8423e8d` in a Pixel 10a emulator running API 37 at 411 × 923
+logical pixels. The test used the previously repaired dialog and editor,
+the [three-case plan](fixtures/notive-folder-plan.json) and a fixed
+adapter that moved the update from `onChanged` to `initState`. Between
+runs we restored the starting files, hot restarted the app, opened New
+Folder and checked that three spaces left Create disabled.
+
+Each initial observation passed the whitespace case. The field then
+contained `Weekend` but Create was disabled at step 3 of Enable valid name.
+There were no new Flutter errors. With the [reopen file](fixtures/notive-reopen.json)
+the worker used Cancel and New Folder, then repeated the plan. All three
+cases and the final double-text-size check passed. The color scheme
+advisories remained. Each run recorded one builder call, zero repair calls
+and `firstPass: false`.
+
+| Consecutive run | Reopen and recheck | Whole feature run | Cases before | Cases after |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 5.451 s | 10.097 s | 1/3 | 3/3 |
+| 2 | 3.991 s | 6.802 s | 1/3 | 3/3 |
+| 3 | 3.700 s | 6.297 s | 1/3 | 3/3 |
+
+These are elapsed times inside the worker and CLI. The medians were
+3.991 s and 6.802 s. After tightening the checks for completed steps,
+we repeated the successful case separately. The recheck took 3.388 s of
+5.673 s overall. No live model ran in this experiment. These measurements
+cannot establish a token saving, model success rate or general speedup.
+
+| Control | Result |
+| --- | --- |
+| Omit `--reopen` | Failure with advice. No transition. |
+| Select an unrelated widget type | Failure. No transition. |
+| Keep working validation | Passed on the first observation. No transition. |
+| Require 50 characters for a valid name | Still failed after reopening. The original source was restored. |
+| Supply a missing open control | Incomplete. The rebuilt CLI identified step 4 while waiting for the open control. |
+| Viewport could not be confirmed during one missing-control trial | Stopped at the first visual checkpoint before any reopen. We inspected and reset the app before rerunning that control. |
+
+We restored both original checkout files and verified the restarted app
+reported zero uncaught errors. The public app still had two small tap
+targets on its original home screen. Use the [recheck workflow](feature-workflow.md#recheck-an-open-screen)
+only where it is safe to discard input and repeat the cases.

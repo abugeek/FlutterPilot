@@ -36,7 +36,7 @@ FeatureJson edit(String before, String after) => {
 };
 
 class FakeTeam extends FeatureTeam {
-  FakeTeam(this.reply, {bool review = false})
+  FakeTeam(this.reply, {bool review = false, super.stats})
     : super({
         'builder': ['unused'],
         if (review) 'design': ['unused'],
@@ -106,6 +106,201 @@ void main() {
     store = FeatureStore(root);
   });
   tearDown(() => root.deleteSync(recursive: true));
+
+  group('recheck budget and reporting', () {
+    final recipe = FeatureReopen({
+      'type': 'Sheet',
+      'close': 'DismissKey',
+      'open': 'ShowKey',
+    });
+    late List<FeatureJson> messages;
+    late bool supported, recovered, mismatched, changedTarget;
+    setUp(() {
+      source.writeAsStringSync(
+        'class FormState extends State<Sheet> { void initState() { super.initState(); } }',
+      );
+      messages = [];
+      supported = true;
+      recovered = true;
+      mismatched = false;
+      changedTarget = false;
+    });
+
+    Future<FeatureJson> request(FeatureJson body) async {
+      final reply = await app.request(body);
+      if (body['action'] != 'feature') return reply;
+      final result = reply['result'] as FeatureJson;
+      if (body['prepare'] == true) {
+        if (supported) result['reopenSupported'] = true;
+        return reply;
+      }
+      if (app.checks > 1) {
+        result['passed'] = true;
+        return reply;
+      }
+      final prior = {
+        ...result,
+        'failure': 'original local failure',
+        'errors': [],
+        'cases': {
+          'total': 1,
+          'completed': 0,
+          'passed': false,
+          'cleanupFailures': [],
+          'phases': [
+            {'name': 'save', 'passed': false, 'failedStep': 2},
+          ],
+        },
+        'visual': {'incomplete': false, 'passed': true, 'findings': []},
+      };
+      if (body['reopen'] == null) return {'ok': true, 'result': prior};
+      return {
+        'ok': true,
+        'result': <String, dynamic>{
+          ...result,
+          'beforeReopen': prior,
+          if (changedTarget) 'instance': 'elsewhere',
+          'passed': recovered,
+          'reopened': true,
+          'recheck': {
+            'case': 'save',
+            'failedStep': mismatched ? 1 : 2,
+            'widgetType': 'Sheet',
+            'reopened': true,
+            'status': recovered ? 'passed' : 'failed',
+            'elapsedMs': 12,
+          },
+        },
+      };
+    }
+
+    Future<FeatureJson> run({
+      bool repeat = true,
+      FeatureReopen? reopen,
+      int repairs = 0,
+    }) {
+      final team = FakeTeam(
+        (role, body) {
+          messages.add({'role': role, ...body});
+          if (role != 'builder') return {'passed': true, 'findings': []};
+          return {
+            'edits': [
+              body['attempt'] == 1
+                  ? edit('super.initState();', 'super.initState(); listen();')
+                  : edit('listen();', 'listenAgain();'),
+            ],
+          };
+        },
+        review: true,
+        stats: AgentStats(),
+      );
+      return FeatureWorkflow(
+        store,
+        request,
+        team: team,
+        apply: true,
+        implement: true,
+        repeatCases: repeat,
+        reopen: reopen,
+        repairs: repairs,
+      ).run(plan(typing: true));
+    }
+
+    test('default offers advice and never sends transition keys', () async {
+      final r = await run();
+      expect(r['status'], 'failed');
+      expect(r['attempts'].single['recheckAdvice'], contains('--reopen'));
+      expect(app.log.any((b) => b.containsKey('reopen')), isFalse);
+    });
+
+    test('a different State type never triggers a transition', () async {
+      final r = await run(
+        reopen: FeatureReopen({...recipe.data, 'type': 'Other'}),
+      );
+      expect(r['status'], 'failed');
+      expect(app.log.first['reopen']['type'], 'Other');
+      expect(app.log.skip(1).any((b) => b.containsKey('reopen')), isFalse);
+      expect(r.containsKey('recheck'), isFalse);
+    });
+
+    test(
+      'requires explicit replay permission before contacting the worker',
+      () async {
+        await expectLater(
+          run(reopen: recipe, repeat: false),
+          throwsFormatException,
+        );
+        expect(app.log, isEmpty);
+        expect(messages, isEmpty);
+      },
+    );
+
+    test('an older worker stops before the first proposal', () async {
+      supported = false;
+      final r = await run(reopen: recipe);
+      expect(r['status'], 'incomplete');
+      expect(r['reason'], contains('Restart the writer'));
+      expect(messages, isEmpty);
+      expect(app.checks, 0);
+    });
+
+    test(
+      'a recovery is retained locally and never counts as a first pass',
+      () async {
+        final r = await run(reopen: recipe);
+        expect(r['passed'], isTrue, reason: jsonEncode(r));
+        expect(r['agentStats']['firstPass'], isFalse);
+        expect(r['recheck']['attempt'], 1);
+        expect(r['attempts'].single['beforeReopen']['passed'], false);
+        expect(
+          messages.map((m) => m['role']),
+          unorderedEquals(['builder', 'design', 'testing']),
+        );
+        for (final message in messages.skip(1)) {
+          expect(message['evidence']['recheck']['status'], 'passed');
+        }
+        expect(jsonEncode(messages), isNot(contains('original local failure')));
+      },
+    );
+
+    test(
+      'a persistent failure can be repaired but only rechecked once per run',
+      () async {
+        recovered = false;
+        final r = await run(reopen: recipe, repairs: 1);
+        expect(r['passed'], isTrue, reason: jsonEncode(r));
+        expect(r['attempts'], hasLength(2));
+        expect(r['attempts'].last['reloadHints'].single['widgetType'], 'Sheet');
+        expect(
+          app.log.where((b) => b['reopen'] != null).map((b) => b['prepare']),
+          [true, false],
+        );
+        final builder = messages.where((m) => m['role'] == 'builder').last;
+        expect(builder['evidence']['evidence']['recheck']['status'], 'failed');
+        for (final value in [
+          'beforeReopen',
+          'original local failure',
+          'DismissKey',
+          'ShowKey',
+        ]) {
+          expect(jsonEncode(messages), isNot(contains(value)));
+        }
+      },
+    );
+
+    for (final cause in ['changed device', 'wrong step']) {
+      test('rejects a claimed recovery with $cause', () async {
+        changedTarget = cause == 'changed device';
+        mismatched = !changedTarget;
+        final r = await run(reopen: recipe, repairs: 1);
+        expect(r['status'], 'incomplete');
+        expect(r['needsInspection'], true);
+        expect(r['agentStats']['firstPass'], false);
+        expect(app.checks, 1);
+        expect(messages, hasLength(1));
+      });
+    }
+  });
 
   group('literal builder edits', () {
     for (final eol in ['\n', '\r\n']) {

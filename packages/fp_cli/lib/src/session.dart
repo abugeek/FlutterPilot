@@ -300,6 +300,9 @@ class SessionFiles {
                             request['expectedInstance'] as String?,
                         expectedDevice: request['expectedDevice'] as String?,
                         reload: request['reload'] == true,
+                        reopen: request['reopen'] == null
+                            ? null
+                            : FeatureReopen(request['reopen'] as SessionJson),
                         call: mcp.call,
                         tools: mcp.tools,
                         project: projectAnswer,

@@ -89,6 +89,12 @@ Check `reloadHints` on that attempt before diagnosing a failed check on
 a screen that was already mounted. See the
 [proposal checks](../../docs/feature-workflow.md#check-a-proposal-before-writing).
 
+If you receive a `recheck` result, FlutterPilot already tried the
+[operator-approved reopen](../../docs/feature-workflow.md#recheck-an-open-screen).
+Use the latest measurements. A reviewer sees `evidence.recheck` and a
+repair builder sees `evidence.evidence.recheck` on the last measured
+attempt. The full original failure stays in the local run report.
+
 ## Report token usage
 
 [`--agent-stats`](../../docs/feature-workflow.md#measure-agent-usage)

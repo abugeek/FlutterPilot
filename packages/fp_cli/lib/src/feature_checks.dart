@@ -128,8 +128,16 @@ void _reloadHints(
       continue;
     final loc = next.lineInfo.getLocation(current.owner.offset);
     final main = entry.key == 'main';
+    final owner = current.owner;
+    final declaration = owner is ClassDeclaration
+        ? owner
+        : owner.thisOrAncestorOfType<ClassDeclaration>();
+    final args =
+        declaration?.extendsClause?.superclass.typeArguments?.arguments;
+    final widget = args?.length == 1 ? args!.first : null;
     hints.add({
       'hook': main ? 'main' : 'initState',
+      if (!main && widget is NamedType) 'widgetType': widget.name.lexeme,
       'location': '$path:${loc.lineNumber}:${loc.columnNumber}',
       'hint': main
           ? 'Hot reload does not rerun main. Verify startup changes after a restart.'

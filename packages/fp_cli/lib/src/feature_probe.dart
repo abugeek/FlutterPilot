@@ -4,6 +4,7 @@ import 'smoke.dart';
 import 'visual_review.dart';
 
 part 'feature_checkpoints.dart';
+part 'feature_reopen.dart';
 
 typedef FeatureJson = Map<String, dynamic>;
 typedef FeatureCall = Future<FeatureJson> Function(String, FeatureJson);
@@ -562,6 +563,85 @@ Future<FeatureJson> probeFeature(
   bool prepare = false,
   bool learn = false,
   bool reload = false,
+  FeatureReopen? reopen,
+  String? projectRoot,
+  String? expectedInstance,
+  String? expectedDevice,
+}) async {
+  if (reopen != null) {
+    reopen.validate(plan);
+    if (!prepare &&
+        (!reload || expectedInstance == null || expectedDevice == null)) {
+      throw const FormatException('Reopen requires a pinned hot reload.');
+    }
+  }
+
+  Future<FeatureJson> run({bool retry = false}) => _probeOnce(
+    plan,
+    call: call,
+    tools: tools,
+    project: project,
+    prepare: prepare,
+    learn: learn,
+    reload: reload && !retry,
+    projectRoot: projectRoot,
+    expectedInstance: expectedInstance,
+    expectedDevice: expectedDevice,
+    guarded: reopen != null,
+    retry: retry ? reopen : null,
+  );
+
+  final first = await run();
+  if (prepare || reopen == null) return first;
+  final trigger = reopenTrigger(plan, first);
+  if (trigger == null) return first;
+  final clock = Stopwatch()..start();
+  // Keep the worker queue occupied throughout. A second client cannot
+  // slip a command between the failure and the guarded recheck.
+  FeatureJson second;
+  try {
+    second = await run(retry: true);
+  } on Object {
+    second = {
+      'passed': false,
+      'incomplete': true,
+      'reason': 'Recheck interrupted. Inspect the target before continuing.',
+    };
+  }
+  final complete =
+      second['incomplete'] == false &&
+      second['reopened'] == true &&
+      second['instance'] == expectedInstance &&
+      second['device'] == expectedDevice;
+  return {
+    ...second,
+    if (!complete) ...{'passed': false, 'incomplete': true},
+    'beforeReopen': first,
+    'recheck': {
+      ...trigger,
+      'widgetType': reopen.type,
+      'reopened': second['reopened'] == true,
+      'transitionFailedStep': ?second['reopenFailedStep'],
+      'status': !complete
+          ? 'incomplete'
+          : second['passed'] == true
+          ? 'passed'
+          : 'failed',
+      'elapsedMs': clock.elapsedMilliseconds,
+    },
+  };
+}
+
+Future<FeatureJson> _probeOnce(
+  FeaturePlan plan, {
+  required FixtureCall call,
+  required Future<Set<String>> Function() tools,
+  required FeatureJson Function(McpAnswer answer) project,
+  bool prepare = false,
+  bool learn = false,
+  bool reload = false,
+  required bool guarded,
+  FeatureReopen? retry,
   String? projectRoot,
   String? expectedInstance,
   String? expectedDevice,
@@ -605,6 +685,7 @@ Future<FeatureJson> probeFeature(
       'assert_widget',
     ],
     if (reload) 'hot_reload',
+    if (guarded) ...['assert_widget', 'tap_widget', 'wait_for'],
     if (plan.needsRestart) ...[
       'launch_app',
       for (final phase in plan.readback.phases)
@@ -720,7 +801,31 @@ Future<FeatureJson> probeFeature(
       }
       output['samples'] = sample['samples'];
     }
-    return {...output, 'references': refs, 'ready': true};
+    return {
+      ...output,
+      'references': refs,
+      'ready': true,
+      if (guarded) 'reopenSupported': true,
+    };
+  }
+
+  if (retry != null) {
+    if (facts?['errorCount'] != 0)
+      return gap('New errors before reopen. Inspect the app.');
+    final steps = retry.steps;
+    final transition = await call('execute_action_chain', {'steps': steps});
+    if (transition.isError || !_confirmedChain(transition, steps.length)) {
+      final failed = transition.structured?['failedStep'];
+      var where = '';
+      if (failed is int && failed >= 1 && failed <= steps.length) {
+        output['reopenFailedStep'] = failed;
+        where = ' at step $failed (${steps[failed - 1]['tool']})';
+      }
+      return gap(
+        'Could not confirm closing and reopening the screen$where. Inspect the app before retrying.',
+      );
+    }
+    output['reopened'] = true;
   }
 
   if (reload) {
@@ -754,8 +859,17 @@ Future<FeatureJson> probeFeature(
     tools: tools,
     call: (tool, args) async {
       final answer = await call(tool, args);
+      if (guarded &&
+          tool == 'execute_action_chain' &&
+          !_confirmedChain(answer, (args['steps'] as List).length)) {
+        blocked = 'Case steps unconfirmed. Inspect the app before retrying.';
+        return McpAnswer(true, blocked!, []);
+      }
       if (tool == 'get_app_summary') {
         blocked = screenProblem(answer);
+        if (retry != null && answer.structured?['errorCount'] != 0) {
+          blocked ??= 'New errors while reopening. Inspect the app.';
+        }
         if (blocked != null) return McpAnswer(true, blocked!, []);
       }
       return answer;

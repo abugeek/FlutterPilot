@@ -183,7 +183,7 @@ class _Probe {
             'incomplete': false,
             'loading': false,
             'findings': {
-              'overflows': 0,
+              'overflows': counts['overflows'],
               'tapTargets': 0,
               'unlabeled': 0,
               'lowContrast': 0,
@@ -210,6 +210,7 @@ class _Probe {
     bool prepare = false,
     bool learn = false,
     bool reload = false,
+    FeatureReopen? reopen,
     String? expectedInstance,
     String? expectedDevice,
   }) => probeFeature(
@@ -219,6 +220,7 @@ class _Probe {
     prepare: prepare,
     learn: learn,
     reload: reload,
+    reopen: reopen,
     expectedInstance: expectedInstance,
     expectedDevice: expectedDevice,
     project: (answer) => {
@@ -241,6 +243,291 @@ void _incomplete(FeatureJson answer) {
 }
 
 void main() {
+  group('guarded reopen after reload', () {
+    const config = {
+      'type': 'FolderDialog',
+      'close': 'Cancel',
+      'open': 'New Folder',
+    };
+    final recipe = FeatureReopen(config);
+    const edit = {
+      'tool': 'enter_text',
+      'arguments': {'key': 'name', 'text': 'Weekend'},
+    };
+    const enabled = {
+      'tool': 'assert_widget',
+      'arguments': {'key': 'commit', 'enabled': true},
+    };
+    FeatureJson spec([List prefix = const [edit]]) => {
+      'cases': [
+        {
+          'name': 'Enable',
+          'steps': [...prefix, enabled],
+        },
+      ],
+    };
+    late _Probe app;
+    late int cases, transitions;
+    late bool persist;
+    late McpAnswer? Function()? onReopen;
+    late McpAnswer? Function(String, FeatureJson)? intercept;
+    Future<FeatureJson> run({FeatureJson? plan, bool prepare = false}) =>
+        app.run(
+          plan: plan ?? spec(),
+          prepare: prepare,
+          reload: !prepare,
+          reopen: recipe,
+          expectedInstance: 'x',
+          expectedDevice: 'default',
+        );
+    setUp(() {
+      app = _Probe();
+      app.tools.addAll(['wait_for', 'enter_text']);
+      cases = 0;
+      transitions = 0;
+      persist = false;
+      onReopen = null;
+      intercept = null;
+      app.replace = (tool, args) {
+        final override = intercept?.call(tool, args);
+        if (override != null) return override;
+        if (tool != 'execute_action_chain') return null;
+        final steps = args['steps'] as List;
+        if (steps.length == recipe.steps.length) {
+          transitions++;
+          expect(steps, recipe.steps);
+          return onReopen?.call();
+        }
+        cases++;
+        if (cases == 1 || persist) {
+          return McpAnswer(true, 'disabled', [], {
+            'passed': false,
+            'completedSteps': steps.length - 1,
+            'totalSteps': steps.length,
+            'failedStep': steps.length,
+          });
+        }
+        return null;
+      };
+    });
+
+    test(
+      'negotiates availability before editing and never taps in prepare',
+      () async {
+        final result = await run(prepare: true);
+        expect(result['ready'], true);
+        expect(result['reopenSupported'], true);
+        expect(app.names, isNot(contains('execute_action_chain')));
+        app.tools.remove('wait_for');
+        _incomplete(await run(prepare: true));
+      },
+    );
+
+    test(
+      'one guarded transition rechecks the original cases without another reload',
+      () async {
+        final result = await run();
+        expect(result['passed'], true, reason: jsonEncode(result));
+        expect(
+          result['beforeReopen']['cases']['phases'].single['failedStep'],
+          2,
+        );
+        expect(result['beforeReopen']['passed'], false);
+        expect(result['recheck']['case'], 'Enable');
+        expect(result['recheck']['status'], 'passed');
+        expect(result['recheck']['reopened'], true);
+        expect(result['cases']['completed'], 1);
+        expect(app.names.where((name) => name == 'hot_reload'), hasLength(1));
+        final chains = app.log
+            .where((c) => c.tool == 'execute_action_chain')
+            .map((c) => c.args['steps'])
+            .toList();
+        expect(chains.first, chains.last);
+        final guard = chains[1] as List;
+        expect(guard.map((s) => s['tool']), [
+          'assert_widget',
+          'wait_for',
+          'tap_widget',
+          'wait_for',
+          'assert_widget',
+          'tap_widget',
+          'wait_for',
+          'assert_widget',
+        ]);
+        expect(
+          [
+            for (final i in [0, 4, 7]) guard[i]['arguments']['count'],
+          ],
+          [1, 0, 1],
+        );
+        expect(
+          [
+            for (final i in [2, 5]) guard[i]['arguments']['key'],
+          ],
+          ['Cancel', 'New Folder'],
+        );
+        expect(app.names.where((name) => name == 'get_errors'), hasLength(2));
+      },
+    );
+
+    test('a genuine failure never recurses or becomes a pass', () async {
+      persist = true;
+      final result = await run();
+      expect(result['passed'], false);
+      expect(result['incomplete'], false);
+      expect(result['recheck']['status'], 'failed');
+      expect(cases, 2);
+      expect(transitions, 1);
+    });
+
+    test('a passing first observation never reopens', () async {
+      intercept = (name, args) => name == 'execute_action_chain'
+          ? _ok({'passed': true, 'completedSteps': 2, 'totalSteps': 2})
+          : null;
+      final result = await run();
+      expect(result['passed'], true);
+      expect(result.containsKey('recheck'), false);
+      expect(
+        app.names.where((name) => name == 'execute_action_chain'),
+        hasLength(1),
+      );
+    });
+
+    test('no recheck after a tap or non-assertion failure', () async {
+      final result = await run(plan: spec([_tap, edit]));
+      expect(result.containsKey('recheck'), false);
+      intercept = (name, args) => name == 'execute_action_chain'
+          ? McpAnswer(true, 'edit failed', [], {
+              'passed': false,
+              'failedStep': 1,
+            })
+          : null;
+      expect((await run()).containsKey('recheck'), false);
+      expect(transitions, 0);
+    });
+
+    for (final cause in [
+      'error',
+      'visual',
+      'unavailable',
+      'missing',
+      'truncated',
+      'contradictory',
+      'cleanup',
+    ]) {
+      test('stops on $cause before attempting a transition', () async {
+        if (cause == 'error')
+          intercept = (name, args) => name == 'get_errors'
+              ? _errors([
+                  {
+                    'beforeReload': false,
+                    'message': 'oops',
+                    'kind': 'exception',
+                  },
+                ])
+              : null;
+        if (cause == 'visual') app.counts['overflows'] = 1;
+        if (cause == 'unavailable' || cause == 'missing')
+          intercept = (name, args) => name == 'execute_action_chain'
+              ? McpAnswer(true, 'unknown', [], {
+                  'passed': false,
+                  if (cause != 'missing') 'failedStep': 2,
+                  'status': 'unavailable',
+                })
+              : null;
+        if (cause == 'truncated' || cause == 'contradictory') {
+          intercept = (name, args) => name == 'execute_action_chain'
+              ? McpAnswer(true, 'unknown', [], {
+                  'passed': false,
+                  'failedStep': 2,
+                  'totalSteps': 2,
+                  if (cause == 'contradictory') 'completedSteps': 2,
+                })
+              : null;
+        }
+        if (cause == 'cleanup') {
+          final unsafe = spec();
+          unsafe['cases'].first['network'] = 'offline';
+          await expectLater(run(plan: unsafe), throwsFormatException);
+          expect(app.log, isEmpty);
+        } else {
+          final result = await run();
+          expect(
+            result.containsKey('recheck'),
+            false,
+            reason: jsonEncode(result),
+          );
+        }
+        expect(transitions, 0);
+      });
+    }
+
+    for (final cause in [
+      'interrupted',
+      'short',
+      'failed',
+      'new errors',
+      'target',
+    ]) {
+      test('unconfirmed reopen ($cause) prevents another action', () async {
+        if (cause == 'new errors') {
+          intercept = (name, args) =>
+              name == 'get_app_summary' && transitions == 1
+              ? _summary(errorCount: 1)
+              : null;
+        } else if (cause == 'target') {
+          var leases = 0;
+          intercept = (name, args) =>
+              name == 'list_connected_devices' &&
+                  args['writer'] == 'acquire' &&
+                  ++leases == 2
+              ? _ok({
+                  'writer': 'writer',
+                  'instance': 'different',
+                  'device': 'default',
+                })
+              : null;
+        } else {
+          onReopen = () => switch (cause) {
+            'interrupted' => throw StateError('connection lost'),
+            'short' => _ok({
+              'passed': true,
+              'totalSteps': 8,
+              'completedSteps': 7,
+            }),
+            _ => McpAnswer(true, 'No match', [], {
+              'passed': false,
+              'failedStep': 4,
+            }),
+          };
+        }
+        final result = await run();
+        _incomplete(result);
+        expect(result['recheck']['status'], 'incomplete');
+        if (cause == 'failed') {
+          expect(result['recheck']['transitionFailedStep'], 4);
+          expect(result['reason'], contains('step 4 (wait_for)'));
+        }
+        expect(result['beforeReopen']['cases']['completed'], 0);
+        expect(cases, 1);
+        expect(transitions, cause == 'target' ? 0 : 1);
+      });
+    }
+
+    test('operator keys are explicit and cannot be supplied by the plan', () {
+      for (final invalid in <FeatureJson>[
+        {...config, 'open': 'Cancel'},
+        {...config, 'close': ' '},
+        {...config, 'type': 'Foo()'},
+        {...config, 'type': null},
+        {...config, 'extra': 'tap'},
+      ]) {
+        expect(() => FeatureReopen(invalid), throwsFormatException);
+      }
+      expect(() => _plan({'reopen': config}), throwsFormatException);
+    });
+  });
+
   group('case checkpoints', () {
     const cases = [
       {
