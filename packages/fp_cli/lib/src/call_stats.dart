@@ -15,7 +15,8 @@ class StatsLog {
 /// (`.dart_tool/flutterpilot_calls.jsonl`): one JSON object per tool call
 /// (`t` time, `s` session, `tool`, `ms`, `chars`, `err` kind of failure) and,
 /// since task 03, one per listed-set change (`listed`: the tool names the
-/// session was offered, names only).
+/// session was offered, names only). Newer logs can report UTF-8 reply
+/// bytes, repeated calls and the first verified result in each session.
 String callStatsReport(Iterable<String> lines, {int top = 12}) =>
     _Report.parse([StatsLog('', lines.toList())], top: top).toText();
 
@@ -45,6 +46,8 @@ class _Report {
     required this.calls,
     required this.sessionCount,
     required this.logLabels,
+    required this.metrics,
+    required this.totals,
     required this.byTool,
     required this.failures,
     required this.pairs,
@@ -86,11 +89,19 @@ class _Report {
     }
 
     final byTool = <String, List<_Call>>{};
+    final metrics = <String, _SessionMetrics>{};
+    final totals = _SessionMetrics();
     final failures = <String, int>{};
     final pairs = <String, int>{};
     _Call? previous;
     for (final call in calls) {
       byTool.putIfAbsent(call.tool, () => []).add(call);
+      if (call.bytes != null ||
+          call.repeat != null ||
+          call.firstVerifiedMs != null) {
+        totals.add(call);
+        metrics.putIfAbsent(call.session, _SessionMetrics.new).add(call);
+      }
       final err = call.error;
       if (err != null) {
         failures.update('${call.tool}: $err', (n) => n + 1, ifAbsent: () => 1);
@@ -123,6 +134,8 @@ class _Report {
           if (log.label.isNotEmpty) log.label,
       ],
       byTool: byTool,
+      metrics: metrics,
+      totals: totals,
       failures: failures,
       pairs: pairs,
       neverCalled: neverCalled,
@@ -152,6 +165,35 @@ class _Report {
       byTool.entries.toList()
         ..sort((a, b) => b.value.length.compareTo(a.value.length));
 
+  final _SessionMetrics totals;
+  final Map<String, _SessionMetrics> metrics;
+
+  List<Map<String, Object>> _traces() {
+    final grouped =
+        <({String tool, String platform, String stage}), List<int>>{};
+    for (final call in calls) {
+      for (final entry in call.timings.entries) {
+        final key = (
+          tool: call.tool,
+          platform: call.platform,
+          stage: entry.key,
+        );
+        grouped.putIfAbsent(key, () => []).add(entry.value);
+      }
+    }
+    return [
+      for (final e in grouped.entries)
+        {
+          'tool': e.key.tool,
+          'platform': e.key.platform,
+          'stage': e.key.stage,
+          'samples': e.value.length,
+          'p50Us': _percentile(e.value, .5),
+          'p95Us': _percentile(e.value, .95),
+        },
+    ];
+  }
+
   String toText() {
     if (calls.isEmpty) return 'No tool calls logged yet.';
 
@@ -161,18 +203,43 @@ class _Report {
         '${_day(calls.first.time)} to ${_day(calls.last.time)}.',
       );
     if (logLabels.length > 1) out.writeln('Logs: ${logLabels.join(', ')}.');
+    if (metrics.isNotEmpty) {
+      if (totals.byteSamples > 0) {
+        out.writeln(
+          '${totals.replyBytes} reply text bytes measured across '
+          '${totals.byteSamples} of ${calls.length} calls.',
+        );
+      }
+      out.writeln('${totals.repeats} repeated calls.');
+      out.writeln('\nSession metrics');
+      for (final entry in metrics.entries.take(top)) {
+        final s = entry.value;
+        final details = [
+          if (s.byteSamples > 0) '${s.replyBytes} reply text bytes',
+          '${s.repeats} repeated calls',
+          if (s.firstVerifiedMs != null)
+            'first verified result in ${s.firstVerifiedMs} ms',
+        ];
+        out.writeln('  ${entry.key}  ${details.join(', ')}');
+      }
+      if (metrics.length > top) {
+        out.writeln('  … ${metrics.length - top} more sessions (see --json)');
+      }
+    }
     out
       ..writeln()
-      ..writeln('Tools (calls, failed, average time, size: avg/p50/p90):');
+      ..writeln('Tools (calls, failed, time avg/p50/p95, size avg/p50/p90)');
 
     final tools = _tools;
     for (final MapEntry(key: tool, value: list) in tools.take(top)) {
       final failed = list.where((c) => c.error != null).length;
       final chars = list.map((c) => c.chars).toList();
+      final ms = list.map((c) => c.ms).toList();
       out.writeln(
         '  ${tool.padRight(26)} ${'${list.length}'.padLeft(5)}  '
         '${'$failed'.padLeft(4)} failed  '
-        '${_avg(list.map((c) => c.ms)).toString().padLeft(6)} ms  '
+        '${_avg(ms).toString().padLeft(6)} ms  '
+        'p50 ${_percentile(ms, .5)} / p95 ${_percentile(ms, .95)} ms  '
         '${_avg(chars).toString().padLeft(6)} chars  '
         'p50 ${_percentile(chars, 0.5).toString().padLeft(6)}  '
         'p90 ${_percentile(chars, 0.9).toString().padLeft(6)}',
@@ -180,6 +247,17 @@ class _Report {
     }
     if (tools.length > top) out.writeln('  … ${tools.length - top} more tools');
 
+    final stages = _traces();
+    if (stages.isNotEmpty) {
+      out.writeln('\nStage times in µs (p50 / p95, stages overlap)');
+      for (final s in stages.where(
+        (s) => tools.take(top).any((t) => t.key == s['tool']),
+      )) {
+        out.writeln(
+          '  ${s['platform']} ${s['tool']} ${s['stage']}  ${s['p50Us']} / ${s['p95Us']}  n=${s['samples']}',
+        );
+      }
+    }
     if (failures.isNotEmpty) {
       out
         ..writeln()
@@ -224,7 +302,15 @@ class _Report {
 
   Map<String, dynamic> toJson() => {
     'calls': calls.length,
+    if (calls.any((c) => c.timings.isNotEmpty)) 'stages': _traces(),
     'sessions': sessionCount,
+    if (metrics.isNotEmpty) ...{
+      ...totals.toJson(includeFirst: false),
+      'sessionMetrics': [
+        for (final entry in metrics.entries)
+          {'session': entry.key, ...entry.value.toJson()},
+      ],
+    },
     'logs': logLabels,
     'from': calls.isEmpty ? null : _day(calls.first.time),
     'to': calls.isEmpty ? null : _day(calls.last.time),
@@ -235,6 +321,8 @@ class _Report {
           'calls': list.length,
           'failed': list.where((c) => c.error != null).length,
           'msAvg': _avg(list.map((c) => c.ms)),
+          'msP50': _percentile(list.map((c) => c.ms).toList(), .5),
+          'msP95': _percentile(list.map((c) => c.ms).toList(), .95),
           'charsAvg': _avg(list.map((c) => c.chars)),
           'charsP50': _percentile(list.map((c) => c.chars).toList(), 0.5),
           'charsP90': _percentile(list.map((c) => c.chars).toList(), 0.9),
@@ -340,12 +428,53 @@ int _percentile(List<int> values, double p) {
 
 String _day(String time) => time.length >= 10 ? time.substring(0, 10) : time;
 
+class _SessionMetrics {
+  int replyBytes = 0;
+  int byteSamples = 0;
+  int repeats = 0;
+  int? firstVerifiedMs;
+
+  void add(_Call call) {
+    if (call.bytes case final bytes?) {
+      replyBytes += bytes;
+      byteSamples++;
+    }
+    if (call.repeat == true) repeats++;
+    firstVerifiedMs ??= call.firstVerifiedMs;
+  }
+
+  Map<String, int> toJson({bool includeFirst = true}) => {
+    if (byteSamples > 0) 'replyBytes': replyBytes,
+    if (byteSamples > 0) 'replyByteSamples': byteSamples,
+    'repeats': repeats,
+    if (includeFirst && firstVerifiedMs != null)
+      'firstVerifiedMs': firstVerifiedMs!,
+  };
+}
+
+int? _metric(Object? value) => value is int && value >= 0 ? value : null;
+
 class _Call {
   _Call(Map json, this.session)
     : tool = json['tool'] as String,
       time = '${json['t'] ?? ''}',
       ms = (json['ms'] as num?)?.toInt() ?? 0,
       chars = (json['chars'] as num?)?.toInt() ?? 0,
+      bytes = _metric(json['bytes']),
+      repeat = json['repeat'] is bool ? json['repeat'] as bool : null,
+      firstVerifiedMs = _metric(json['firstVerifiedMs']),
+      platform = json['platform'] is String
+          ? json['platform'] as String
+          : 'unknown',
+      timings = json['timingsUs'] is Map
+          ? {
+              for (final entry in (json['timingsUs'] as Map).entries)
+                if (entry.key is String &&
+                    entry.value is int &&
+                    entry.value >= 0)
+                  entry.key as String: entry.value as int,
+            }
+          : const {},
       error = json['err'] as String?;
 
   final String tool;
@@ -353,5 +482,10 @@ class _Call {
   final String time;
   final int ms;
   final int chars;
+  final int? bytes;
+  final bool? repeat;
+  final int? firstVerifiedMs;
+  final String platform;
+  final Map<String, int> timings;
   final String? error;
 }

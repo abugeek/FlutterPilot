@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "name": "Length under larger text",
+      "settings": {"textScale": 2},
+      "steps": [
+        {"tool":"enter_text","arguments":{"key":"LENGTH.meters","text":"1500"}},
+        {"tool":"assert_widget","arguments":{"key":"LENGTH.kilometers","text":"1.5","exact":true}}
+      ],
+      "review": true
+    },
+    {
+      "name": "Offline with the keyboard open",
+      "settings": {"theme":"dark","keyboardInset":220},
+      "network":"offline",
+      "steps": [
+        {"tool":"enter_text","arguments":{"key":"LENGTH.meters","text":"2500"}},
+        {"tool":"assert_widget","arguments":{"key":"LENGTH.kilometers","text":"2.5","exact":true}}
+      ],
+      "review": true
+    }
+  ]
+}

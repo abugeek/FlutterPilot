@@ -16,6 +16,7 @@ Future<void> main(List<String> args) async {
         ..addCommand(AuditCommand())
         ..addCommand(StatsCommand())
         ..addCommand(SmokeCommand())
+        ..addCommand(SessionCommand())
         ..addCommand(MigrateCommand());
 
   try {
