@@ -45,6 +45,7 @@ import 'src/app_nap_stub.dart'
 import 'src/accessibility_auditor.dart';
 import 'src/ai_overlay_manager.dart';
 import 'src/app_settings_override.dart';
+import 'src/review_condition.dart';
 import 'src/error_inspector.dart';
 import 'src/interaction_manager.dart';
 import 'src/navigation_tracker.dart';

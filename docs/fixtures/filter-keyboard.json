@@ -1,0 +1,51 @@
+{
+  "id": "filter-keyboard",
+  "brief": "Keep both unit fields, the empty state and the clear action visible while editing.",
+  "focus": "lib/pages/trial_filters.dart",
+  "cases": [
+    {
+      "name": "Keep the typed destination",
+      "steps": [
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "filter.to",
+            "text": "Feet",
+            "exact": true
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "learn": "off",
+    "states": [
+      "keyboardOpen",
+      "largeText"
+    ],
+    "designSpec": {
+      "composition": [
+        {
+          "check": "fieldPair",
+          "keys": [
+            "filter.from",
+            "filter.to"
+          ]
+        },
+        {
+          "check": "emptyState",
+          "keys": [
+            "filter.title",
+            "filter.body"
+          ]
+        },
+        {
+          "check": "primaryAction",
+          "keys": [
+            "filter.clear"
+          ]
+        }
+      ]
+    }
+  }
+}

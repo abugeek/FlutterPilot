@@ -5,6 +5,62 @@ import 'package:mcp_dart/mcp_dart.dart' show TextContent;
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'a clean audit alone cannot prove the requested layout was measured and restored',
+    () {
+      const proof = {
+        'name': 'keyboardOpen',
+        'verified': true,
+        'restored': true,
+        'scale': 1,
+        'inset': 210,
+        'deviceInset': 210,
+        'other': 'discard',
+      };
+      Map? sample(Map? stamp, {String condition = 'keyboardOpen'}) =>
+          reviewMeasurement({
+            'window': '360x752 (dpr: 2)',
+            'condition': stamp,
+          }, condition);
+      expect(sample(proof), {
+        'name': 'keyboardOpen',
+        'scale': 1,
+        'viewport': '360x752',
+        'inset': 210,
+        'deviceInset': 210,
+      });
+      for (final invalid in [
+        null,
+        {...proof, 'restored': false},
+        {...proof, 'verified': false},
+        {...proof, 'inset': 0},
+        {...proof, 'deviceInset': 0},
+        {...proof, 'scale': double.nan},
+        {...proof, 'name': 'simulatedKeyboard'},
+      ]) {
+        expect(sample(invalid), isNull);
+      }
+      expect(
+        sample({...proof, 'name': 'largeText'}, condition: 'largeText'),
+        isNull,
+      );
+      expect(
+        sample({
+          ...proof,
+          'name': 'simulatedKeyboard',
+        }, condition: 'simulatedKeyboard'),
+        isNull,
+      );
+      expect(
+        sample({
+          ...proof,
+          'name': 'simulatedKeyboard',
+          'deviceInset': 0,
+        }, condition: 'simulatedKeyboard'),
+        isNotNull,
+      );
+    },
+  );
   test('curated checks accept only the expected roles and no dp override', () {
     for (final check in ['fieldPair', 'emptyState', 'primaryAction']) {
       final one = check == 'primaryAction';

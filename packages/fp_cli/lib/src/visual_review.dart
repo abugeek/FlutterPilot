@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+part 'review_states.dart';
+
 typedef _Json = Map<String, dynamic>;
 typedef _Call = Future<_Json> Function(String, _Json);
 
@@ -96,9 +98,16 @@ void _validateComposition(Object? rules) {
 void validateVisualReview(_Json spec) {
   _require(
     spec.keys.every(
-      const {'preview', 'viewports', 'designSpec', 'pairs', 'learn'}.contains,
+      const {
+        'preview',
+        'viewports',
+        'designSpec',
+        'pairs',
+        'learn',
+        'states',
+      }.contains,
     ),
-    'Visual review accepts preview, viewports, designSpec, pairs and learn.',
+    'Visual review accepts preview, viewports, designSpec, pairs, learn and states.',
   );
   if (spec.containsKey('learn')) {
     _require(
@@ -127,6 +136,7 @@ void validateVisualReview(_Json spec) {
       );
     }
   }
+  if (spec.containsKey('states')) _validateStates(spec);
   if (spec.containsKey('designSpec')) {
     final rules = spec['designSpec'];
     if (rules is! Map || rules.isEmpty) {
@@ -452,10 +462,11 @@ String? _location(String? text) => text == null
     ? null
     : RegExp(r'lib[/\\][\w./\\-]+\.dart:\d+(?::\d+)?').firstMatch(text)?[0];
 
-/// At most one audit, one batch visibility check and eight inspections. All
+/// One audit per condition, one batch visibility check and up to eight inspections. All
 /// measurements belong to this invocation, including after a hot reload.
 Future<_Json> visualReview(_Json spec, _Call call, {bool learn = false}) async {
   validateVisualReview(spec);
+  if (spec.containsKey('states')) return _reviewStates(spec, call, learn);
   final review = _Review(call);
   await review.audit(spec, learn);
   if (spec['pairs'] case final List pairs) {
@@ -527,10 +538,11 @@ class _Review {
     return reply;
   }
 
-  Future<void> audit(_Json spec, bool learn) async {
+  Future<void> audit(_Json spec, bool learn, {String? condition}) async {
     final expected = (spec['viewports'] as List?)?.length ?? 1;
     final reply = await request('audit_screen_health', {
       'designQuality': true,
+      'condition': ?condition,
       if (learn) 'conventions': true,
       for (final name in ['designSpec', 'preview', 'viewports'])
         if (spec.containsKey(name)) name: spec[name],
@@ -542,6 +554,21 @@ class _Review {
         'No structured audit. Check the connected app and server versions.',
       );
       return;
+    }
+    if (condition != null) {
+      final measurements = _verifiedStates(
+        facts['conditions'],
+        condition,
+        spec['viewports'] as List?,
+      );
+      if (measurements == null) {
+        missing(
+          'condition',
+          'No verified $condition sample for every size. Check the SDK and keyboard state.',
+        );
+      } else {
+        summary['conditions'] = measurements;
+      }
     }
     if (learn && facts['conventions'] is List) samples = facts['conventions'];
     restored = reply['ok'] == true && facts['restored'] == true;

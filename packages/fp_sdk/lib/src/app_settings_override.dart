@@ -158,11 +158,18 @@ class AppSettingsOverride with WidgetsBindingObserver {
   }
 
   /// The text scale the app's screens get: the one at the root [Navigator].
-  double? effectiveTextScale() {
+  double? effectiveTextScale() => effectiveMedia()?.scale;
+
+  /// Never write the effective value back as a new override. The device may
+  /// use a nonlinear text scaler or change insets after this measurement.
+  ({double scale, double inset})? effectiveMedia() {
     final probe = _find<Navigator>() ?? _find<MediaQuery>();
     final media = probe?.getInheritedWidgetOfExactType<MediaQuery>();
     if (media == null) return null;
-    return media.data.textScaler.scale(100).round() / 100;
+    return (
+      scale: media.data.textScaler.scale(100).round() / 100,
+      inset: media.data.viewInsets.bottom,
+    );
   }
 
   void _hook() {

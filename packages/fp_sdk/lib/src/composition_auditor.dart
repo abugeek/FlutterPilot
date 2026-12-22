@@ -68,6 +68,10 @@ String _suggestRole(Element heading, _Type body) {
 
 Rect? _bounds(Element element) {
   if (!HitTestUtils.isElementVisible(element)) return null;
+  return _boxBounds(element);
+}
+
+Rect? _boxBounds(Element element) {
   final box = element.renderObject as RenderBox;
   final rect = MatrixUtils.transformRect(
     box.getTransformTo(null),
@@ -83,12 +87,14 @@ class CompositionAuditor {
     for (final rule in rules) {
       for (final key in rule['keys']) {
         _matches[key] = [];
+        if (rule['check'] == 'primaryAction') _clipped[key] = [];
       }
     }
   }
 
   final List rules;
   final _matches = <String, List<(Element, Rect)>>{};
+  final _clipped = <String, List<(Element, Rect)>>{};
   final _suggestions = <String, _Json>{};
   Element? _heading;
 
@@ -97,7 +103,13 @@ class CompositionAuditor {
     final key = widget.key;
     if (key is ValueKey<String> && _matches.containsKey(key.value)) {
       final bounds = _bounds(element);
-      if (bounds != null) _matches[key.value]!.add((element, bounds));
+      if (bounds != null) {
+        _matches[key.value]!.add((element, bounds));
+      } else if (_clipped.containsKey(key.value) &&
+          HitTestUtils.fullyClipped(element)) {
+        final box = _boxBounds(element);
+        if (box != null) _clipped[key.value]!.add((element, box));
+      }
     }
     if (widget is Text) {
       // Restrict inference to an explicitly declared header and the next
@@ -212,6 +224,17 @@ class CompositionAuditor {
 
   _Json _measure(Map rule) {
     final keys = rule['keys'] as List;
+    // Visible matches always win. A single fully clipped action is a
+    // measured failure, never a candidate for a tap or a successful check.
+    if (rule['check'] == 'primaryAction' &&
+        _matches[keys.first]!.isEmpty &&
+        _clipped[keys.first]?.length == 1) {
+      final (element, bounds) = _clipped[keys.first]!.single;
+      return {
+        'source': ?SourceLocator.locationOf(element),
+        ..._primaryAction(element, bounds, fullyClipped: true),
+      };
+    }
     for (final (i, key) in keys.indexed) {
       final candidates = _matches[key]!;
       if (candidates.length != 1) {

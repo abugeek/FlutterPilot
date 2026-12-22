@@ -37,6 +37,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
 | Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
 | Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
+| Catch actions hidden by a keyboard or larger text | [Review multiple layouts in one feature run](docs/feature-workflow.md#check-the-keyboard-and-large-text) |
 | Measure agent success across three public apps | [Reproducible benchmark](tool/feature_bench/README.md) |
 | Check repeated field edits or difficult states | [Verified plans](docs/fixtures/conversions-plan.json) and [fixtures](docs/fixtures/README.md) |
 | Inspect UI without changing the app | Connect the server without `fp_sdk`; only inspection tools are available |

@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 import 'feature_probe.dart';
 
+part 'repair_memory.dart';
+
 String _digest(List<int> data) => sha256.convert(data).toString();
 
 String _nonce() =>

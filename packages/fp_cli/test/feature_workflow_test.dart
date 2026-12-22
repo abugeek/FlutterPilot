@@ -149,6 +149,90 @@ void main() {
     },
   );
 
+  test(
+    'repair history follows evidence and reviewer approval, stays opt-in',
+    () async {
+      final memory = RepairMemory(Directory(p.join(root.path, 'private')));
+      final spec = FeaturePlan({
+        ...plan().data,
+        'visual': {
+          'states': ['keyboardOpen'],
+          'designSpec': {
+            'composition': [
+              {
+                'check': 'primaryAction',
+                'keys': ['save'],
+              },
+            ],
+          },
+        },
+      });
+      Future<FeatureJson> request(FeatureJson body) async {
+        final reply = await app.request(body);
+        if (body['action'] == 'feature' && body['prepare'] == false) {
+          reply['result']['visual'] = <String, dynamic>{
+            'passed': app.ok,
+            'states': [
+              {
+                'name': 'keyboardOpen',
+                'measurements': [
+                  {'deviceInset': 249},
+                ],
+              },
+            ],
+            'findings': [
+              if (!app.ok)
+                {
+                  'kind': 'primaryAction',
+                  'target': 'save',
+                  'state': 'keyboardOpen',
+                  'severity': 'error',
+                  'location': 'lib/main.dart:1:1',
+                },
+            ],
+          };
+        }
+        return reply;
+      }
+
+      for (final approved in [false, true]) {
+        app.ok = false;
+        final team = FakeTeam((role, message) {
+          if (role == 'builder') {
+            app.ok = true;
+            return {
+              'edits': [
+                edit('{}', '{ print(MediaQuery.viewInsetsOf(context)); }'),
+              ],
+            };
+          }
+          return {
+            'passed': approved,
+            'findings': approved ? [] : ['Review required'],
+          };
+        }, review: true);
+        final result = await FeatureWorkflow(
+          store,
+          request,
+          team: team,
+          apply: true,
+          repairs: 1,
+          repairMemory: memory,
+        ).run(spec);
+        expect(result['passed'], approved, reason: jsonEncode(result));
+        expect(memory.recall(spec.visual), hasLength(approved ? 1 : 0));
+      }
+      final local = await FeatureWorkflow(store, request).run(spec);
+      expect(local.containsKey('repairHistory'), isFalse);
+      final shared = await FeatureWorkflow(
+        store,
+        request,
+        repairMemory: RepairMemory(memory.home),
+      ).run(spec);
+      expect(shared['repairHistory'].single['verified'], 1);
+    },
+  );
+
   test('enforcement stops before edits on unavailable baseline', () async {
     final runner = FeatureWorkflow(
       store,

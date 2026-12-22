@@ -63,6 +63,12 @@ class FeatureCommand extends Command<void> {
             'Allow a builder to propose exact source edits. Failed changes are rolled back.',
       )
       ..addFlag(
+        'repair-memory',
+        negatable: false,
+        help:
+            'Share local counts of measured repair outcomes across projects. No source or app data.',
+      )
+      ..addFlag(
         'implement',
         negatable: false,
         help: 'Build before the first verification. Requires --apply.',
@@ -283,6 +289,9 @@ class FeatureCommand extends Command<void> {
           store,
           session.request,
           team: team,
+          repairMemory: args['repair-memory']
+              ? RepairMemory(Directory(home))
+              : null,
           analyze: args['analyze'],
           tests: args['tests'],
           apply: args['apply'],
@@ -308,6 +317,10 @@ class FeatureCommand extends Command<void> {
           'reason': ?result['reason'],
           'stage': result['lastStage'],
           'learning': ?evidence?['visual']?['learning'],
+          'states': ?evidence?['visual']?['states'],
+          'repairHistory': ?result['repairHistory'],
+          'repairHistoryUnavailable': ?result['repairHistoryUnavailable'],
+          'repairSignals': ?last?['repairSignals'],
           'needsInspection': ?result['needsInspection'],
           'rollback': ?result['rollback'],
           'casesPassed': ?evidence?['cases']?['completed'],

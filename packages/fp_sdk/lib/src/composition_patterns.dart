@@ -84,7 +84,11 @@ bool? _otherButton(Widget widget) {
   }
 }
 
-_Json _primaryAction(Element element, Rect bounds) {
+_Json _primaryAction(
+  Element element,
+  Rect bounds, {
+  bool fullyClipped = false,
+}) {
   // A hit alone could be a decorative box or a disabled material control.
   final enabled = switch (element.widget) {
     ButtonStyleButton w => w.onPressed != null,
@@ -96,6 +100,18 @@ _Json _primaryAction(Element element, Rect bounds) {
     return {
       'reason':
           'Put the key on a Material button, IconButton or FloatingActionButton.',
+    };
+  }
+  if (fullyClipped) {
+    final view = element.findAncestorWidgetOfExactType<View>()?.view;
+    final top = SoftKeyboard.top(view);
+    return {
+      'passed': false,
+      'actual':
+          'fully clipped, center blocked, full ${_dp(bounds.width)}×${_dp(bounds.height)}dp at y=${_dp(bounds.top)}'
+          '${top == null ? "" : ", keyboard y=${_dp(top)}"}',
+      'expected':
+          'Keep at least 48×48dp of the primary action reachable. Pin it outside scrolling content or reduce nonessential decoration.',
     };
   }
   final target = HitTestUtils.visibleBounds(element);

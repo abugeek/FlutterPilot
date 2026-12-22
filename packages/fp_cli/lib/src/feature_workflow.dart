@@ -18,6 +18,7 @@ class FeatureWorkflow {
     this.store,
     this.request, {
     this.team,
+    this.repairMemory,
     this.implement = false,
     this.apply = false,
     this.repeatCases = false,
@@ -30,6 +31,7 @@ class FeatureWorkflow {
   final FeatureStore store;
   final FeatureRequest request;
   final FeatureTeam? team;
+  final RepairMemory? repairMemory;
   final bool implement, apply, repeatCases, analyze, restart;
   final int repairs;
   final String tests;
@@ -166,6 +168,15 @@ class FeatureWorkflow {
       output['app'] = prepared['app'];
       final patterns = selectedPatterns(plan.visual);
       if (patterns.isNotEmpty) output['designPatterns'] = patterns;
+      final shared = repairMemory;
+      if (shared != null) {
+        try {
+          final history = shared.recall(plan.visual);
+          if (history.isNotEmpty) output['repairHistory'] = history;
+        } on Object {
+          output['repairHistoryUnavailable'] = true;
+        }
+      }
       final roleInput = {
         'id': plan.id,
         'brief': plan.brief,
@@ -177,6 +188,7 @@ class FeatureWorkflow {
         'visual': plan.visual,
         if (patterns.isNotEmpty) 'designPatterns': patterns,
         'designBaseline': ?baseline?.summary,
+        'repairHistory': ?output['repairHistory'],
         'performance': ?plan.data['performance'],
         'app': prepared['app'],
         'references': prepared['references'],
@@ -189,6 +201,7 @@ class FeatureWorkflow {
         final change = index > 0 || implement;
         final attempt = <String, dynamic>{'number': index + 1, 'passed': false};
         final previous = attempts.lastOrNull;
+        List? proposalEdits;
         attempts.add(attempt);
         if (change) {
           stage(index == 0 ? 'implement' : 'repair');
@@ -201,6 +214,7 @@ class FeatureWorkflow {
           }, timeout);
           final files = edits.apply(proposal['edits'], current);
           attempt['edited'] = files;
+          proposalEdits = proposal['edits'];
           current = sourceRevision(root);
           intelligence = await projectIntelligence(
             root,
@@ -307,6 +321,23 @@ class FeatureWorkflow {
             commands['passed'] == true &&
             reviews.values.every((r) => r['passed'] == true);
         attempt['passed'] = passed;
+        if (shared != null && previous != null && proposalEdits != null) {
+          try {
+            final signals = shared.outcomes(
+              previous['evidence'],
+              evidence,
+              proposalEdits,
+              passed: passed,
+            );
+            if (signals.isNotEmpty) {
+              shared.save(signals, passed: passed);
+              attempt['repairSignals'] = signals.toList();
+            }
+          } on Object {
+            // Optional history must never trigger rollback or a replay.
+            output['repairHistoryUnavailable'] = true;
+          }
+        }
         if (passed) {
           output['status'] = 'passed';
           break;

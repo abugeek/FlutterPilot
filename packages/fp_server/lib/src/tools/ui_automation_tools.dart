@@ -1488,6 +1488,14 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'query': JsonSchema.string(
             description: 'Filter by widget, key, file, or text.',
           ),
+          'condition': JsonSchema.string(
+            enumValues: [
+              'current',
+              'largeText',
+              'keyboardOpen',
+              'simulatedKeyboard',
+            ],
+          ),
           'conventions': JsonSchema.boolean(
             description: 'Visible style samples by component.',
           ),
@@ -1559,8 +1567,12 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final keyboard = p['keyboardInset'] != null || p['height'] != null;
         final preview = p['preview'] == true;
         final learn = p['conventions'] == true;
+        final condition = p['condition']?.toString();
         final designQuality =
-            learn || p['designQuality'] == true || p['designSpec'] != null;
+            condition != null ||
+            learn ||
+            p['designQuality'] == true ||
+            p['designSpec'] != null;
         CallToolResult invalid(String message) => CallToolResult(
           isError: true,
           content: [TextContent(text: message)],
@@ -1606,6 +1618,24 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             'Capture conventions on one screen at up to four viewports.',
           );
         }
+        if (condition != null &&
+            (!const {
+                  'current',
+                  'largeText',
+                  'keyboardOpen',
+                  'simulatedKeyboard',
+                }.contains(condition) ||
+                routes.isNotEmpty ||
+                viewports.length > 4 ||
+                p['breakpoints'] != null ||
+                p['restore'] == false ||
+                (condition == 'keyboardOpen' && viewports.isNotEmpty))) {
+          return invalid(
+            'Use a condition on the current screen with restoration. keyboardOpen requires a real keyboard without resizing.',
+          );
+        }
+        final conditions = <Map<String, dynamic>>[];
+        var conditionRestored = true;
         final composition = <Map<String, dynamic>>[];
         BreakpointPlan? plan;
         final observations = <Map<String, dynamic>>[];
@@ -1669,13 +1699,43 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           );
         }
         final auditParams = {
+          'condition': ?condition,
+          if (condition != null && preview) 'conditionPreview': 'true',
           if (designQuality) 'designQuality': 'true',
           if (learn) 'conventions': 'true',
           if (spec != null) 'designSpec': jsonEncode(spec),
         };
         final previewContent = <Content>[];
         final gaps = <String>{};
-        Future<void> addPreview(String label) async {
+        Future<void> addPreview(String label, Map data) async {
+          if (condition != null) {
+            final proof = reviewMeasurement(data, condition);
+            final stamp = data['condition'];
+            if (stamp is! Map || stamp['restored'] != true) {
+              conditionRestored = false;
+              gaps.add('Unable to verify original settings after $condition.');
+            }
+            if (proof == null) {
+              gaps.add(
+                '$label: unverified $condition. Check keyboard, text scaling and SDK version.',
+              );
+              return;
+            }
+            conditions.add(proof);
+            if (!preview) return;
+            final png = data['conditionPreview'];
+            if (png is! String || png.isEmpty) {
+              gaps.add('$label: no preview under $condition.');
+            } else {
+              previewContent.add(
+                TextContent(text: '$label · $condition (0.5×)'),
+              );
+              previewContent.add(
+                ImageContent(data: png, mimeType: 'image/png'),
+              );
+            }
+            return;
+          }
           if (!preview) return;
           final shot = await _callExtensionRaw(
             'ext.flutterpilot.captureScreenshot',
@@ -2349,7 +2409,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           };
 
           final matrixBuffer = StringBuffer(
-            'Responsive Viewport Matrix (${viewports.length} viewport${viewports.length == 1 ? '' : 's'}):\n',
+            '${condition == null ? "" : "$condition · "}Responsive Viewport Matrix (${viewports.length} viewport${viewports.length == 1 ? '' : 's'}):\n',
           );
           final totals = <String, int>{};
           var audited = 0;
@@ -2371,6 +2431,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
           try {
             for (final vp in viewports) {
+              if (!conditionRestored ||
+                  (condition != null && gaps.isNotEmpty)) {
+                break;
+              }
               final sz = presets[vp.toLowerCase()] ?? parseWindowSize(vp);
               if (sz == null) {
                 matrixBuffer.writeln('• $vp: Skipped (unknown dimensions)');
@@ -2447,6 +2511,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 );
                 if (res.isError) {
                   matrixBuffer.writeln('• $label: Audit failed');
+                  if (condition != null) conditionRestored = false;
                   failed++;
                   continue;
                 }
@@ -2498,12 +2563,16 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 }
                 await addPreview(
                   exact ? label : '$label (actual ${actual ?? 'unknown'})',
+                  data,
                 );
                 // Every finding, not just overflows: the matrix used to count
                 // low contrast or small targets and still print "PASS".
                 final priorProfiles = profiles.length;
                 final findings = report(data, sweep: true, at: vp);
-                final clean = findings.startsWith('No ') && exact;
+                final clean =
+                    findings.startsWith('No ') &&
+                    exact &&
+                    (condition == null || gaps.isEmpty);
                 matrixBuffer.writeln(
                   clean
                       ? '• $label: PASS'
@@ -2602,9 +2671,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 failed: failed,
                 skipped: routes.length - matrixRoutes.length,
                 findings: totals,
-                restored: restored,
+                restored: restored && conditionRestored,
                 incomplete: incomplete,
                 loading: false,
+                conditions: conditions,
                 composition: composition,
                 conventions: profiles,
                 reason: gaps.isEmpty ? null : gaps.join(' '),
@@ -2634,7 +2704,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 failed: 1,
                 skipped: 0,
                 findings: const {},
-                restored: true,
+                restored: condition == null,
                 incomplete: true,
                 loading: false,
                 status: 'unavailable',
@@ -2644,12 +2714,24 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           final data = res.data ?? const <String, dynamic>{};
           final body = report(data, sweep: false);
-          await addPreview('Screen');
+          await addPreview('Screen', data);
+          final state = conditions.firstOrNull;
+          final banner = state != null
+              ? "$condition verified · scale ${state['scale']} · inset ${state['inset']}dp · restored.\n"
+              : condition != null
+              ? '${gaps.join(" ")}\n'
+              : '';
           return CallToolResult(
             content: [
-              TextContent(text: body),
+              TextContent(
+                text: condition != null && state == null
+                    ? 'Review incomplete. ${banner.trim()}'
+                    : '$banner$body',
+              ),
               ...previewContent,
-              if (preview && previewContent.isEmpty)
+              if (preview &&
+                  previewContent.isEmpty &&
+                  (condition == null || state != null))
                 TextContent(text: gaps.join('\n')),
             ],
             structuredContent: auditVerdict(
@@ -2659,9 +2741,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               failed: 0,
               skipped: 0,
               findings: screenFindings(data),
-              restored: true,
+              restored: conditionRestored,
               incomplete: gaps.isNotEmpty,
               loading: false,
+              conditions: conditions,
               composition: composition,
               conventions: profiles,
               status: gaps.isNotEmpty ? 'partial' : 'ok',

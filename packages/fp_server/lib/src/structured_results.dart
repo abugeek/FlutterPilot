@@ -358,6 +358,16 @@ final structuredContracts = <String, StructuredSpec>{
     'status': _opt(StructuredSpec.string(oneOf: {'ok', 'unavailable'})),
   }),
   'audit_screen_health': StructuredSpec.object({
+    'conditions': _opt(
+      StructuredSpec.list(
+        StructuredSpec.object({
+          'name': _req(StructuredSpec.string()),
+          'viewport': _req(StructuredSpec.string()),
+          for (final key in ['scale', 'inset', 'deviceInset'])
+            key: _req(StructuredSpec.number()),
+        }),
+      ),
+    ),
     'conventions': _opt(
       StructuredSpec.list(
         StructuredSpec.object({
@@ -954,7 +964,9 @@ Map<String, dynamic> auditVerdict({
   String? reason,
   List<Map<String, dynamic>>? composition,
   List<Map<String, dynamic>>? conventions,
+  List<Map<String, dynamic>>? conditions,
 }) => {
+  if (conditions != null && conditions.isNotEmpty) 'conditions': conditions,
   if (conventions != null && conventions.isNotEmpty) 'conventions': conventions,
   if (composition != null && composition.isNotEmpty) 'composition': composition,
   'requested': requested,

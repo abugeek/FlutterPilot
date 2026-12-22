@@ -272,6 +272,23 @@ void main() {
       final clipped = _audit('primaryAction');
       expect(clipped['passed'], false, reason: '$clipped');
       expect(clipped['actual'], contains('38dp'));
+      Widget outside() =>
+          Transform.translate(offset: const Offset(0, -2000), child: button());
+      await tester.pumpWidget(_page(outside()));
+      final outsideResult = _audit('primaryAction');
+      expect(outsideResult['passed'], false);
+      expect(outsideResult['actual'], contains('fully clipped'));
+      for (final hidden in [
+        Opacity(opacity: 0, child: outside()),
+        Offstage(child: outside()),
+        const SizedBox(),
+      ]) {
+        await tester.pumpWidget(_page(hidden));
+        expect(
+          _audit('primaryAction')['reason'],
+          contains('0 visible matches'),
+        );
+      }
       expect(taps, 0);
     },
   );

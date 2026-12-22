@@ -256,7 +256,7 @@ first-pass success rate, causal advantage or aesthetic preference.
 ### What changed during the trial
 
 * The first two submissions both hit a host integration issue. The task used
-  Flutter Material while ConverterNOW uses `material_ui`. We supplied
+  Flutter Material while ConverterNOW uses the material_ui package. We supplied
   Flutter's Material localization delegate and a Material 3 theme using the
   host brightness and primary color for all three in the same test harness.
   We measured the unchanged submissions in that corrected host.
@@ -347,3 +347,50 @@ issue at more than one width. Streak and Notive ran on Windows. Profile
 performance on a physical device and the other model assignments remain
 unmeasured here. See the [workflow guide](feature-workflow.md) and
 [earlier public app checks](public-app-trials.md) for setup and limitations.
+
+## Keyboard and text scale repair trials
+
+On December 22 we retested the third filter dialog in the instrumented
+ConverterNOW debug build. We added the dialog to the test host for this trial. A local scripted adapter validated the preview files, required a
+measured primary action failure, and proposed a predetermined Dart edit.
+FlutterPilot applied the edit, hot reloaded, repeated the assertion, and
+checked all three composition rules again. These timings exclude app launch,
+opening the dialog, typing, model inference and source preparation.
+
+| 360×752 logical pixels | Clear filters before | After | Run including one repair |
+| --- | --- | --- | ---: |
+| Windows, 2× text | 272×24 dp visible, center blocked | 272×48 dp reachable | 2.191 s |
+| Android 11, 249 dp system inset | 272×19 dp visible, center blocked | 272×48 dp reachable | 2.143 s |
+| Same Android keyboard plus 2× text | Fully clipped at y=656, keyboard starts at 503 | 296×48 dp reachable | 2.307 s |
+
+The Windows run also checked the original layout and a separate simulated
+251 dp inset. Both passed before the first edit. The Android run used the
+system keyboard on a read-only 2 GB emulator. Hiding optional decoration
+repaired each separate failure. The combined case started from that repair.
+It needed less padding, shorter copy and removal of the redundant heading.
+We verified the typed value after reloading and tapped Clear filters after
+the temporary text scale was restored. The combined case initially produced
+incomplete evidence, which led to the fully clipped button diagnostic.
+
+A final Windows review at 390×810 and 1180×800 checked two scales, captured
+four previews and passed all twelve measurements in 2.492 s. The original
+1264×681 viewport was restored. We restored the app and signing configuration
+after testing.
+
+### Cost of a repeated review
+
+With the repaired dialog already open on Windows at 360×752, we ran one
+unmeasured warm-up per configuration, then five interleaved runs of each.
+Medians come from the CLI elapsed timer and a separate wall clock. Each run
+used one field or dialog assertion, three rules per layout and no team.
+
+| Conditions | Workflow | Including CLI startup | JSON stdout | PNGs stored separately |
+| --- | ---: | ---: | ---: | ---: |
+| Current only | 186 ms | 210 ms | 358 B | 0 |
+| Current, 2× and simulated inset | 559 ms | 583 ms | 965 B | 0 |
+| Same three with previews | 583 ms | 606 ms | 1,224 B | 35,735 B |
+
+The byte counts measure transport size. Model token usage depends on the
+client, tokenizer and which images the agent receives. This checks tool
+behavior and overhead. It does not measure model design quality or the
+likelihood of a first-pass repair. See the [state review guide](feature-workflow.md#check-the-keyboard-and-large-text).

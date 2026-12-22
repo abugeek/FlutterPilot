@@ -74,6 +74,20 @@ put keys directly on two plain Text widgets, heading first. Without `at` the
 rule applies at every audited size. Use exact visible ValueKey strings.
 Fix the measured difference at the reported source and recheck all sizes.
 
+## Check the keyboard and large text
+
+After typing, use `audit_screen_health(condition: "keyboardOpen", preview: true)`
+with a `primaryAction` rule on the button. Check the measured device inset.
+A Flutter preview omits system UI. For a desktop rehearsal use
+`condition: "simulatedKeyboard"`. Inspect `condition: "largeText"` at 2×.
+Match preview IDs to states and viewports. If restoration or measurement
+is incomplete, inspect the app before retrying.
+
+A feature plan with `visual.states: ["keyboardOpen","largeText"]` checks
+both scales with the keyboard up. Without a real keyboard, choose
+`["largeText","simulatedKeyboard"]` for independent checks. Avoid weakening
+the checks or disabling text scaling to clear a failure.
+
 ## Prove the result
 
 For example, to check that a change survives reopening a form, start

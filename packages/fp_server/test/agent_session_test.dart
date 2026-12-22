@@ -116,6 +116,8 @@ void main() {
         ('get_memory_details', {'route': '/home'}),
         ('wait_for', {'frames': 2}),
         ('audit_screen_health', {'keyboardInset': 340}),
+        ('audit_screen_health', {'condition': 'largeText'}),
+        ('audit_screen_health', {'condition': 'simulatedKeyboard'}),
         ('verify_feature', {'resume': true}),
         (
           'run_on_devices',

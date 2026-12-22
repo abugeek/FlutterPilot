@@ -103,7 +103,212 @@ class _Screen {
   }
 }
 
+_Json _sample(String name, {int keyboard = 0, String view = '360x752'}) => {
+  'name': name,
+  'viewport': view,
+  'scale': name == 'largeText' ? 2 : 1,
+  'inset': name == 'simulatedKeyboard' ? 251 : keyboard,
+  'deviceInset': keyboard,
+};
+
 void main() {
+  test(
+    'captures three labelled screens, learns on the first only and attributes errors',
+    () async {
+      final calls = <_Json>[];
+      final result = await visualReview(
+        {
+          'states': ['largeText', 'simulatedKeyboard'],
+        },
+        (tool, p) async {
+          expect(tool, 'audit_screen_health');
+          calls.add(p);
+          final name = p['condition'] as String;
+          return {
+            ..._audit(
+              facts: {
+                'conditions': [_sample(name)],
+              },
+              counts: {'overflows': name == 'largeText' ? 1 : 0},
+            ),
+            'artifacts': [
+              {'id': '$name.png', 'bytes': 650, 'path': 'private'},
+            ],
+          };
+        },
+        learn: true,
+      );
+      expect(calls.map((p) => p['condition']), [
+        'current',
+        'largeText',
+        'simulatedKeyboard',
+      ]);
+      expect(calls.map((p) => p['preview']), everyElement(true));
+      expect(calls.map((p) => p['conventions']), [true, null, null]);
+      expect(result['incomplete'], isFalse);
+      expect(result['passed'], isFalse);
+      expect(result['findings'].single['state'], 'largeText');
+      expect(result['artifacts'][1], {
+        'id': 'largeText.png',
+        'state': 'largeText',
+        'viewport': '360x752',
+        'bytes': 650,
+      });
+    },
+  );
+
+  test(
+    'keyboardOpen needs a real stable inset even with preview disabled',
+    () async {
+      for (final pair in [(249, 249), (0, 0), (249, 0), (249, 250)]) {
+        final result = await visualReview(
+          {
+            'states': ['largeText', 'keyboardOpen'],
+            'preview': false,
+          },
+          (tool, p) async {
+            final name = p['condition'] as String;
+            return _audit(
+              facts: {
+                'conditions': [
+                  _sample(
+                    name,
+                    keyboard: name == 'keyboardOpen' ? pair.$1 : pair.$2,
+                  ),
+                ],
+              },
+            );
+          },
+        );
+        final ok = pair == (249, 249);
+        expect(result['passed'], ok);
+        expect(result['incomplete'], !ok);
+        expect(result['artifacts'], isEmpty);
+        expect(result['states'].first['name'], 'keyboardOpen');
+      }
+    },
+  );
+
+  test('bad state combinations fail before any tool runs', () async {
+    final screen = _Screen();
+    for (final spec in <_Json>[
+      {'states': []},
+      {
+        'states': ['current'],
+      },
+      {
+        'states': ['largeText', 'largeText'],
+      },
+      {
+        'states': ['keyboardOpen', 'simulatedKeyboard'],
+      },
+      {
+        'states': ['keyboardOpen'],
+        'viewports': ['phone'],
+      },
+      {
+        'states': ['simulatedKeyboard', 'largeText'],
+        'viewports': ['phone', 'tablet'],
+      },
+    ]) {
+      await expectLater(visualReview(spec, screen.call), throwsFormatException);
+    }
+    expect(screen.calls, isEmpty);
+  });
+
+  test(
+    'missing proof or restoration stops the review before subsequent calls',
+    () async {
+      for (final f in <_Json>[
+        {},
+        {
+          'conditions': [_sample('current')],
+          'restored': false,
+        },
+        {
+          'conditions': [_sample('current', view: '390x810')],
+        },
+        {
+          'conditions': [_sample('current'), _sample('current')],
+        },
+      ]) {
+        final screen = _Screen()..audit = _audit(facts: f);
+        final result = await visualReview({
+          'states': ['largeText'],
+          'viewports': ['360x752'],
+          'preview': false,
+          'pairs': [_pair()],
+        }, screen.call);
+        expect(result['incomplete'], isTrue);
+        expect(screen.calls, ['audit_screen_health']);
+      }
+    },
+  );
+
+  test(
+    'bad scale, duplicate or missing previews cannot satisfy a second review',
+    () async {
+      for (final mode in ['scale', 'reused', 'missing', 'extra']) {
+        final result = await visualReview(
+          {
+            'states': ['largeText'],
+          },
+          (tool, p) async {
+            final name = p['condition'] as String;
+            final second = name == 'largeText';
+            return {
+              ..._audit(
+                facts: {
+                  'conditions': [
+                    {..._sample(name), if (mode == 'scale') 'scale': 1},
+                  ],
+                },
+              ),
+              'artifacts': [
+                if (!second || mode != 'missing')
+                  mode == 'reused' ? 'same.png' : '$name.png',
+                if (second && mode == 'extra') '$name.png',
+              ],
+            };
+          },
+        );
+        expect(result['incomplete'], isTrue, reason: mode);
+      }
+    },
+  );
+
+  test(
+    'two actual viewports by two scales yield four previews in order',
+    () async {
+      final result = await visualReview(
+        {
+          'states': ['largeText'],
+          'viewports': ['phone', '1180x800'],
+        },
+        (tool, p) async {
+          final name = p['condition'] as String;
+          return {
+            ..._audit(
+              audited: 2,
+              facts: {
+                'conditions': [
+                  _sample(name, view: '390x844'),
+                  _sample(name, view: '1180x800'),
+                ],
+              },
+            ),
+            'artifacts': ['$name-a.png', '$name-b.png'],
+          };
+        },
+      );
+      expect(result['passed'], isTrue, reason: jsonEncode(result));
+      expect(result['artifacts'].last, {
+        'id': 'largeText-b.png',
+        'state': 'largeText',
+        'viewport': '1180x800',
+      });
+    },
+  );
   test(
     'pattern keys are validated before the audit, advice follows the requested role',
     () async {

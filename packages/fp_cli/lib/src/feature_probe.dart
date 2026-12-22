@@ -64,6 +64,11 @@ class FeaturePlan {
     }
     validateFixture(fixture);
     validateVisualReview(visual);
+    if (visual.containsKey('states') && data['performance'] != null) {
+      throw const FormatException(
+        'Run visual states in debug separately from profiling.',
+      );
+    }
     if (needsRestart) _validateRestart();
     for (final phase in phases) {
       final args = phase['steps'].last['arguments'] as FeatureJson;
@@ -137,7 +142,7 @@ class FeaturePlan {
     'brief': brief,
     'cases': data['afterRestart'],
     'visual': {
-      for (final k in ['preview', 'viewports', 'designSpec'])
+      for (final k in ['preview', 'viewports', 'designSpec', 'states'])
         if (visual.containsKey(k)) k: visual[k],
     },
   });

@@ -2585,28 +2585,42 @@ extension _WidgetExtensions on FlutterPilot {
       method,
       parameters,
     ) async {
-      final designQuality = parameters['designQuality'] == 'true';
-      // The contrast pass waits for resize animations. Read geometry and
-      // component styles afterwards so moving controls aren't sampled early.
-      final a11y = await AccessibilityAuditor.audit();
-      final auditReport = UiHealthAuditor.audit(
-        designQuality: designQuality,
-        conventions: parameters['conventions'] == 'true',
-        designSpec: parameters['designSpec'] == null
-            ? const {}
-            : jsonDecode(parameters['designSpec']!) as Map<String, dynamic>,
-      );
-      if (designQuality) {
-        auditReport['frames'] = FrameBudgetProfiler.getProfile();
-        auditReport['build'] = kProfileMode ? 'profile' : 'debug';
+      final condition = parameters['condition'];
+      Future<Map<String, dynamic>> measure() async {
+        final designQuality = parameters['designQuality'] == 'true';
+        // The contrast pass waits for resize animations. Read geometry and
+        // component styles afterwards so moving controls aren't sampled early.
+        final a11y = await AccessibilityAuditor.audit();
+        final auditReport = UiHealthAuditor.audit(
+          designQuality: designQuality,
+          conventions: parameters['conventions'] == 'true',
+          designSpec: parameters['designSpec'] == null
+              ? const {}
+              : jsonDecode(parameters['designSpec']!) as Map<String, dynamic>,
+        );
+        if (designQuality) {
+          auditReport['frames'] = FrameBudgetProfiler.getProfile();
+          auditReport['build'] = kProfileMode ? 'profile' : 'debug';
+        }
+        auditReport.addAll(a11y);
+        auditReport['isHealthy'] =
+            auditReport['isHealthy'] == true &&
+            (a11y['unlabeled'] as List).isEmpty &&
+            (a11y['lowContrast'] as List).isEmpty &&
+            (a11y['readingOrderJumps'] as List).isEmpty;
+        if (condition != null && parameters['conditionPreview'] == 'true') {
+          final shot = await FlutterPilot._captureScreenshotData(scale: 0.5);
+          if (shot != null) {
+            auditReport['conditionPreview'] = base64Encode(shot.bytes);
+          }
+        }
+        return auditReport;
       }
-      auditReport.addAll(a11y);
-      auditReport['isHealthy'] =
-          auditReport['isHealthy'] == true &&
-          (a11y['unlabeled'] as List).isEmpty &&
-          (a11y['lowContrast'] as List).isEmpty &&
-          (a11y['readingOrderJumps'] as List).isEmpty;
-      return ServiceExtensionResponse.result(json.encode(auditReport));
+
+      final report = condition == null
+          ? await measure()
+          : await ReviewCondition.run(condition, measure);
+      return ServiceExtensionResponse.result(json.encode(report));
     });
 
     // -- ext.flutterpilot.auditDesignTokens -----------------------------------

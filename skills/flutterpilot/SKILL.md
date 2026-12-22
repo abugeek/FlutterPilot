@@ -32,8 +32,8 @@ e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
 viewport with `at`. Run `fp feature patterns` for fieldPair, emptyState
 and primaryAction checks. Review gap and heading hints before editing.
 Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
-for a screenshot and audit. Check narrow widths, large text and failure
-states. Assert the outcome, fix and repeat. Verify timing with
+for a screenshot and audit. Check narrow widths. Use audit condition
+`largeText` or `keyboardOpen` after typing. Verify fixes and measure with
 `profile_action` in profile mode.
 
 ## Tool Cheat Sheet for AI Agents

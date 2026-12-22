@@ -22,8 +22,8 @@ e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
 viewport with `at`. Run `fp feature patterns` for fieldPair, emptyState
 and primaryAction checks. Review gap and heading hints before editing.
 Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
-for a screenshot and audit. Check narrow widths, large text and failure
-states. Assert the outcome, fix and repeat. Verify timing with
+for a screenshot and audit. Check narrow widths. Use audit condition
+`largeText` or `keyboardOpen` after typing. Verify fixes and measure with
 `profile_action` in profile mode.
 
 ## Run a feature plan from the shell
@@ -88,6 +88,20 @@ Use `maxWidth` with one key and `dp` for a constrained form. For `hierarchy`,
 put keys directly on two plain Text widgets, heading first. Without `at` the
 rule applies at every audited size. Use exact visible ValueKey strings.
 Fix the measured difference at the reported source and recheck all sizes.
+
+## Check the keyboard and large text
+
+After typing, use `audit_screen_health(condition: "keyboardOpen", preview: true)`
+with a `primaryAction` rule on the button. Check the measured device inset.
+A Flutter preview omits system UI. For a desktop rehearsal use
+`condition: "simulatedKeyboard"`. Inspect `condition: "largeText"` at 2×.
+Match preview IDs to states and viewports. If restoration or measurement
+is incomplete, inspect the app before retrying.
+
+A feature plan with `visual.states: ["keyboardOpen","largeText"]` checks
+both scales with the keyboard up. Without a real keyboard, choose
+`["largeText","simulatedKeyboard"]` for independent checks. Avoid weakening
+the checks or disabling text scaling to clear a failure.
 
 ## Prove the result
 

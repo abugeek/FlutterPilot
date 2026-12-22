@@ -150,6 +150,50 @@ String? designCoverageIssue(Map data, Map? spec, {String? viewport}) {
   return null;
 }
 
+/// Never infer a successful condition from a clean audit. An older SDK may
+/// have ignored the request, or the IME may have closed during capture.
+Map<String, dynamic>? reviewMeasurement(Map data, String name) {
+  final proof = data['condition'];
+  final view = data['window']?.toString().split(' ').first;
+  if (proof is! Map ||
+      proof['name'] != name ||
+      proof['verified'] != true ||
+      proof['restored'] != true ||
+      view == null ||
+      !RegExp(r'^\d+x\d+$').hasMatch(view)) {
+    return null;
+  }
+  final scale = proof['scale'],
+      inset = proof['inset'],
+      device = proof['deviceInset'];
+  if (scale is! num ||
+      !scale.isFinite ||
+      scale <= 0 ||
+      inset is! num ||
+      !inset.isFinite ||
+      inset < 0 ||
+      device is! num ||
+      !device.isFinite ||
+      device < 0) {
+    return null;
+  }
+  final valid = switch (name) {
+    'current' => true,
+    'keyboardOpen' => device > 0 && (inset - device).abs() <= 0.5,
+    'simulatedKeyboard' => device == 0 && inset > 0,
+    'largeText' => scale == 2,
+    _ => false,
+  };
+  if (!valid) return null;
+  return {
+    'name': name,
+    'viewport': view,
+    'scale': scale,
+    'inset': inset,
+    'deviceInset': device,
+  };
+}
+
 /// Preserve original rule numbers across layouts. A desktop-only control
 /// can legitimately be missing on a phone.
 Iterable<Map> compositionRows(Map data, Map? spec, String? viewport) sync* {

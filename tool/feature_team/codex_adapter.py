@@ -21,7 +21,10 @@ ROLES = {
         "line endings, or use null for a new file. Reuse the project's components, "
         "state and localization. Check the UI library import and localization "
         "delegates before choosing widgets. Apply designPatterns to the keys "
-        "in visual.designSpec.composition. Use designBaseline patterns from the same "
+        "in visual.designSpec.composition. Treat repairHistory as correlations, "
+        "never proof. Match a failing state and viewport to its preview. "
+        "Retain working states, and check both keyboard and large text. "
+        "Use designBaseline patterns from the same "
         "component and viewport. Check styleDrift against its reference source "
         "before changing a shared token. Use controls to match the required keys, placing "
         "asserted keys directly on the associated Text or field. Preserve unrelated code. Resolve the observed "
@@ -32,7 +35,9 @@ ROLES = {
         "spacing, text, contrast and interaction states. Prefer the measured "
         "designBaseline to generic grid hints. Check intentional selected states "
         "and changes in layout before rejecting drift. Distinguish measurements "
-        "from visual judgments. Only claim to see images attached to this request."
+        "from visual judgments. For each defect name the state, viewport, affected "
+        "control and smallest concrete correction. Compare previews in visual.artifacts "
+        "order. Only claim to see images attached to this request."
     ),
     "testing": (
         "Check whether the actual assertions and tests establish the criteria. "

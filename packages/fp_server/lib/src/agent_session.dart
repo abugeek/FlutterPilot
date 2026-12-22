@@ -55,6 +55,7 @@ bool _needsWriter(String name, Map<String, dynamic> args) {
       args['routes'] != null ||
           args['viewports'] != null ||
           args['breakpoints'] != null ||
+          args['condition'] != null ||
           args['keyboardInset'] != null ||
           args['height'] != null,
     'compare_screenshot' => flag('save'),

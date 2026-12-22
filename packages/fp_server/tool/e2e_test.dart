@@ -718,6 +718,22 @@ Future<void> main(List<String> args) async {
         {},
         ["rebuilds of the app's own widgets"],
       );
+      for (final condition in ['largeText', 'simulatedKeyboard', 'current']) {
+        await check(
+          'audit captures and restores $condition',
+          'audit_screen_health',
+          {'condition': condition, 'preview': true},
+          [
+            '$condition verified',
+            if (condition == 'largeText') 'scale 2',
+            'restored.',
+          ],
+          false,
+          Duration.zero,
+          null,
+          true,
+        );
+      }
       await check(
         'fieldPair reports the wrong widget roles as incomplete',
         'audit_screen_health',

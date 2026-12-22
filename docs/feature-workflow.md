@@ -163,6 +163,81 @@ render. For phone widths on Windows, resize a desktop app that permits them.
   Run reports live under `.dart_tool/flutterpilot/features/`. They can include
   app text, errors, source locations and reviewer feedback. Keep them private.
 
+### Check the keyboard and large text
+
+A dialog can pass its layout checks with the keyboard closed and lose its
+only action when the user types. On a disposable device, finish your cases
+with a focused field and an assertion on its value. Add this to the plan.
+
+```json
+{
+  "visual": {
+    "states": ["keyboardOpen", "largeText"],
+    "designSpec": {
+      "composition": [
+        {"check": "primaryAction", "keys": ["filter.clear"]}
+      ]
+    }
+  }
+}
+```
+
+Run `fp feature run plan.json --json` with a writer session. The
+[ConverterNOW example](fixtures/filter-keyboard.json) assumes the test
+dialog is already open with the sample value entered. Replace its keys and
+assertion for your app. The state checks themselves never tap or retype.
+
+| Requested states | Measurements |
+| --- | --- |
+| Omitted | The usual single review |
+| `["largeText"]` | Starting layout, then 2× text |
+| `["largeText","simulatedKeyboard"]` | Starting layout, 2× text, then a separate bottom inset of one third of the height, capped at 340 dp |
+| `["keyboardOpen"]` | Starting layout with a measured system keyboard inset |
+| `["keyboardOpen","largeText"]` | Starting scale and 2×, both with the same system inset |
+
+Use a single-view debug build with a Navigator. A real keyboard check waits
+briefly for a focused editor's keyboard. A hardware keyboard with no system
+inset leaves the check incomplete. Desktop simulation measures layout and
+hit testing and cannot establish how the Android or iOS keyboard will behave.
+Only use `viewports` with the desktop checks. The limit is four state and
+viewport combinations, including the starting layout. Run profiling separately.
+
+Each condition captures a half-resolution Flutter preview by default. Set
+`"preview": false` for measurements alone. The preview excludes system UI.
+Use the measured inset to locate the keyboard. Read `states` for measured
+dimensions, scale, inset and restoration. Match `artifacts` and findings by
+state and viewport. A design reviewer needs the actual images to critique
+them. The Codex adapter requires explicit `--attach-previews` to supply them.
+Use synthetic data and keep previews private. Convention learning and
+pair comparisons use the starting state.
+
+For one measurement, call `audit_screen_health(condition: "largeText", preview: true)`
+on the current screen. The app restores prior overrides even if the audit
+throws. Unverified settings, missing requested previews and incomplete
+measurements stop automated repair. Check the app before retrying.
+A uniquely identified onstage primary button that is entirely clipped
+fails with its position. A missing, hidden or ambiguous button remains
+unverified. See [field measurements](feature-pilot-results.md#keyboard-and-text-scale-repair-trials).
+
+### Reuse measured repair outcomes
+
+Opt in with `--repair-memory` on `fp feature run`. A trusted builder still
+requires `--team` and `--apply`. The option grants no edit or replay rights.
+After an edit to the file identified by a failing composition check, the
+runner counts predefined source markers added by that edit, such as
+`VisualDensity.standard` or `LayoutBuilder`. It compares state measurements
+and counts a full pass or a recurrence of the same failure. A changed
+keyboard inset or incomplete run contributes nothing.
+
+Later opted-in runs receive up to four matching associations with at least
+one verified pass in `repairHistory`. A count describes edits that occurred
+together. Several changes can contribute to the same pass. Verify every
+suggestion in the current app. The shared file stores fixed names and
+counters only. To isolate projects use separate `FLUTTERPILOT_HOME`
+directories for the session and CLI. To forget shared counts remove
+`repair-counts-v1.json` in that directory (default `~/.flutterpilot`) between
+runs. Normal per-project reports and screenshots have separate retention.
+
 ### Learn the starting screen's design
 
 Open a representative screen in a debug build before running the feature.

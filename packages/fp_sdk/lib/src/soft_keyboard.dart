@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show FlutterView;
 
 import 'package:flutter/services.dart';
@@ -14,10 +15,23 @@ class SoftKeyboard {
   /// The OS covers this region even when the Scaffold does not resize.
   /// System insets are physical pixels. Flutter hit tests use logical pixels.
   static double? top(FlutterView? view) {
-    if (view == null || view.viewInsets.bottom <= 0) return null;
+    if (view == null) return null;
+    if (Zone.current[_simulated] case final double inset) {
+      return view.physicalSize.height / view.devicePixelRatio - inset;
+    }
+    if (view.viewInsets.bottom <= 0) return null;
     return (view.physicalSize.height - view.viewInsets.bottom) /
         view.devicePixelRatio;
   }
+
+  static final _simulated = Object();
+
+  /// Restrict audit clips and hit tests to the simulated visible area. Never
+  /// report this as a real device keyboard to other concurrent operations.
+  static Future<T> measureWithInset<T>(
+    double? inset,
+    Future<T> Function() run,
+  ) => inset == null ? run() : runZoned(run, zoneValues: {_simulated: inset});
 
   static FlutterView? get _view =>
       WidgetsBinding.instance.platformDispatcher.views.firstOrNull;

@@ -69,8 +69,8 @@ class FeatureTeam {
         'instructions': role == 'planner'
             ? plannerInstructions
             : role == 'builder'
-            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Check controls for required selectors and expose stable keys directly on the matching widgets. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
-            : 'Review independently. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
+            ? 'Read project sources in the current directory. Reuse app components, themes and conventions. Check controls for required selectors and expose stable keys directly on the matching widgets. Use measured findings by state. Treat repairHistory as associations to verify. Return JSON only, with edits [{path,before,after}] under lib/. Match before exactly once, or use null for a new file. Do not edit files directly.'
+            : 'Review independently. Match visual.artifacts to the measured state and viewport. Only describe images you actually received. Use the current project and evidence for your role. Do not edit or drive the app. Return JSON {passed:bool,findings:[short strings]}. Mark unavailable evidence as a failure.',
         ...request,
       },
     );

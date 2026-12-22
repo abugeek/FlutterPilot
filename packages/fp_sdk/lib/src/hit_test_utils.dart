@@ -33,7 +33,14 @@ class HitTestUtils {
 
   /// The visible part of a render box after viewport and ancestor clips.
   /// Overlapping siblings can still intercept taps. Test those separately.
-  static Rect? visibleBounds(Element element) {
+  static Rect? visibleBounds(Element element) => _paintBounds(element, false);
+
+  /// A laid-out onstage box lost entirely to a paint or screen clip. Exclude
+  /// zero opacity, offstage, degenerate transforms and missing geometry.
+  static bool fullyClipped(Element element) =>
+      _paintBounds(element, true)?.isEmpty == true;
+
+  static Rect? _paintBounds(Element element, bool keepClipped) {
     final box = element.renderObject;
     if (box is! RenderBox ||
         !box.attached ||
@@ -55,8 +62,10 @@ class HitTestUtils {
     var visible = MatrixUtils.transformRect(
       box.getTransformTo(null),
       Offset.zero & box.size,
-    ).intersect(screen);
+    );
     if (!visible.isFinite || visible.isEmpty) return null;
+    visible = visible.intersect(screen);
+    if (!keepClipped && visible.isEmpty) return null;
     RenderObject child = box;
     while (true) {
       if (_hidden(child)) return null;
@@ -67,7 +76,7 @@ class HitTestUtils {
         visible = visible.intersect(
           MatrixUtils.transformRect(parent.getTransformTo(null), clip),
         );
-        if (!visible.isFinite || visible.isEmpty) return null;
+        if (!visible.isFinite || (!keepClipped && visible.isEmpty)) return null;
       }
       child = parent;
     }
