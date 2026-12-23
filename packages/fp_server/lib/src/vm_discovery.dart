@@ -76,11 +76,21 @@ class VmDiscoveryService {
       }
     }
     found.sort((a, b) => b.launched.compareTo(a.launched));
-    for (final f in found) {
-      final uri = f.uri;
-      if (uri != null && await _verifyVmUri(uri, timeout: timeout)) {
-        _discoveryLog.info('Discovered VM Service URI in ${f.from}');
-        return uri;
+    final candidates = [
+      for (final f in found)
+        if (f.uri != null) f,
+    ];
+    // Probe all at once but take them newest first: a running app answers at
+    // once, without waiting for dead ports behind it to time out.
+    final checks = [
+      for (final f in candidates) _verifyVmUri(f.uri!, timeout: timeout),
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      if (await checks[i]) {
+        _discoveryLog.info(
+          'Discovered VM Service URI in ${candidates[i].from}',
+        );
+        return candidates[i].uri;
       }
     }
     return null;
@@ -94,16 +104,20 @@ class VmDiscoveryService {
     void scan(Directory dir, int depth) {
       if (visited++ > _maxDirs) return;
       final file = File(p.join(dir.path, uriFile));
-      if (file.existsSync()) found.add(file);
-      // launch_app's per-device files: flutterpilot_vm_uri.<device>.
-      try {
-        for (final f in file.parent.listSync()) {
-          if (f is File &&
-              p.basename(f.path).startsWith('${p.basename(uriFile)}.')) {
-            found.add(f);
+      final dotDartTool = file.parent;
+      if (dotDartTool.existsSync()) {
+        final base = p.basename(uriFile);
+        final prefix = '$base.';
+        try {
+          for (final f in dotDartTool.listSync()) {
+            if (f is! File) continue;
+            final name = p.basename(f.path);
+            if (name == base || name.startsWith(prefix)) {
+              found.add(f);
+            }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
       if (depth >= maxDepth) return;
       List<FileSystemEntity> children;
       try {

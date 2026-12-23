@@ -69,12 +69,65 @@ void main() {
     pubspec(['fp_sdk', 'dio', 'fp_dio']);
     write(
       'lib/main.dart',
-      'void main() { FlutterPilot.initialize(); DioPilotInterceptor.register(); }',
+      'void main() { FlutterPilot.initialize(); DioPilotInterceptor.register(); '
+          'dio.interceptors.add(DioPilotInterceptor()); }',
     );
     expect(
       titles(DoctorCommand.checkProject(app.path), ok: true),
       containsAll(['SDK added and initialized', 'fp_dio added and wired']),
     );
+  });
+
+  test('fp_dio hooked into no Dio is a warning', () {
+    pubspec(['fp_sdk', 'dio', 'fp_dio']);
+    write(
+      'lib/main.dart',
+      'void main() { FlutterPilot.initialize(); DioPilotInterceptor.register(); }',
+    );
+    final check = DoctorCommand.checkProject(
+      app.path,
+    ).singleWhere((c) => c.title.startsWith('fp_dio'));
+    expect(check.warn, isTrue);
+    expect(check.fix, contains('interceptors.add(DioPilotInterceptor())'));
+  });
+
+  group('versions', () {
+    const install = CliInstall.hosted('0.2.0');
+    Future<List<DoctorCheck>> versions(Newer newer) =>
+        DoctorCommand.checkVersions(
+          app.path,
+          install: install,
+          newer: (_) async => newer,
+        );
+    void lock(String sdk) => write(
+      'pubspec.lock',
+      'packages:\n  fp_sdk:\n    source: hosted\n    version: "$sdk"\n',
+    );
+
+    test(
+      'a newer release is advice, and being offline is not a problem',
+      () async {
+        final newer = (await versions(const Newer('0.3.0'))).first;
+        expect(newer.title, contains('0.3.0 is available'));
+        expect(newer.fix, 'fp upgrade');
+        final offline = (await versions(Newer.unknown)).first;
+        expect(offline.warn, isFalse);
+        expect(offline.title, contains('could not check'));
+      },
+    );
+
+    test('an app on another version than the CLI is told', () async {
+      lock('0.1.0');
+      expect(
+        (await versions(Newer.none)).map((c) => c.title),
+        contains(contains('fp_sdk is 0.1.0, this CLI 0.2.0')),
+      );
+      lock('0.2.0');
+      expect(
+        (await versions(Newer.none)).map((c) => c.title),
+        isNot(contains(contains('fp_sdk is'))),
+      );
+    });
   });
 
   test('macOS network.client: an error for networked apps only', () {

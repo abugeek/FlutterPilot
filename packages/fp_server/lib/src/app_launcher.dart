@@ -8,8 +8,10 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
 import 'start_command.dart';
@@ -165,9 +167,21 @@ LaunchCommand launchCommandFor(
     '--vmservice-out-file=${launchFileFor(VmDiscoveryService.uriFile, device)}',
     if (mode == 'profile') '--profile',
     if (device != null && device.isNotEmpty) ...['-d', device],
+    ...browserFlagsFor(device),
     if (target != null && target.isNotEmpty) ...['-t', target],
   ], fromConfig: false);
 }
+
+/// What `flutter run` needs so that a web app goes on drawing while another
+/// window covers the browser: Chrome stops its frames then, and with an
+/// editor in front every tap took 1.4 s and showed nothing.
+List<String> browserFlagsFor(String? device) =>
+    const {'chrome', 'edge'}.contains(device?.toLowerCase())
+    ? const [
+        '--web-browser-flag=--disable-backgrounding-occluded-windows',
+        '--web-browser-flag=--disable-features=CalculateNativeWinOcclusion',
+      ]
+    : const [];
 
 /// The device a `launch_app` call is for, which also names its launch files
 /// ([launchSlot]) and its fleet entry: the caller's [requested] device (unless
@@ -412,9 +426,71 @@ int? runningLaunchPid(Directory root, {String? device}) {
   return _isRunning(pid) ? pid : null;
 }
 
+/// The logs of the launches in [root] that still run: the one on [device],
+/// else all of them. A server that did not launch the app (a new agent
+/// session, `fp check`) knows its device only as `default`.
+List<File> runningLaunchLogs(Directory root, {String? device}) {
+  File log(String? slot) =>
+      File(p.join(root.path, launchFileFor(launchLogFile, slot)));
+  if (runningLaunchPid(root, device: device) != null) {
+    if (log(device) case final own when own.existsSync()) return [own];
+  }
+  final pidFile = RegExp(r'^flutterpilot_run(?:\.(.+))?\.pid$');
+  try {
+    return [
+      for (final file in Directory(
+        p.join(root.path, '.dart_tool'),
+      ).listSync().whereType<File>())
+        if (pidFile.firstMatch(p.basename(file.path)) case final match?)
+          if (runningLaunchPid(root, device: match[1]) != null)
+            if (log(match[1]) case final own when own.existsSync()) own,
+    ];
+  } on FileSystemException {
+    return const [];
+  }
+}
+
+final _winKernel32 = Platform.isWindows ? _WinKernel32() : null;
+
+class _WinKernel32 {
+  static final _dll = DynamicLibrary.open('kernel32.dll');
+  final openProcess = _dll
+      .lookupFunction<
+        IntPtr Function(Uint32, Int32, Uint32),
+        int Function(int, int, int)
+      >('OpenProcess');
+  final getExitCodeProcess = _dll
+      .lookupFunction<
+        Int32 Function(IntPtr, Pointer<Uint32>),
+        int Function(int, Pointer<Uint32>)
+      >('GetExitCodeProcess');
+  final closeHandle = _dll
+      .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
+
+  /// Checks whether [pid] is alive via Win32 FFI (<0.05ms vs ~250ms for
+  /// spawning `tasklist.exe`).
+  bool isRunning(int pid) {
+    if (pid <= 0) return false;
+    // PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    final handle = openProcess(0x1000, 0, pid);
+    if (handle == 0) return false;
+    try {
+      return using((arena) {
+        final code = arena<Uint32>();
+        // STILL_ACTIVE = 259
+        return getExitCodeProcess(handle, code) != 0 && code.value == 259;
+      });
+    } finally {
+      closeHandle(handle);
+    }
+  }
+}
+
 bool _isRunning(int pid) {
   try {
     if (Platform.isWindows) {
+      final k = _winKernel32;
+      if (k != null) return k.isRunning(pid);
       final r = Process.runSync('tasklist', ['/FI', 'PID eq $pid', '/NH']);
       return '${r.stdout}'.contains(' $pid ');
     }
@@ -602,6 +678,12 @@ Future<int> superviseLaunch(List<String> args) async {
     code = await process.exitCode;
   } on ProcessException catch (e) {
     sink.writeln('Could not start "${args[1]}": ${e.message}');
+    if (Platform.isWindows && args[1].endsWith('.sh')) {
+      sink.writeln(
+        'It is a shell script: install Git for Windows (its bash runs it), '
+        'or name a .bat in flutterpilot/launch.json.',
+      );
+    }
     code = 127;
   }
   sink.writeln('\n$_exitMarker$code');

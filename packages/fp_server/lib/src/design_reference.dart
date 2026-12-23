@@ -4,20 +4,47 @@ import 'package:path/path.dart' as path;
 
 import 'source_span.dart';
 
+typedef _FileEntry = ({
+  String source,
+  int mtimeMs,
+  int size,
+  bool settled,
+  List<({String name, int width, String location})> widths,
+  Map<String, String> classes,
+});
+
 /// Use the app's lib directory as the allowlist. A creation location from
 /// the running app can never request an arbitrary file from the host.
 class DesignReference {
   final _files = <String, String>{};
   final _widths = <({String name, int width, String location})>[];
+  final _classLocations = <String, String>{};
   bool truncated = false;
 
-  DesignReference(String root) {
+  static final _cacheByRoot = <String, _RootFileCache>{};
+
+  /// Reuses previously indexed files for [root] whose `(mtimeMs, size)` have
+  /// not changed on disk, avoiding up to 3 MB of synchronous reads and regex
+  /// scans on repeated `inspect_widget(reference: true)` / breakpoint calls.
+  factory DesignReference.cached(String root) {
+    final norm = path.normalize(root);
+    final cache = _cacheByRoot.putIfAbsent(norm, _RootFileCache.new);
+    if (_cacheByRoot.length > 8) {
+      _cacheByRoot.remove(_cacheByRoot.keys.first);
+    }
+    return DesignReference._(root, cache);
+  }
+
+  DesignReference(String root) : this._(root, null);
+
+  DesignReference._(String root, _RootFileCache? cache) {
     final lib = path.join(root, 'lib');
     if (FileSystemEntity.typeSync(lib, followLinks: false) !=
         FileSystemEntityType.directory) {
       return;
     }
     int bytes = 0, entries = 0;
+    final seenNames = cache == null ? null : <String>{};
     try {
       for (final file in Directory(
         lib,
@@ -32,34 +59,82 @@ class DesignReference {
             file.path.endsWith('.freezed.dart')) {
           continue;
         }
-        final size = file.lengthSync();
+        final stat = file.statSync();
+        final size = stat.size;
         if (size > 192 * 1024 || bytes + size > 3 * 1024 * 1024) {
           truncated = true;
           continue;
         }
         bytes += size;
         final name = path.relative(file.path, from: root).replaceAll('\\', '/');
-        final source = file.readAsStringSync();
-        _files[name] = source;
-        for (final m in _width.allMatches(source)) {
-          if (_widths.length >= 32) {
-            truncated = true;
-            break;
+        seenNames?.add(name);
+        final mtimeMs = stat.modified.millisecondsSinceEpoch;
+        var entry = cache?.files[name];
+        if (entry == null ||
+            !entry.settled ||
+            entry.mtimeMs != mtimeMs ||
+            entry.size != size) {
+          // File times can be whole seconds: a file changed again within the
+          // same tick (16 → 24 keeps the size too) looks untouched, so one
+          // read that soon after its last change is read again next time.
+          final settled =
+              DateTime.now().millisecondsSinceEpoch - mtimeMs > 2000;
+          final source = file.readAsStringSync();
+          final fileWidths = <({String name, int width, String location})>[];
+          for (final m in _width.allMatches(source)) {
+            final width = int.parse(m[2] ?? m[4]!);
+            if (width < 240 || width > 3840) continue;
+            fileWidths.add((
+              name: m[1] ?? m[3]!,
+              width: width,
+              location: '$name:${_line(source, m.start)}',
+            ));
           }
-          final width = int.parse(m[2] ?? m[4]!);
-          if (width < 240 || width > 3840) continue;
-          _widths.add((
-            name: m[1] ?? m[3]!,
-            width: width,
-            location: '$name:${_line(source, m.start)}',
-          ));
+          final fileClasses = <String, String>{};
+          for (final m in _classDecl.allMatches(source)) {
+            final cls = m[1]!;
+            fileClasses.putIfAbsent(
+              cls,
+              () => '$name:${_line(source, m.start)}',
+            );
+          }
+          entry = (
+            source: source,
+            mtimeMs: mtimeMs,
+            size: size,
+            settled: settled,
+            widths: fileWidths,
+            classes: fileClasses,
+          );
+          if (cache != null) cache.files[name] = entry;
         }
+        _files[name] = entry.source;
+        for (final c in entry.classes.entries) {
+          _classLocations.putIfAbsent(c.key, () => c.value);
+        }
+        if (_widths.length < 32) {
+          for (final w in entry.widths) {
+            if (_widths.length >= 32) {
+              truncated = true;
+              break;
+            }
+            _widths.add(w);
+          }
+        } else if (entry.widths.isNotEmpty) {
+          truncated = true;
+        }
+      }
+      if (cache != null && seenNames != null) {
+        cache.files.removeWhere((k, _) => !seenNames.contains(k));
       }
     } on FileSystemException {
       truncated = true;
     }
   }
 
+  static final _classDecl = RegExp(r'\bclass\s+([A-Za-z_]\w*)\b');
+  static final _namePrefix = RegExp(r'[\w.]+');
+  static final _layoutWidthRe = RegExp(r'\s+(\d+)×\d+\s+');
   static final _width = RegExp(
     r'\bconst\s+(?:(?:double|int|num)\s+)?(\w*(?:width|breakpoint|drawer|column)\w*)\s*=\s*(\d{3,4})(?:\.0)?\s*;'
     r'|\b(\w*width)\s*(?:<=?|>=?)\s*(\d{3,4})\b',
@@ -80,8 +155,36 @@ class DesignReference {
     ),
   };
 
-  static int _line(String source, int start) =>
-      '\n'.allMatches(source.substring(0, start)).length + 1;
+  static int _line(String source, int start) {
+    var count = 1;
+    for (var i = 0; i < start; i++) {
+      if (source.codeUnitAt(i) == 10) count++;
+    }
+    return count;
+  }
+
+  /// Iterates lines `[startLine0 .. endLine0Exclusive)` of [text] without
+  /// splitting the entire file into a `List<String>`.
+  static void _forLineWindow(
+    String text,
+    int startLine0,
+    int endLine0Exclusive,
+    void Function(int line0, String line) visit,
+  ) {
+    var line0 = 0;
+    var pos = 0;
+    final len = text.length;
+    while (pos <= len && line0 < endLine0Exclusive) {
+      final nl = text.indexOf('\n', pos);
+      final end = nl < 0 ? len : nl;
+      if (line0 >= startLine0) {
+        visit(line0, text.substring(pos, end));
+      }
+      if (nl < 0) break;
+      pos = nl + 1;
+      line0++;
+    }
+  }
 
   Map<String, dynamic> describe(Map data) {
     final source = data['source'];
@@ -108,18 +211,9 @@ class DesignReference {
       }
       final span = constructorSpanAt(text, line, column);
       if (span == null) continue;
-      final name = RegExp(r'[\w.]+').matchAsPrefix(text, span.offset)?.group(0);
+      final name = _namePrefix.matchAsPrefix(text, span.offset)?.group(0);
       if (name == null || name.split('.').first != m[1]) continue;
-      final definition = RegExp('\\bclass\\s+${RegExp.escape(m[1]!)}\\b');
-      String? defined;
-      for (final entry in _files.entries) {
-        if (!entry.value.contains('class ${m[1]}')) continue;
-        final match = definition.firstMatch(entry.value);
-        if (match != null) {
-          defined = '${entry.key}:${_line(entry.value, match.start)}';
-          break;
-        }
-      }
+      final defined = _classLocations[m[1]!];
       if (calls.isEmpty || defined != null) {
         calls.add({
           'constructor': name,
@@ -128,22 +222,18 @@ class DesignReference {
           'declarationCandidate': ?defined,
         });
       }
-      final lines = text.split('\n');
-      for (
-        var i = (line - 50).clamp(0, lines.length);
-        i < line + 50 && i < lines.length;
-        i++
-      ) {
-        if (lines[i].trimLeft().startsWith('//')) continue;
+      final startLine0 = (line - 50) < 0 ? 0 : line - 50;
+      _forLineWindow(text, startLine0, line + 50, (i, lineText) {
+        if (lineText.trimLeft().startsWith('//')) return;
         for (final entry in _signals.entries) {
           final values = hints.putIfAbsent(entry.key, () => {});
           if (values.length >= 4) continue;
-          final match = entry.value.firstMatch(lines[i])?.group(0);
+          final match = entry.value.firstMatch(lineText)?.group(0);
           if (match != null && match.length < 90) {
             values.add('$match · $file:${i + 1}');
           }
         }
-      }
+      });
       if (calls.length == 3) break;
     }
     return {
@@ -168,7 +258,7 @@ class DesignReference {
     if (layout is! List) return null;
     int? outer, inner;
     for (final entry in layout.whereType<String>()) {
-      final width = RegExp(r'\s+(\d+)×\d+\s+').firstMatch(entry)?[1];
+      final width = _layoutWidthRe.firstMatch(entry)?[1];
       if (width == null) continue;
       outer = int.parse(width);
       if (entry.startsWith('Viewport ')) inner ??= outer;
@@ -185,6 +275,10 @@ class DesignReference {
     }.toList()..sort();
     return values.take(4).toList();
   }
+}
+
+class _RootFileCache {
+  final files = <String, _FileEntry>{};
 }
 
 class BreakpointPlan {

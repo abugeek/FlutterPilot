@@ -95,7 +95,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
         isError: true,
       );
     }
-    ({String root, String logFile, int? logOffset, DateTime since})? before;
+    ({String root, Map<String, int> logs, DateTime since})? before;
     try {
       // These reads do not depend on each other: started together, and the
       // ping below decides whether the others matter.
@@ -103,11 +103,12 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       final sdkFuture = context.hasSdk == null || service == 'hotRestart'
           ? _hasSdkExtensions(vmService).catchError((_) => false)
           : Future.value(context.hasSdk!);
-      final isolateId = (await vmService.getVM()).isolates?.firstOrNull?.id;
+      final vmFuture = vmService.getVM();
       // A hot restart of an app stuck in a loop made flutter_tools wait its
       // full two minutes, then blamed a compile error. Ask the UI isolate
       // something first: no answer means it cannot take a reload now.
-      final ping = await _uiAnswers(vmService);
+      final (ping, vm) = await (_uiAnswers(vmService), vmFuture).wait;
+      final isolateId = vm.isolates?.firstOrNull?.id;
       if (!ping.ready) {
         return CallToolResult(
           isError: true,
@@ -175,10 +176,12 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
                 'timeoutMs': timeoutMs.toString(),
               })
             : null;
-        final errorRes = await _callExtensionRaw(
-          'ext.flutterpilot.getErrors',
-          {},
-        );
+        // None of these reads depends on another.
+        final (errorRes, stackRes, unseen) = await (
+          _callExtensionRaw('ext.flutterpilot.getErrors', {}),
+          _callExtensionRaw('ext.flutterpilot.getNavigationStack', {}),
+          _editedButNotOnScreen(before, context),
+        ).wait;
         final errData = errorRes.data ?? const <String, dynamic>{};
         final split = errorsByReload(
           ((errData['errors'] as List?) ?? const [])
@@ -186,10 +189,6 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
               .toList(),
           context.lastReload,
           cursor: context.reloadCursor,
-        );
-        final stackRes = await _callExtensionRaw(
-          'ext.flutterpilot.getNavigationStack',
-          {},
         );
         final route = stackRes.data?['current'] ?? 'unknown';
         final modeLabel = service == 'hotRestart'
@@ -248,13 +247,15 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
               text:
                   'Applied $modeLabel on route "$route". '
                   '${errorsRead ? '0 new errors' : 'Error check unavailable'}. '
-                  '${settled ? 'UI settled.' : 'UI settlement unconfirmed. Check wait_for or a specific widget.'}',
+                  '${settled ? 'UI settled.' : 'UI settlement unconfirmed. Check wait_for or a specific widget.'}'
+                  '${notOnScreenNote(unseen)}',
             ),
           ],
           structuredContent: {
             'status': verified ? 'clean' : 'unverified',
             'route': route,
             if (errorsRead) 'errorCount': 0,
+            if (unseen.isNotEmpty) 'notOnScreen': unseen,
           },
         );
       }
@@ -290,12 +291,35 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
     }
   }
 
+  /// The edited files that draw widgets, none of them on this screen. A
+  /// reload without errors says nothing about those.
+  Future<List<String>> _editedButNotOnScreen(
+    ({String root, Map<String, int> logs, DateTime since})? before,
+    DeviceRuntimeContext context,
+  ) async {
+    // `fp check` starts a server per run, which cannot know what was looked
+    // at before it.
+    if (before == null || reloadOnly) return const [];
+    final files = widgetFilesIn(
+      dartFilesChangedSince(before.root, before.since),
+      before.root,
+    );
+    if (files.isEmpty) return const [];
+    final res = await _callExtensionRaw('ext.flutterpilot.notOnScreen', {
+      'files': jsonEncode(files),
+    });
+    // An older fp_sdk has no such extension: say nothing.
+    return (res.data?['files'] as List?)?.cast<String>() ?? const [];
+  }
+
   /// Where to look for compiler errors if the reload about to run fails:
-  /// the app's folder, how long launch_app's log of `flutter run` is now,
+  /// the app's folder, how long launch_app's logs of `flutter run` are now,
   /// and since when an edited file is news. Null when the app's folder
   /// can't be told.
-  Future<({String root, String logFile, int? logOffset, DateTime since})?>
-  _beforeReload(VmService vm, DeviceRuntimeContext context) async {
+  Future<({String root, Map<String, int> logs, DateTime since})?> _beforeReload(
+    VmService vm,
+    DeviceRuntimeContext context,
+  ) async {
     try {
       for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
         final isolate = await vm.getIsolate(ref.id!);
@@ -308,19 +332,16 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
         if (uri == null || !uri.startsWith('file:')) continue;
         final root = projectRootOfFile(Uri.parse(uri).toFilePath());
         if (root == null) continue;
-        // Each device's launch has its own log: the active device's.
-        final device = _fleetManager.activeDeviceId;
-        final logFile = launchFileFor(launchLogFile, device);
-        final log = File('$root/$logFile');
         final started = isolate.startTime;
         return (
           root: root,
-          logFile: logFile,
-          logOffset:
-              runningLaunchPid(Directory(root), device: device) != null &&
-                  log.existsSync()
-              ? log.lengthSync()
-              : null,
+          logs: {
+            for (final log in runningLaunchLogs(
+              Directory(root),
+              device: _fleetManager.activeDeviceId,
+            ))
+              log.path: log.lengthSync(),
+          },
           since:
               context.lastReload ??
               (started == null
@@ -336,34 +357,42 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   /// `flutter run` output when launch_app started the app, else from
   /// `dart analyze` on the Dart files edited since the last good reload.
   Future<String> _compileErrors(
-    ({String root, String logFile, int? logOffset, DateTime since}) before,
+    ({String root, Map<String, int> logs, DateTime since}) before,
   ) async {
-    final offset = before.logOffset;
-    if (offset != null) {
-      final log = File('${before.root}/${before.logFile}');
+    if (before.logs.isNotEmpty) {
       final clock = Stopwatch()..start();
       // The supervisor copies flutter run's output a moment after it prints.
       for (var i = 0; i < 6; i++) {
-        try {
-          final bytes = log.readAsBytesSync();
-          final errors = compileErrorsIn(
-            utf8.decode(
-              bytes.sublist(offset.clamp(0, bytes.length)),
-              allowMalformed: true,
-            ),
-          );
-          if (errors.isNotEmpty) {
-            reportCompileFallback(
-              CompileFallbackEvent(
-                outcome: 'log-errors',
-                durationMs: clock.elapsedMilliseconds,
-                files: 0,
-                fromLog: true,
-              ),
+        for (final MapEntry(key: path, value: offset) in before.logs.entries) {
+          try {
+            // Only what was printed since: the build's own output before it
+            // can be megabytes.
+            final file = File(path).openSync();
+            final List<int> printed;
+            try {
+              final length = file.lengthSync();
+              final from = offset.clamp(0, length);
+              file.setPositionSync(from);
+              printed = file.readSync(length - from);
+            } finally {
+              file.closeSync();
+            }
+            final errors = compileErrorsIn(
+              utf8.decode(printed, allowMalformed: true),
             );
-            return errors;
-          }
-        } catch (_) {}
+            if (errors.isNotEmpty) {
+              reportCompileFallback(
+                CompileFallbackEvent(
+                  outcome: 'log-errors',
+                  durationMs: clock.elapsedMilliseconds,
+                  files: 0,
+                  fromLog: true,
+                ),
+              );
+              return errors;
+            }
+          } catch (_) {}
+        }
         await Future<void>.delayed(const Duration(milliseconds: 150));
       }
     }

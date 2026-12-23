@@ -85,7 +85,7 @@ class FrameBudgetProfiler {
     double budget,
     bool visible,
   ) {
-    double round(double n) => double.parse(n.toStringAsFixed(2));
+    double round(double n) => (n * 100).round() / 100;
     if (frames.isEmpty) {
       return {
         'status': 'no_frames_recorded',

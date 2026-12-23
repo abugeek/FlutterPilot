@@ -347,7 +347,10 @@ Future<AndroidDeviceState?> readAndroidDeviceState(
       'echo @@battery; dumpsys battery | grep -E "powered|level"'
       '${needSlow ? '; echo @@lowpower; settings get global low_power; '
                 'echo @@timeout; settings get system screen_off_timeout' : ''}';
-  final r = await adb(adbPath, serial, ['shell', script]);
+  final r = await adb(adbPath, serial, [
+    'shell',
+    script,
+  ], timeout: const Duration(seconds: 6));
   final out = r?.stdout as String?;
   if (r == null || r.exitCode != 0 || out == null || out.isEmpty) return null;
   final sections = splitSections(out);
@@ -366,6 +369,29 @@ Future<AndroidDeviceState?> readAndroidDeviceState(
     lowPower: known?.lowPower ?? '',
     timeout: known?.timeout ?? '',
   );
+}
+
+/// Whether [serial] is connected but runs nothing: `adb devices` still lists a
+/// frozen phone or emulator as ready.
+Future<bool> androidDeviceFrozen(
+  String adbPath,
+  String serial, {
+  Duration timeout = const Duration(seconds: 4),
+}) async {
+  try {
+    await Process.run(adbPath, [
+      '-s',
+      serial,
+      'shell',
+      'echo',
+      'ok',
+    ]).timeout(timeout);
+    return false;
+  } on TimeoutException {
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// `@@name` marker lines split [out] into named sections.

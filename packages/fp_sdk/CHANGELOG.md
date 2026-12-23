@@ -1,5 +1,26 @@
 ## Unreleased
 
+- Design audits recognize a 4dp grid that the app scales to the screen (×0.96)
+  and no longer list every gap of it.
+- An action does not call errors new that `get_errors` has shown.
+- Design audits name a heading (an AppBar or dialog title, a `Semantics`
+  header) smaller than the body text, and text under 10 sp.
+- Health audits say when part of a screen has no layout after an error,
+  instead of only what is wrong with the rest.
+- Health audits report a control another control lies over in part, and, at a
+  raised text size, text that keeps its own size.
+- Colors outside the `ColorScheme` are listed once each with a count, the
+  rarest first, so a one-off is not cut off by one used everywhere.
+- A tap on something that is not there no longer turns the pages of a
+  `PageView` or scrolls through a view that is built whole to look for it.
+  `scroll_into_view` still turns pages.
+- Mask `pin`, `otp` and `cvv` values, and a credential inside the value of
+  another name (`Exception: /login?token=...`).
+- A screen whose layout failed (a `ListView` with unbounded height) can still
+  be inspected: the summary, widget tree, audit and taps answered with a null
+  check error. What never got a layout is skipped.
+- `visibility: "actionable"` accepts a key on a wrapper around the control
+  (`AppButton(key: ...)`, a `NavigationDrawerDestination`).
 - Protocol 3 collects app-defined spacing, typography, colors, radii and
   project-specific deviations during layout audits. Check text obscured by
   floating action buttons using laid-out text runs and hit testing.

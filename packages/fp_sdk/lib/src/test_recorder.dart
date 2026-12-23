@@ -2,6 +2,8 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
 import 'ring_buffer.dart';
 import 'source_locator.dart';
+import 'type_names.dart';
+import 'onstage.dart';
 
 /// Records what the agent did and checked as steps for a generated
 /// `integration_test` (ROADMAP §6). Each step that acts on a widget carries
@@ -59,6 +61,11 @@ class TestRecorder {
     bool field = false,
     Map<String, dynamic> data = const {},
   }) {
+    // Read-only assertions don't mutate app state or trigger crashes, so skip
+    // full TestFinder generation when recording is inactive.
+    if (!active && (type == 'expectVisible' || type == 'expectEnabled')) {
+      return;
+    }
     final entry = {
       'type': type,
       if (element != null) ...TestFinder.of(element, field: field),
@@ -154,22 +161,49 @@ class TestRecorder {
 /// by key, by text, by tooltip, by type and text, inside a keyed ancestor,
 /// and only as a last resort by position.
 class TestFinder {
+  static bool _isUnique(List<Element> scope, bool Function(Element) match) {
+    var count = 0;
+    for (final o in scope) {
+      if (match(o) && ++count > 1) return false;
+    }
+    return count == 1;
+  }
+
+  /// Checks whether [key] appears on exactly one onstage element under [root],
+  /// stopping immediately on a second match without allocating a full list.
+  static bool _isKeyUniqueUnder(Element? root, Key key) {
+    if (root == null) return false;
+    var count = 0;
+    void visit(Element e) {
+      if (count > 1) return;
+      if (e.widget.key == key) {
+        if (++count > 1) return;
+      }
+      e.visitOnstageChildren(visit);
+    }
+
+    visit(root);
+    return count == 1;
+  }
+
   /// `{'finder': source, 'stable': bool}`; stable is false for positional
   /// finders, which break when the screen's content changes.
   static Map<String, dynamic> of(Element target, {bool field = false}) {
-    final onstage = _collect(WidgetsBinding.instance.rootElement);
+    final root = WidgetsBinding.instance.rootElement;
     String? found;
     var stable = true;
 
     // 1. A key on the widget, or on an ancestor drawn in the same box.
+    // Fast-path without allocating the full onstage element list.
     for (final e in _sameBoxAncestors(target, field: field)) {
-      final key = _keyLiteral(e.widget.key);
-      if (key != null &&
-          onstage.where((o) => o.widget.key == e.widget.key).length == 1) {
-        found = 'find.byKey($key)';
-        break;
+      final rawKey = e.widget.key;
+      final key = _keyLiteral(rawKey);
+      if (key != null && _isKeyUniqueUnder(root, rawKey!)) {
+        return {'finder': 'find.byKey($key)', 'stable': true};
       }
     }
+
+    final onstage = _collect(root);
 
     // 2–4. By what the user reads: text, tooltip, type with text.
     found ??= _byContent(target, onstage, field: field);
@@ -177,9 +211,9 @@ class TestFinder {
     // 5. The same inside the nearest ancestor with a unique key.
     if (found == null) {
       for (Element? a = _parent(target); a != null; a = _parent(a)) {
-        final key = _keyLiteral(a.widget.key);
-        if (key == null ||
-            onstage.where((o) => o.widget.key == a!.widget.key).length != 1) {
+        final rawKey = a.widget.key;
+        final key = _keyLiteral(rawKey);
+        if (key == null || !_isUnique(onstage, (o) => o.widget.key == rawKey)) {
           continue;
         }
         final inner = _byContent(target, _collect(a), field: field);
@@ -193,10 +227,11 @@ class TestFinder {
     // 6. By type and position.
     if (found == null) {
       final w = field ? _fieldWidget(target) ?? target : target;
-      final name = w.widget.runtimeType.toString();
-      final same = onstage
-          .where((o) => o.widget.runtimeType == w.widget.runtimeType)
-          .toList();
+      final name = typeNameOf(w.widget);
+      final same = <Element>[];
+      for (final o in onstage) {
+        if (o.widget.runtimeType == w.widget.runtimeType) same.add(o);
+      }
       final byType = _frameworkTypes.contains(name)
           ? 'find.byType($name)'
           : 'find.byWidgetPredicate((w) => w.runtimeType.toString() == '
@@ -208,6 +243,25 @@ class TestFinder {
     return {'finder': found, 'stable': stable};
   }
 
+  static bool _containsText(Element root, String needle) {
+    var found = false;
+    void visit(Element e) {
+      if (found) return;
+      final w = e.widget;
+      if (w is Text) {
+        if (_textOf(w) == needle) {
+          found = true;
+          return;
+        }
+      }
+      if (w is EditableText) return;
+      e.visitOnstageChildren(visit);
+    }
+
+    visit(root);
+    return found;
+  }
+
   static String? _byContent(
     Element target,
     List<Element> scope, {
@@ -216,15 +270,15 @@ class TestFinder {
     final fieldElement = field ? _fieldWidget(target) : null;
     if (fieldElement != null) {
       // A text field by the label or hint drawn inside it.
-      final type = fieldElement.widget.runtimeType.toString();
+      final type = typeNameOf(fieldElement.widget);
       if (!_frameworkTypes.contains(type)) return null;
       for (final label in _texts(fieldElement)) {
-        final matches = scope.where(
+        if (_isUnique(
+          scope,
           (o) =>
               o.widget.runtimeType == fieldElement.widget.runtimeType &&
-              _texts(o).contains(label),
-        );
-        if (matches.length == 1) {
+              _containsText(o, label),
+        )) {
           return 'find.widgetWithText($type, ${_str(label)})';
         }
       }
@@ -235,35 +289,33 @@ class TestFinder {
     final texts = _texts(target).toSet();
     if (texts.length == 1) {
       final text = texts.single;
-      final same = scope.where((o) => _textOf(o.widget) == text);
-      if (same.length == 1) return 'find.text(${_str(text)})';
+      if (_isUnique(scope, (o) => _textOf(o.widget) == text)) {
+        return 'find.text(${_str(text)})';
+      }
     }
 
     // A tooltip on the widget or around it.
     final tooltip = _tooltip(target);
     if (tooltip != null &&
-        scope
-                .where(
-                  (o) =>
-                      o.widget is Tooltip &&
-                      (o.widget as Tooltip).message == tooltip,
-                )
-                .length ==
-            1) {
+        _isUnique(
+          scope,
+          (o) =>
+              o.widget is Tooltip && (o.widget as Tooltip).message == tooltip,
+        )) {
       return 'find.byTooltip(${_str(tooltip)})';
     }
 
     // A known widget type holding that text.
-    if (texts.length == 1 &&
-        _frameworkTypes.contains(target.widget.runtimeType.toString())) {
-      final same = scope.where(
+    final targetTypeName = typeNameOf(target.widget);
+    if (texts.length == 1 && _frameworkTypes.contains(targetTypeName)) {
+      final label = texts.single;
+      if (_isUnique(
+        scope,
         (o) =>
             o.widget.runtimeType == target.widget.runtimeType &&
-            _texts(o).contains(texts.single),
-      );
-      if (same.length == 1) {
-        return 'find.widgetWithText(${target.widget.runtimeType}, '
-            '${_str(texts.single)})';
+            _containsText(o, label),
+      )) {
+        return 'find.widgetWithText($targetTypeName, ${_str(label)})';
       }
     }
     return null;
@@ -302,10 +354,10 @@ class TestFinder {
         message = (e.widget as Tooltip).message;
         return;
       }
-      e.debugVisitOnstageChildren(down);
+      e.visitOnstageChildren(down);
     }
 
-    target.debugVisitOnstageChildren(down);
+    target.visitOnstageChildren(down);
     if (message != null) return message;
     var depth = 0;
     target.visitAncestorElements((a) {
@@ -368,7 +420,7 @@ class TestFinder {
         if (t != null && t.trim().isNotEmpty) out.add(t);
       }
       if (w is EditableText) return;
-      e.debugVisitOnstageChildren(visit);
+      e.visitOnstageChildren(visit);
     }
 
     visit(root);
@@ -380,7 +432,7 @@ class TestFinder {
     final out = <Element>[];
     void visit(Element e) {
       out.add(e);
-      e.debugVisitOnstageChildren(visit);
+      e.visitOnstageChildren(visit);
     }
 
     if (root != null) visit(root);
@@ -445,4 +497,4 @@ class TestFinder {
   };
 }
 
-String _named(Widget w) => w.runtimeType.toString().split('<').first;
+String _named(Widget w) => baseTypeNameOf(w);

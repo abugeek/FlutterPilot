@@ -1,3 +1,7 @@
+## Unreleased
+
+- Does nothing in release builds: it records nothing and prints nothing.
+
 ## 0.1.0
 
 - `simulate_network` conditions now apply to mocked requests too: `offline`

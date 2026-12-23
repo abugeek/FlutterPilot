@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
+import '../dart_sdk.dart';
 import '../smoke.dart';
 import 'mcp_command.dart';
 
@@ -294,10 +295,11 @@ class SmokeCommand extends Command<void> {
             ? host
             : null);
     if (dir == null) {
-      throw UsageException(
-        'No FlutterPilot server found beside this CLI. Pass --server '
-            '<fp_server executable> or --local <checkout>.',
-        '',
+      final launch = await McpInstallCommand.installServer();
+      return (
+        executable: launch.command,
+        args: [...launch.args, ...args],
+        workingDirectory: null,
       );
     }
     final compiled = File(
@@ -307,7 +309,7 @@ class SmokeCommand extends Command<void> {
       return (executable: compiled.path, args: args, workingDirectory: null);
     }
     return (
-      executable: 'dart',
+      executable: dartExecutable,
       args: ['run', p.join(dir, 'bin', 'fp_server.dart'), ...args],
       workingDirectory: dir,
     );

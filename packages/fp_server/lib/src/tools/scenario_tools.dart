@@ -228,7 +228,7 @@ mixin _ScenarioToolsMixin
           in ((h.data?['boxes'] as Map?) ?? const {}).entries) {
         final kept = <Object?>[];
         for (final e in entries as List) {
-          if (Redaction.sensitiveName.hasMatch('${(e as List)[0]}')) {
+          if (Redaction.isSecret('${(e as List)[0]}')) {
             secret.add('$name.${e[0]}');
           } else {
             kept.add(e);

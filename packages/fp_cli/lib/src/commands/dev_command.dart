@@ -47,6 +47,14 @@ class DevCommand extends Command<void> {
     ];
     if (device != null && device.isNotEmpty) {
       flutterArgs.addAll(['-d', device]);
+      // As browserFlagsFor in fp_server: Chrome stops drawing a window that
+      // another one covers, and taps then show nothing.
+      if (const {'chrome', 'edge'}.contains(device.toLowerCase())) {
+        flutterArgs.addAll(const [
+          '--web-browser-flag=--disable-backgrounding-occluded-windows',
+          '--web-browser-flag=--disable-features=CalculateNativeWinOcclusion',
+        ]);
+      }
     }
 
     if (!McpInstallCommand.isConfigured(Directory.current.path)) {

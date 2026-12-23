@@ -116,6 +116,7 @@ const readOnlyExtensions = <String>{
   'ext.flutterpilot.querySupabaseTable',
   'ext.flutterpilot.readSecureStorageKey',
   'ext.flutterpilot.screenNow',
+  'ext.flutterpilot.notOnScreen',
   // Data snapshots a scenario/scenario-list read takes; they write nothing.
   'ext.flutterpilot.dumpDrift',
   'ext.flutterpilot.dumpHive',

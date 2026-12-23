@@ -8,6 +8,8 @@ Future<void> main(List<String> args) async {
           'flutterpilot',
           'Official CLI for FlutterPilot — AI-native runtime introspection & dev tooling for Flutter.',
         )
+        ..addCommand(SetupCommand())
+        ..addCommand(UpgradeCommand())
         ..addCommand(InitCommand())
         ..addCommand(DevCommand())
         ..addCommand(McpCommand())
@@ -15,12 +17,22 @@ Future<void> main(List<String> args) async {
         ..addCommand(TestCommand())
         ..addCommand(AuditCommand())
         ..addCommand(StatsCommand())
+        ..addCommand(CheckCommand())
         ..addCommand(SmokeCommand())
         ..addCommand(SessionCommand())
         ..addCommand(FeatureCommand())
         ..addCommand(MigrateCommand());
+  runner.argParser.addFlag(
+    'version',
+    negatable: false,
+    help: 'Print the version of this CLI.',
+  );
 
   try {
+    if (args.length == 1 && args.single == '--version') {
+      stdout.writeln('FlutterPilot ${(await CliInstall.detect()).label}');
+      return;
+    }
     await runner.run(args);
   } on UsageException catch (e) {
     stderr.writeln(e.message);

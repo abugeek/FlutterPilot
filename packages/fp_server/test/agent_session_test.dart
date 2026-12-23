@@ -93,6 +93,27 @@ void main() {
     expect(result.structuredContent?['reason'], contains('Duplicate device'));
   });
 
+  test('a reload-only server reloads and changes nothing else', () async {
+    final client = InProcessMcpClient();
+    final server = FlutterPilotServer(
+      callLog: false,
+      reloadOnly: true,
+      staticTools: true,
+      debugInitialConnect: () async {},
+    );
+    await server.start(transport: client.transport);
+    addTearDown(client.close);
+    addTearDown(server.stop);
+    await client.initialize();
+    Future<String> call(String tool, Map<String, dynamic> args) async =>
+        InProcessMcpClient.textOf(await client.callTool(tool, args));
+    expect(
+      await call('tap_widget', {'key': 'Save'}),
+      contains('Observer mode'),
+    );
+    expect(await call('hot_reload', {}), isNot(contains('Observer mode')));
+  });
+
   test(
     'MCP observer refuses writes, including nested actions and clears',
     () async {

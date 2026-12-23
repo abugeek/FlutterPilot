@@ -6,14 +6,16 @@ drive the UI, and verify behavior.
 
 ## Install
 
-Add the SDK as a development dependency:
+Run `fp setup` from the Flutter project ([install the CLI](https://github.com/abugeek/FlutterPilot/blob/main/docs/SETUP.md)
+first). It adds the SDK and the plugins for the packages the app uses, and
+wires them. To add only the SDK by hand:
 
 ```bash
-flutter pub add --dev fp_sdk
+flutter pub add fp_sdk
 ```
 
-Or use `fp init` from the Flutter project. It also detects supported
-integrations and prints the wiring each plugin needs.
+It is a regular dependency because `lib/main.dart` imports it. In release
+builds `FlutterPilot.initialize()` does nothing.
 
 ## Initialize
 

@@ -144,4 +144,17 @@ void main() {
     expect(issues.first['details'], contains('padding 13'));
     expect(issues.first['source'], contains('autonomous_superpowers'));
   });
+
+  // Field case: an app that multiplies its spacing by 0.96 on a narrow phone
+  // had every gap reported.
+  test('a grid the app scales to the screen is recognized', () {
+    double? scale(List<double> values) =>
+        DesignTokenAuditor.spacingScale(values.toSet());
+    expect(scale([19.2, 15.36, 3.84, 30.72, 7.68, 23.04, 11.52]), 0.96);
+    expect(scale([4.4, 8.8, 13.2, 17.6, 13]), 1.1);
+    // Typed in, too few, or sharing nothing.
+    expect(scale([6, 10, 14, 18, 22]), isNull);
+    expect(scale([19.2, 15.36, 3.84]), isNull);
+    expect(scale([5.5, 9.3, 13.7, 17.1, 21.9]), isNull);
+  });
 }

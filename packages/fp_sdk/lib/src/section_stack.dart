@@ -179,7 +179,7 @@ extension _SectionDiscovery on CompositionAuditor {
   void _discoverSections(Element column) {
     List<Element> content(Element e) {
       final children = <Element>[];
-      e.debugVisitOnstageChildren((child) {
+      e.visitOnstageChildren((child) {
         final w = child.widget;
         if (w is SizedBox && w.child == null) return;
         final node = _unwrap(child);
@@ -187,7 +187,7 @@ extension _SectionDiscovery on CompositionAuditor {
         if (wrapper is Semantics &&
             wrapper.properties.header == true &&
             children.length.isEven) {
-          node.debugVisitOnstageChildren(
+          node.visitOnstageChildren(
             (heading) => children.add(_unwrap(heading)),
           );
         } else {
@@ -224,9 +224,8 @@ extension _SectionDiscovery on CompositionAuditor {
       if (type == null || (i >= 2 && type != types[i % 2])) return;
       if (i == 1 && !_stronger(types.first, type)) return;
       types.add(type);
-      final box = _bounds(item);
+      final box = _fullyVisibleBounds(item);
       if (box == null ||
-          !_fullyVisible(item, box) ||
           (item.renderObject as RenderParagraph).didExceedMaxLines ||
           (boxes.isNotEmpty && box.top < boxes.last.bottom)) {
         return;

@@ -6,7 +6,7 @@ mixin _StateManagementToolsMixin on _FlutterPilotServerBase {
   /// A state's value as shown: hidden when its name looks like a
   /// credential (authTokenProvider), tokens masked in any other.
   static String _stateValue(String name, String value) =>
-      Redaction.sensitiveName.hasMatch(name)
+      Redaction.isSecret(name)
       ? '${Redaction.mask} (the name looks like a credential)'
       : _clip(Redaction.text(value));
 

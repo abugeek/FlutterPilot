@@ -109,11 +109,15 @@ void main() {
         final after = await FlutterPilot.getPostActionState();
         expect(after['newErrorCount'], 1);
         expect(after['lastError'], 'latest');
+        // Errors get_errors has shown are not new to the next action.
+        ErrorInspector.recordError('read', null);
+        FlutterPilot.errorsRead();
+        expect((await FlutterPilot.getPostActionState())['newErrorCount'], 0);
         ErrorInspector.recordError('cleared', null);
         ErrorInspector.clear();
         expect((await FlutterPilot.getPostActionState())['newErrorCount'], 0);
         ErrorInspector.recordError('again', null);
-        expect(ErrorInspector.cursor['count'], start['count']! + 16);
+        expect(ErrorInspector.cursor['count'], start['count']! + 17);
         expect((await FlutterPilot.getPostActionState())['newErrorCount'], 1);
       },
     );

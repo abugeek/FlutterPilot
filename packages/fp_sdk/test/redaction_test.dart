@@ -26,6 +26,27 @@ void main() {
       );
     });
 
+    test('masks a credential inside the value of another name', () {
+      expect(
+        Redaction.text('Exception: /login?a=b&token=T5 failed'),
+        'Exception: /login?a=b&token=<redacted> failed',
+      );
+      expect(
+        Redaction.text('GET uri=/x?token=T6, at 12:30:45'),
+        'GET uri=/x?token=<redacted>, at 12:30:45',
+      );
+    });
+
+    test('masks a token on the line after its scheme', () {
+      for (final gap in ['\n', '\r\n', '\t', '\u00a0']) {
+        expect(
+          Redaction.text('Bearer${gap}abcdef1234567890'),
+          isNot(contains('abcdef')),
+          reason: '${gap.codeUnits}',
+        );
+      }
+    });
+
     test('names that only look alike are not secrets', () {
       for (final name in ['author', 'passengers', 'sessionCount', 'bypass']) {
         expect(Redaction.sensitiveName.hasMatch(name), isFalse, reason: name);
@@ -33,6 +54,27 @@ void main() {
       for (final name in ['authToken', 'userPassword', 'sessionId', 'auth']) {
         expect(Redaction.sensitiveName.hasMatch(name), isTrue, reason: name);
       }
+    });
+
+    test('short names count as whole words only', () {
+      for (final name in ['pin', 'user_pin', 'userPin', 'otpCode', 'cvv']) {
+        expect(Redaction.isSecret(name), isTrue, reason: name);
+      }
+      for (final name in ['spin', 'pinned', 'shipping', 'Pinterest', 'top']) {
+        expect(Redaction.isSecret(name), isFalse, reason: name);
+      }
+      expect(Redaction.text('{"pin":"4821"}'), '{"pin":"<redacted>"}');
+    });
+
+    test('a secret on the log line after its name', () {
+      const opens = 'flutter: password:';
+      expect(
+        Redaction.line('flutter:   hunter22', previous: opens),
+        'flutter:   <redacted>',
+      );
+      const sentence = 'flutter: Signing in now';
+      expect(Redaction.line(sentence, previous: opens), sentence);
+      expect(Redaction.line('hunter22', previous: 'user:'), 'hunter22');
     });
 
     test('leaves ordinary text alone', () {

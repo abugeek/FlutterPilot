@@ -96,6 +96,7 @@ class SharedPrefsPilotInspector {
   /// }
   /// ```
   static void register(SharedPreferences prefs) {
+    if (kReleaseMode) return; // nothing can ask for it there
     FlutterPilot.registerCapability(
       'shared_preferences',
       version: '1',

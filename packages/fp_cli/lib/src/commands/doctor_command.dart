@@ -7,10 +7,13 @@ import 'package:vm_service/vm_service.dart';
 import 'package:vm_service/vm_service_io.dart';
 import 'package:yaml/yaml.dart';
 
+import '../checkout.dart';
 import '../devices_check.dart';
 import '../dtd_discovery.dart';
+import '../install_source.dart';
 import 'init_command.dart';
 import 'mcp_command.dart';
+import 'upgrade_command.dart';
 
 /// One finding: [ok] false with a [fix] is a problem; [warn] is advice.
 class DoctorCheck {
@@ -86,11 +89,13 @@ class DoctorCommand extends Command<void> {
       p.absolute(argResults!['project-root'] as String),
     );
     stdout.writeln('FlutterPilot doctor — $project\n');
-    final checks = [
-      ...checkProject(project),
-      ...await checkRunningApp(project),
-      ...await checkDevices(),
-    ];
+    // None needs another, and all wait on something outside.
+    final (versions, app, devices) = await (
+      checkVersions(project),
+      checkRunningApp(project),
+      checkDevices(),
+    ).wait;
+    final checks = [...versions, ...checkProject(project), ...app, ...devices];
     for (final c in checks) {
       stdout.writeln(c);
     }
@@ -101,6 +106,102 @@ class DoctorCommand extends Command<void> {
           : '\n$problems problem${problems == 1 ? '' : 's'} found.',
     );
     if (problems > 0) exitCode = 1;
+  }
+
+  /// Whether FlutterPilot is current, and its three copies (this CLI, the
+  /// server it built, the app's SDK) are the same one.
+  static Future<List<DoctorCheck>> checkVersions(
+    String project, {
+    CliInstall? install,
+    Future<Newer> Function(CliInstall)? newer,
+  }) async {
+    install ??= await CliInstall.detect();
+    final latest = install.origin == CliOrigin.checkout
+        ? Newer.none
+        : await (newer ?? (i) => i.newer())(install);
+    final checks = [
+      if (latest.name case final name?)
+        DoctorCheck.warn(
+          'FlutterPilot ${install.label}: $name is available',
+          'fp upgrade',
+        )
+      else
+        DoctorCheck.ok(
+          'FlutterPilot ${install.label}'
+          '${latest.known ? '' : ' (could not check for a newer one)'}',
+        ),
+    ];
+    if (install.origin == CliOrigin.checkout) {
+      final server = await McpInstallCommand.serverPackage(null);
+      if (server != null) {
+        checks.addAll(await checkAgainstCheckout(project, server));
+      }
+      return checks;
+    }
+    final built = McpInstallCommand.builtServer();
+    if (built != null && built.id != install.id) {
+      checks.add(
+        const DoctorCheck.warn(
+          'The MCP server was built by another version of this CLI',
+          'fp mcp install  (rebuilds it), then restart the MCP client',
+        ),
+      );
+    }
+    final lock = File(p.join(project, 'pubspec.lock'));
+    final sdk = lock.existsSync()
+        ? UpgradeCommand.lockedPackages(lock.readAsStringSync())['fp_sdk']
+        : null;
+    // A newer one is known already, and the fix is the same.
+    if (sdk != null &&
+        latest.name == null &&
+        // From git, the app may be ahead of a CLI from pub.dev.
+        (install.origin == CliOrigin.git || !sdk.contains('git')) &&
+        sdk != install.label) {
+      checks.add(
+        DoctorCheck.warn(
+          "The app's fp_sdk is $sdk, this CLI ${install.label}",
+          'fp upgrade',
+        ),
+      );
+    }
+    return checks;
+  }
+
+  /// With a CLI from a checkout every version number is the same, so what the
+  /// app and the clients use is compared with the checkout itself: [server]
+  /// is its fp_server package.
+  static Future<List<DoctorCheck>> checkAgainstCheckout(
+    String project,
+    String server, {
+    String? path,
+  }) async {
+    final named = McpInstallCommand.serversByName(project, path: path);
+    final stale = {
+      for (final MapEntry(key: name, value: file) in named.entries)
+        // A link into the checkout is checked with the config that names it.
+        if (staleServerBinary(file, source: server) != null) '$name ($file)',
+    };
+    final lock = File(p.join(project, 'pubspec.lock'));
+    final commit = lock.existsSync()
+        ? UpgradeCommand.lockedCommit(lock.readAsStringSync(), 'fp_sdk')
+        : null;
+    final behind = commit == null
+        ? null
+        : await Checkout(server).changesSince(commit);
+    return [
+      if (stale.isNotEmpty)
+        DoctorCheck.warn(
+          'The server your clients start by name is older than this '
+              'checkout: ${stale.join(', ')}',
+          'fp upgrade, then restart the MCP client',
+        ),
+      if (behind != null && behind > 0)
+        DoctorCheck.warn(
+          "The app's FlutterPilot packages are at ${commit!.substring(0, 7)}, "
+              '$behind change${behind == 1 ? '' : 's'} behind this checkout',
+          'fp upgrade',
+        ),
+    ];
   }
 
   /// What can be checked from the files alone.
@@ -186,6 +287,14 @@ class DoctorCommand extends Command<void> {
             wiring,
           ),
         );
+      } else if (plugin == 'fp_dio' && dioUnhooked(source)) {
+        checks.add(
+          const DoctorCheck.warn(
+            'fp_dio is registered but hooked into no Dio: its tools see no '
+            'requests',
+            dioHook,
+          ),
+        );
       } else {
         checks.add(DoctorCheck.ok('$plugin added and wired'));
       }
@@ -229,10 +338,12 @@ class DoctorCommand extends Command<void> {
   /// source last changed: agents then run old tools while the repo, the docs
   /// and the app's SDK have moved on. Null when it is current or not such a
   /// binary.
-  static String? staleServerBinary(String server) {
+  ///
+  /// [source] is the fp_server package a copy elsewhere was compiled from.
+  static String? staleServerBinary(String server, {String? source}) {
     final binary = File(server);
-    final package = Directory(p.dirname(p.dirname(server)));
-    if (p.basename(p.dirname(server)) != 'build' ||
+    final package = Directory(source ?? p.dirname(p.dirname(server)));
+    if ((source == null && p.basename(p.dirname(server)) != 'build') ||
         !binary.existsSync() ||
         !File(p.join(package.path, 'pubspec.yaml')).existsSync()) {
       return null;
@@ -258,7 +369,11 @@ class DoctorCommand extends Command<void> {
 
   /// Whether [command] is found in one of the PATH's folders ([path]
   /// defaults to the environment's).
-  static bool onPath(String command, {String? path}) {
+  static bool onPath(String command, {String? path}) =>
+      findOnPath(command, path: path) != null;
+
+  /// The file a shell starts for [command]; null when there is none.
+  static String? findOnPath(String command, {String? path}) {
     final dirs = (path ?? Platform.environment['PATH'] ?? '').split(
       Platform.isWindows ? ';' : ':',
     );
@@ -268,10 +383,11 @@ class DoctorCommand extends Command<void> {
     for (final dir in dirs) {
       if (dir.isEmpty) continue;
       for (final name in names) {
-        if (File(p.join(dir, name)).existsSync()) return true;
+        final file = File(p.join(dir, name));
+        if (file.existsSync()) return file.path;
       }
     }
-    return false;
+    return null;
   }
 
   /// The FlutterPilot server commands Claude Code has for [project] outside
@@ -353,7 +469,7 @@ class DoctorCommand extends Command<void> {
         launch = McpInstallCommand.installedLaunch(project, client);
       } catch (_) {
         // JSONC: can't read it, but it mentions us.
-        if (file.readAsStringSync().contains('"flutterpilot"')) {
+        if (file.readAsStringSync().contains('flutterpilot')) {
           configured.add(client.label);
         }
         continue;
@@ -421,13 +537,17 @@ class DoctorCommand extends Command<void> {
   }) async {
     final file = File(p.join(project, '.dart_tool', 'flutterpilot_vm_uri'));
     const start = 'flutter run, flutterpilot dev or your IDE';
+    final saved = file.existsSync()
+        ? _wsUri(file.readAsStringSync().trim())
+        : null;
+    final savedAnswers = saved == null ? null : portOpen(saved);
     final fromDtd =
         (await (dtdApps ?? DtdDiscovery.apps)())
             .where((a) => a.isUnder([Directory(project)], maxDepth: 0))
             .toList()
           ..sort((a, b) => b.started.compareTo(a.started));
     final uris = [
-      if (file.existsSync()) _wsUri(file.readAsStringSync().trim()),
+      if (saved != null && await savedAnswers!) saved,
       for (final app in fromDtd) app.uri,
     ];
     for (final uri in uris) {

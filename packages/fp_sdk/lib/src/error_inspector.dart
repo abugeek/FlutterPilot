@@ -124,6 +124,21 @@ class ErrorInspector {
   static int countSince(int previous) =>
       capturedCount - (previous < _clearedAt ? _clearedAt : previous);
 
+  /// The first line of the first exception captured after [previous], or null
+  /// when there were only overflows and images that did not load.
+  static String? exceptionSince(int previous) {
+    for (final entry in _errorBuffer) {
+      final at = (entry['errorCursor'] as Map?)?['count'];
+      if (at is! int || at <= previous) continue;
+      if (entry['overflowDiagnosis'] != null ||
+          entry['library'] == 'image resource service') {
+        continue;
+      }
+      return '${entry['exception']}'.split('\n').first;
+    }
+    return null;
+  }
+
   /// Generates prescriptive layout guidance when a RenderFlex overflow occurs.
   static Map<String, dynamic>? _diagnoseOverflow(String exception) {
     if (!exception.contains('RenderFlex overflowed')) return null;

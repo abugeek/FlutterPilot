@@ -7,27 +7,28 @@ and checks the app's runtime setup.
 ## Install
 
 ```bash
-dart pub global activate fp_cli
+dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
 ```
 
-This adds both `fp` and `flutterpilot` commands. Dart's global executable
+Once the package is on pub.dev, `dart pub global activate fp_cli` does the
+same. Both add the `fp` and `flutterpilot` commands. Dart's global executable
 directory must be on your `PATH`.
 
 ## Set up a Flutter project
 
-Run these commands from the app directory:
+Run this from the app directory:
 
 ```bash
-fp init
-fp mcp install
-flutter run
+fp setup
 ```
 
+It runs the next two commands and then lists what is left to do by hand.
+
 `fp init` detects supported app dependencies, adds `fp_sdk` and matching
-plugins, adds `FlutterPilot.initialize()` to `main()` when it can, and runs
-`flutter pub get`. It prints any plugin-specific wiring that still needs to
-be added. After publication, the default source is pub.dev; before then, it
-uses the GitHub repository. Use `fp doctor` to check the setup.
+plugins, runs `flutter pub get`, adds `FlutterPilot.initialize()` to `main()`
+and wires the plugins that need only a line there. If the packages cannot be
+resolved, the app is left as it was. They come from pub.dev, or from git when
+the CLI did or when pub.dev lacks one.
 
 `fp mcp install` configures the project's local stdio MCP server for clients
 such as Claude Code, Cursor, VS Code, Codex, Gemini CLI, Antigravity, Zed,
@@ -36,12 +37,20 @@ opencode, Junie, Kiro, and Roo Code. It preserves other MCP server entries.
 Use the smaller tool profile with `fp mcp install --tools core`. For clients
 that do not refresh tools when the app connects, add `--static-tools`.
 
+## Update
+
+`fp upgrade`, run in an app, updates the CLI, rebuilds the MCP server and moves
+the app's FlutterPilot packages. `fp upgrade --check` only looks.
+
 ## Other commands
 
 - `fp dev` runs `flutter run` and writes the VM service URI for discovery. It
   does not start the MCP server.
-- `fp doctor` checks the Flutter/Dart setup, SDK and plugin wiring, MCP
+- `fp doctor` checks for a newer version, SDK and plugin wiring, MCP
   configuration, and connected devices.
+- `fp check` hot reloads the running app and reports compile errors, new
+  exceptions and overflows. `fp check --install` has Claude Code or Codex run it
+  whenever it is about to finish, and go on if its changes broke the app.
 - `fp smoke` checks app routes for layout, accessibility, and runtime errors.
 - `fp stats` summarizes local FlutterPilot tool-call logs.
 - `fp migrate` migrates legacy `flutterpilot_*` packages and configuration.

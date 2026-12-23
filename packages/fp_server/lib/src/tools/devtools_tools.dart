@@ -398,21 +398,6 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
   }
 
   /// The line [function] starts on, from its script's token table.
-  Future<int?> _lineOf(VmService vm, String isolateId, Object? function) async {
-    if (function is! FuncRef) return null;
-    final location = function.location;
-    if (location == null) return null;
-    if (location.line != null) return location.line;
-    final scriptId = location.script?.id;
-    final pos = location.tokenPos;
-    if (scriptId == null || pos == null) return null;
-    try {
-      final script = await vm.getObject(isolateId, scriptId);
-      if (script is Script) return script.getLineNumberFromTokenPos(pos);
-    } catch (_) {}
-    return null;
-  }
-
   void _registerDevtoolsTools() {
     Future<CallToolResult> allocationProfile(
       Map<String, dynamic> params,
@@ -798,7 +783,7 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
         final budgetMs =
             (quiet.data?['frameBudgetMs'] as num?)?.toDouble() ?? 1000 / 60;
 
-        final CpuSamples cpu;
+        final CpuCapture cpu;
         List<Map<String, dynamic>> trace = const [];
         String? traceError;
         final watch = Stopwatch()..start();
@@ -811,7 +796,7 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
           if (ms > 0) await Future<void>.delayed(Duration(milliseconds: ms));
           final end = (await vm.getVMTimelineMicros()).timestamp!;
           watch.stop();
-          cpu = await vm.getCpuSamples(isolateId, start, end - start);
+          cpu = await CpuCapture.read(vm, isolateId, start, end - start);
           try {
             final timeline = await vm.getVMTimeline(
               timeOriginMicros: start,
@@ -852,17 +837,10 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
 
         final classifier = await _codeClassifier(vm, isolateId);
         final profile = ActionProfile.analyze(cpu, classifier);
-        final lines = <int, int?>{};
-        Future<String> where(FunctionCost f) async {
+        String where(FunctionCost f) {
           final url = f.url;
           if (url == null) return '';
-          final line = lines.containsKey(f.index)
-              ? lines[f.index]
-              : lines[f.index] = await _lineOf(
-                  vm,
-                  isolateId,
-                  cpu.functions![f.index].function,
-                );
+          final line = cpu.functions[f.index].line;
           return '${classifier.display(url)}${line == null ? '' : ':$line'}';
         }
 
@@ -890,7 +868,7 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
           buf.writeln('App functions (self / total ms):');
           for (final f in app) {
             buf.writeln(
-              '  ${ms(f.self)} / ${ms(f.total)}  ${f.name}  ${await where(f)}',
+              '  ${ms(f.self)} / ${ms(f.total)}  ${f.name}  ${where(f)}',
             );
           }
         }
@@ -902,7 +880,7 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
             final by = caller == null
                 ? ''
                 : ' ← ${profile.functions[caller].name} '
-                      '${await where(profile.functions[caller])}';
+                      '${where(profile.functions[caller])}';
             buf.writeln(
               '  ${ms(f.self)}  ${f.name} (${f.url == null ? 'native' : classifier.display(f.url!)})$by',
             );

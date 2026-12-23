@@ -30,7 +30,19 @@ const _maxFiles = 1600;
 const _maxEntries = 6000;
 const _maxChanges = 256;
 final _path = RegExp(r'^[a-zA-Z0-9_/-][a-zA-Z0-9_./-]{0,199}$');
-final _identifier = RegExp(r'^[a-zA-Z_][a-zA-Z0-9_]{0,63}$');
+final _hexColor = RegExp(r'^0x[0-9a-fA-F]{8}$');
+
+/// `[a-zA-Z_][a-zA-Z0-9_]{0,63}`, asked about nearly every token.
+bool _isIdentifier(String name) {
+  if (name.isEmpty || name.length > 64) return false;
+  for (var i = 0; i < name.length; i++) {
+    final c = name.codeUnitAt(i);
+    final letter = (c | 32) >= 97 && (c | 32) <= 122 || c == 95;
+    if (!letter && (i == 0 || c < 48 || c > 57)) return false;
+  }
+  return true;
+}
+
 final _generated = RegExp(
   r'(?:\.(?:g|freezed|gr|mocks|gen|config)\.dart|/app_localizations_[^/]+\.dart)$',
 );
@@ -79,21 +91,20 @@ Future<String?> _git(Directory root, List<String> args) async {
 }
 
 Future<List<String>?> _gitChanges(Directory root) async {
-  final prefix = (await _git(root, [
-    'rev-parse',
-    '--show-prefix',
-  ]))?.trimRight();
-  if (prefix == null) return null;
-  final log = await _git(root, [
-    'status',
-    '--porcelain=v1',
-    '--no-renames',
-    '--untracked-files=all',
-    '-z',
-    '--',
-    '.',
-  ]);
-  if (log == null) return null;
+  final (shown, log) = await (
+    _git(root, ['rev-parse', '--show-prefix']),
+    _git(root, [
+      'status',
+      '--porcelain=v1',
+      '--no-renames',
+      '--untracked-files=all',
+      '-z',
+      '--',
+      '.',
+    ]),
+  ).wait;
+  if (shown == null || log == null) return null;
+  final prefix = shown.trimRight();
   return [
     for (final item in log.split('\x00'))
       if (item.length > 3 && item.startsWith(prefix, 3))
@@ -207,6 +218,9 @@ class _Index {
     warnings.add(reason);
   }
 
+  /// The size in bytes of what [read] last returned.
+  int readBytes = 0;
+
   String? read(File file, int limit) {
     try {
       if (FileSystemEntity.typeSync(file.path, followLinks: false) !=
@@ -222,6 +236,7 @@ class _Index {
       try {
         final bytes = handle.readSync(length + 1);
         if (bytes.length != length) throw const FormatException();
+        readBytes = length;
         return utf8.decode(bytes);
       } finally {
         handle.closeSync();
@@ -289,7 +304,7 @@ class _Index {
         budget < _maxFile ? budget : _maxFile,
       );
       if (text == null) continue;
-      budget -= utf8.encode(text).length;
+      budget -= readBytes;
       final unit = _Source(path);
       sources[path] = unit;
       final words = _Lexer(text).scan();
@@ -529,30 +544,61 @@ class _Lexer {
     throw const FormatException();
   }
 
-  static final _word = RegExp(
-    r'[a-zA-Z_$][a-zA-Z_0-9$]*|0[xX][a-fA-F0-9]+|[0-9]+(?:\.[0-9]+)?|=>|.',
-  );
+  int at(int i) => i < source.length ? source.codeUnitAt(i) : -1;
+
+  static bool _digit(int c) => c >= 48 && c <= 57;
+  static bool _letter(int c) =>
+      (c | 32) >= 97 && (c | 32) <= 122 || c == 95 || c == 36;
+  static bool _hex(int c) => _digit(c) || (c | 32) >= 97 && (c | 32) <= 102;
+
+  /// Where the token starting at [i] ends: a name, a number, `=>` or one
+  /// character. Scanned by hand: this runs for every token of the project.
+  int _wordEnd() {
+    final c = code;
+    var end = i + 1;
+    if (_letter(c)) {
+      while (_letter(at(end)) || _digit(at(end))) {
+        end++;
+      }
+    } else if (c == 48 && (at(end) | 32) == 120 && _hex(at(end + 1))) {
+      end += 2;
+      while (_hex(at(end))) {
+        end++;
+      }
+    } else if (_digit(c)) {
+      while (_digit(at(end))) {
+        end++;
+      }
+      if (at(end) == 46 && _digit(at(end + 1))) {
+        end += 2;
+        while (_digit(at(end))) {
+          end++;
+        }
+      }
+    } else if (c == 61 && at(end) == 62) {
+      end++;
+    }
+    return end;
+  }
+
   List<_Word>? scan() {
     final out = <_Word>[];
     try {
       while (i < source.length) {
-        if (code <= 32) {
+        // The Unicode line separators end a line and are no token either.
+        if (code <= 32 || code == 0x2028 || code == 0x2029) {
           advance();
           continue;
         }
         if (code == 47 && skipComment()) continue;
         if (out.length >= 80000) return null;
-        final at = line;
+        final start = line;
         if (quoted || raw) {
-          out.add((text: '', literal: string(0), line: at));
+          out.add((text: '', literal: string(0), line: start));
         } else {
-          final m = _word.matchAsPrefix(source, i);
-          if (m == null) {
-            advance();
-            continue;
-          }
-          out.add((text: m.group(0)!, literal: null, line: at));
-          i = m.end;
+          final end = _wordEnd();
+          out.add((text: source.substring(i, end), literal: null, line: start));
+          i = end;
         }
       }
       return out;
@@ -617,7 +663,7 @@ class _FileIndex {
       if (name == 'class' || name == 'enum' || name == 'mixin') declaration(i);
       if (depth == 0 &&
           w(i + 1) == '(' &&
-          _identifier.hasMatch(name) &&
+          _isIdentifier(name) &&
           const {
             '{',
             '=>',
@@ -634,7 +680,7 @@ class _FileIndex {
           j++
         ) {
           if (w(j) == '=') {
-            if (_identifier.hasMatch(w(j - 1))) unit.symbols.add(w(j - 1));
+            if (_isIdentifier(w(j - 1))) unit.symbols.add(w(j - 1));
             break;
           }
         }
@@ -715,8 +761,8 @@ class _FileIndex {
           at(i),
         );
       }
-      if (!_identifier.hasMatch(name)) continue;
-      if (w(i + 1) == '.' && _identifier.hasMatch(w(i + 2))) {
+      if (!_isIdentifier(name)) continue;
+      if (w(i + 1) == '.' && _isIdentifier(w(i + 2))) {
         final member = '$name.${w(i + 2)}';
         if (index.names.length < 30000 || index.names.containsKey(member)) {
           index.names[member] = (index.names[member] ?? 0) + 1;
@@ -797,7 +843,7 @@ class _FileIndex {
 
   void declaration(int i) {
     final name = w(i + 1);
-    if (!_identifier.hasMatch(name)) return;
+    if (!_isIdentifier(name)) return;
     unit.symbols.add(name);
     String? base;
     for (var j = i + 2; j < i + 40 && j < words.length && w(j) != ';'; j++) {
@@ -825,7 +871,7 @@ class _FileIndex {
     final pos = w(i + 2) == '=' ? i + 1 : i + 2;
     final key = w(pos);
     if (w(pos + 1) != '=' ||
-        !_identifier.hasMatch(key) ||
+        !_isIdentifier(key) ||
         key.startsWith('_') ||
         _secret.hasMatch(key)) {
       return;
@@ -838,12 +884,11 @@ class _FileIndex {
         numVal <= 5000 &&
         const {';', ','}.contains(w(pos + 3))) {
       safe = numVal;
-    } else if (value == 'Color' &&
-        RegExp(r'^0x[0-9a-fA-F]{8}$').hasMatch(w(pos + 4))) {
+    } else if (value == 'Color' && _hexColor.hasMatch(w(pos + 4))) {
       safe = '#${w(pos + 4).substring(2).toUpperCase()}';
     } else if (value == 'Colors' &&
         w(pos + 3) == '.' &&
-        _identifier.hasMatch(w(pos + 4))) {
+        _isIdentifier(w(pos + 4))) {
       safe = 'Colors.${w(pos + 4)}';
     }
     if (safe == null || index.tokens.length >= 4000) return;
@@ -859,9 +904,7 @@ class _FileIndex {
     String? candidate;
     for (var j = start; j < end && j < start + 180; j++) {
       if (w(j) == 'routes' && w(j + 1) == ':') break;
-      if (w(j + 1) == '(' &&
-          _identifier.hasMatch(w(j)) &&
-          _screen.hasMatch(w(j))) {
+      if (w(j + 1) == '(' && _isIdentifier(w(j)) && _screen.hasMatch(w(j))) {
         candidate = w(j);
       }
     }
@@ -916,7 +959,7 @@ class _FileIndex {
       if (w(j) == 'home' && w(j + 1) == ':') {
         final first = w(j + 2) == 'const' ? j + 3 : j + 2;
         if (_screen.hasMatch(w(first)) &&
-            _identifier.hasMatch(w(first)) &&
+            _isIdentifier(w(first)) &&
             w(first + 1) == '(') {
           addRoute('/', j, w(first));
         } else {
@@ -1004,8 +1047,7 @@ _Json _impact(_Index index, List<String>? changes, String? focus) {
     if (path != null &&
         (sources.containsKey(path) || reverse.containsKey(path))) {
       selected.add(path);
-    } else if (focus.length <= 129 &&
-        focus.split('.').every(_identifier.hasMatch)) {
+    } else if (focus.length <= 129 && focus.split('.').every(_isIdentifier)) {
       for (final source in sources.values) {
         if (source.symbols.contains(focus)) selected.add(source.path);
       }

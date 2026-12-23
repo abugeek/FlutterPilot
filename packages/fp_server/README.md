@@ -8,15 +8,13 @@ coding agents to a running Flutter app through the Dart VM service.
 Use the CLI from your Flutter project:
 
 ```bash
-dart pub global activate fp_cli
-fp init
-fp mcp install
-flutter run
+dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+fp setup
 ```
 
-`fp init` adds `fp_sdk` and any supported plugins it detects. Add the wiring it
-prints, then restart the app. Without `fp_sdk`, the server can inspect an app
-but cannot drive it.
+`fp setup` adds `fp_sdk` and the plugins the app needs, and connects your AI
+client. Without `fp_sdk`, the server can inspect an app but cannot drive it.
+`fp upgrade` updates the server together with the app's packages.
 
 The server is launched by the MCP client using the project configuration.
 `fp mcp install` can configure Claude Code, Cursor, VS Code, Codex, Gemini CLI,

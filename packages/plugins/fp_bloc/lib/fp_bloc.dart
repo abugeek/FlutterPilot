@@ -28,6 +28,7 @@ class BlocPilotObserver extends BlocObserver {
 
   /// Explicitly registers Bloc capabilities with FlutterPilot.
   static void register() {
+    if (kReleaseMode) return; // nothing can ask for it there
     if (!_initialized) {
       _initialized = true;
       _registerExtension();
@@ -127,6 +128,7 @@ class BlocPilotObserver extends BlocObserver {
   @override
   void onCreate(BlocBase<dynamic> bloc) {
     super.onCreate(bloc);
+    if (kReleaseMode) return;
     _active.add(bloc);
     FlutterPilot.logStateChange(
       'bloc',
@@ -138,6 +140,7 @@ class BlocPilotObserver extends BlocObserver {
   @override
   void onChange(BlocBase<dynamic> bloc, Change<dynamic> change) {
     super.onChange(bloc, change);
+    if (kReleaseMode) return;
     FlutterPilot.logStateChange(
       'bloc',
       bloc.runtimeType.toString(),
@@ -147,8 +150,9 @@ class BlocPilotObserver extends BlocObserver {
 
   @override
   void onClose(BlocBase<dynamic> bloc) {
+    super.onClose(bloc);
+    if (kReleaseMode) return;
     _active.remove(bloc);
     FlutterPilot.logStateDisposed('bloc', bloc.runtimeType.toString());
-    super.onClose(bloc);
   }
 }

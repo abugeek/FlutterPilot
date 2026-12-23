@@ -6,6 +6,7 @@ class AiOverlayManager {
   static bool enabled = true;
 
   static final Set<OverlayEntry> _live = {};
+  static WeakReference<OverlayState>? _cachedOverlay;
 
   /// Removes every ripple still on screen (screenshots call this first so
   /// visual diffs never contain the badge). True if one was showing: it is
@@ -24,21 +25,24 @@ class AiOverlayManager {
     if (!enabled) return;
 
     try {
-      final root = WidgetsBinding.instance.rootElement;
-      if (root == null) return;
-
-      OverlayState? overlayState;
-      void findOverlay(Element element) {
-        if (overlayState != null) return;
-        if (element is StatefulElement && element.state is OverlayState) {
-          overlayState = element.state as OverlayState;
-          return;
+      var overlayState = _cachedOverlay?.target;
+      if (overlayState == null || !overlayState.mounted) {
+        final root = WidgetsBinding.instance.rootElement;
+        if (root == null) return;
+        overlayState = null;
+        void findOverlay(Element element) {
+          if (overlayState != null) return;
+          if (element is StatefulElement && element.state is OverlayState) {
+            overlayState = element.state as OverlayState;
+            return;
+          }
+          element.visitChildren(findOverlay);
         }
-        element.visitChildren(findOverlay);
-      }
 
-      findOverlay(root);
-      if (overlayState == null) return;
+        findOverlay(root);
+        if (overlayState == null) return;
+        _cachedOverlay = WeakReference(overlayState!);
+      }
 
       late final OverlayEntry entry;
       entry = OverlayEntry(

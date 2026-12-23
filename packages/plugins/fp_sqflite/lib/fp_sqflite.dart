@@ -45,6 +45,7 @@ class SqflitePilotInspector {
   /// SqflitePilotInspector.registerDatabase('main', db);
   /// ```
   static void registerDatabase(String name, Database db) {
+    if (kReleaseMode) return; // nothing can ask for it there
     _databases[name] = db;
     if (!_initialized) {
       _initialized = true;

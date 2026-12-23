@@ -44,7 +44,7 @@ class DesignConventions {
         );
   }
 
-  String? _role(Element element) {
+  String? _role(Element element, {ThemeData? theme}) {
     if (!HitTestUtils.isElementVisible(element)) return null;
     final widget = element.widget;
     final types = [baseTypeNameOf(widget)];
@@ -86,12 +86,36 @@ class DesignConventions {
     if (header && !types.contains('Header')) types.insert(0, 'Header');
     if (selected) types.insert(0, 'Selected');
     if (disabled) types.insert(0, 'Disabled');
-    final dir = Directionality.maybeOf(element) ?? TextDirection.ltr;
-    final brightness = Theme.of(element).brightness.name;
-    final scale = MediaQuery.maybeOf(element)?.textScaler.scale(16) ?? 16;
+    final dir =
+        element
+            .getInheritedWidgetOfExactType<Directionality>()
+            ?.textDirection ??
+        TextDirection.ltr;
+    final resolvedTheme = theme ?? _nearestTheme(element);
+    final brightness = (resolvedTheme?.brightness ?? Brightness.light).name;
+    final scale =
+        element
+            .getInheritedWidgetOfExactType<MediaQuery>()
+            ?.data
+            .textScaler
+            .scale(16) ??
+        16;
     final role =
         '${types.join("/")} ($brightness ${dir.name} ${scale.toStringAsFixed(2)})';
     return role.length <= 160 ? role : null;
+  }
+
+  static ThemeData? _nearestTheme(Element element) {
+    ThemeData? found;
+    element.visitAncestorElements((a) {
+      final w = a.widget;
+      if (w is Theme) {
+        found = w.data;
+        return false;
+      }
+      return true;
+    });
+    return found;
   }
 
   // A single widget can contribute several properties. Resolve its visibility
@@ -99,10 +123,15 @@ class DesignConventions {
   Element? _last;
   String? _lastRole;
 
-  void record(Element element, String property, String value) {
+  void record(
+    Element element,
+    String property,
+    String value, {
+    ThemeData? theme,
+  }) {
     if (_last != element) {
       _last = element;
-      _lastRole = _role(element);
+      _lastRole = _role(element, theme: theme);
     }
     final role = _lastRole;
     if (role == null) return;

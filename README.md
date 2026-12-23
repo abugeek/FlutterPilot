@@ -10,19 +10,18 @@ debug running Flutter apps through Flutter's Dart VM service.
 
 ## Get started
 
-Install the CLI, then run these commands from your Flutter project:
-
 ```bash
-dart pub global activate fp_cli
+dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
 cd path/to/your_flutter_app
-fp init
-fp mcp install
-flutter run
+fp setup
 ```
 
-`fp init` adds the SDK and plugins it detects, then prints the app wiring those
-plugins need. Add that wiring and restart the app. `fp mcp install` configures
-the MCP clients used by the project. Run `fp doctor` to check the setup.
+`fp setup` adds the SDK and the plugins your app needs, wires them, connects
+your AI client and tells you what is left, if anything. Restart the client and
+ask it to launch the app.
+
+Later, `fp upgrade` updates everything and `fp doctor` finds what is wrong. See
+[Setup](docs/SETUP.md) for the details.
 
 Once connected, ask your agent to inspect the running app. It should start with
 `get_app_summary` to learn the current screen and available capabilities.
@@ -31,9 +30,11 @@ Once connected, ask your agent to inspect the running app. It should start with
 
 | Need | Use |
 |---|---|
-| Set up FlutterPilot in an app | `fp init` |
-| Connect an AI coding agent | `fp mcp install` |
+| Set up FlutterPilot in an app | `fp setup` |
+| Update the CLI, server and app packages | `fp upgrade` |
+| Connect another AI coding agent | `fp mcp install -c <client>` |
 | Check the app and MCP setup | `fp doctor` |
+| Have Claude Code or Codex test the running app before it says it is done | `fp check --install` |
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
 | Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
 | Compare alternative layouts on a real settings page | [Check row widths, margins and decoration](docs/feature-workflow.md#compare-rows-across-a-screen) · [ConverterNOW results](docs/feature-pilot-results.md#comparing-appearance-settings-in-converternow) |
@@ -118,7 +119,7 @@ instructions to repeat them on your own screen.
 ## Packages
 
 The initial release contains 15 packages, published separately to pub.dev.
-Install only what you need; `fp init` can detect and add matching integrations.
+Install only what you need; `fp setup` detects and adds the matching integrations.
 
 | Package | Adds |
 |---|---|

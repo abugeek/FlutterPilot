@@ -1,9 +1,23 @@
 import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:fp_cli/fp_cli.dart';
+import 'package:fp_cli/src/app_wiring.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
+
+/// `init` without a network: pub.dev has everything, `flutter pub get` works.
+InitCommand testInit({
+  FlutterRunner? flutter,
+  CliInstall install = const CliInstall.hosted(flutterpilotVersion),
+  Set<String>? missing = const {},
+  bool breaks = false,
+}) => InitCommand(
+  flutter: flutter ?? (_, _) async => (ok: true, output: ''),
+  install: () async => install,
+  missing: (_) async => missing,
+  breaks: (_, _, _, _) async => breaks,
+);
 
 void main() {
   group('InitCommand', () {
@@ -12,8 +26,7 @@ void main() {
 
     setUp(() {
       tempDir = Directory.systemTemp.createTempSync('flutterpilot_test_');
-      runner = CommandRunner<void>('flutterpilot', '')
-        ..addCommand(InitCommand());
+      runner = CommandRunner<void>('flutterpilot', '')..addCommand(testInit());
       File(p.join(tempDir.path, 'pubspec.yaml')).writeAsStringSync('''
 name: my_sample_app
 dependencies:
@@ -127,32 +140,135 @@ dependencies:
       },
     );
 
-    test('a second run changes nothing and asks for no wiring done', () async {
-      Future<String> initOutput() async {
-        final out = StringBuffer();
-        final sink = _Capture(out);
-        await IOOverrides.runZoned(
-          () => runner.run(['init', '-p', tempDir.path, '--source', 'git']),
-          stdout: () => sink,
+    Future<String> output(InitCommand init, [List<String> args = const []]) {
+      final out = StringBuffer();
+      final sink = _Capture(out);
+      return IOOverrides.runZoned(
+        () async {
+          await (CommandRunner<void>(
+            'fp',
+            '',
+          )..addCommand(init)).run(['init', '-p', tempDir.path, ...args]);
+          return out.toString();
+        },
+        stdout: () => sink,
+        stderr: () => sink,
+      );
+    }
+
+    String pubspec() =>
+        File(p.join(tempDir.path, 'pubspec.yaml')).readAsStringSync();
+    String mainDart() =>
+        File(p.join(tempDir.path, 'lib', 'main.dart')).readAsStringSync();
+    YamlMap deps() => (loadYaml(pubspec()) as YamlMap)['dependencies'];
+
+    test('wires what it can and a second run changes nothing', () async {
+      final first = await output(testInit());
+      expect(first, contains('✅ Updated pubspec.yaml.'));
+      expect(first, contains('✅ Wired fp_dio in lib/main.dart.'));
+      // Which Dio to hook, and where the ProviderScope is, only the app knows.
+      expect(first, contains('dio.interceptors.add(DioPilotInterceptor())'));
+      expect(first, contains('fp_riverpod:  '));
+      expect(mainDart(), contains('DioPilotInterceptor.register();'));
+      final before = (pubspec(), mainDart());
+      final second = await output(testInit());
+      expect((pubspec(), mainDart()), before);
+      expect(second, contains('pubspec.yaml already has FlutterPilot'));
+      expect(second, isNot(contains('Wired')));
+    });
+
+    group('where the packages come from', () {
+      const commit = 'a702001211db8ce1b13bd4a8d27baaa6029bc4af';
+
+      test('pub.dev when it has them all', () async {
+        await output(testInit());
+        expect(deps()['fp_sdk'], '^$flutterpilotVersion');
+      });
+
+      test('git for all when pub.dev lacks one', () async {
+        final out = await output(testInit(missing: {'fp_dio'}));
+        expect(out, contains('pub.dev has no fp_dio'));
+        expect(deps()['fp_sdk']['git']['ref'], 'main');
+        expect(deps()['fp_dio']['git'], isNotNull);
+      });
+
+      test('git when pub.dev does not answer', () async {
+        await output(testInit(missing: null));
+        expect(deps()['fp_sdk']['git'], isNotNull);
+      });
+
+      test('the repository and branch the CLI came from', () async {
+        const fork = 'https://example.com/fork.git';
+        await output(
+          testInit(
+            install: const CliInstall.git(
+              url: fork,
+              commit: commit,
+              ref: 'next',
+            ),
+          ),
         );
-        return out.toString();
+        expect(deps()['fp_sdk']['git']['url'], fork);
+        expect(deps()['fp_sdk']['git']['ref'], 'next');
+      });
+
+      test('what the app uses already, on a second run', () async {
+        await output(testInit(), ['--ref', 'v9']);
+        await output(testInit());
+        expect(deps()['fp_sdk']['git']['ref'], 'v9');
+      });
+    });
+
+    test('an edit that does not compile is taken back', () async {
+      final before = mainDart();
+      final out = await output(testInit(breaks: true));
+      expect(mainDart(), before);
+      expect(out, contains('do not compile'));
+      expect(out, isNot(contains('✅ Wired')));
+    });
+
+    group('flutter pub get', () {
+      test(
+        'a plugin it cannot resolve is left out, the rest is set up',
+        () async {
+          final out = await output(
+            testInit(
+              flutter: (_, _) async => pubspec().contains('fp_dio')
+                  ? (ok: false, output: 'Because app depends on fp_dio any…')
+                  : (ok: true, output: ''),
+            ),
+          );
+          expect(out, contains('Left out fp_dio'));
+          expect(deps().keys, containsAll(['fp_sdk', 'fp_riverpod']));
+          expect(deps().containsKey('fp_dio'), isFalse);
+          expect(mainDart(), contains('FlutterPilot.initialize();'));
+          expect(mainDart(), isNot(contains('DioPilotInterceptor')));
+        },
+      );
+
+      for (final (why, message) in [
+        ('offline', 'Got socket error trying to find package fp_dio'),
+        ('the app itself does not resolve', 'version solving failed.'),
+      ]) {
+        test('$why: the app is as it was', () async {
+          final before = (pubspec(), mainDart());
+          final out = await output(
+            testInit(flutter: (_, _) async => (ok: false, output: message)),
+          );
+          expect(exitCode, 1);
+          exitCode = 0;
+          expect(out, contains(message));
+          expect((pubspec(), mainDart()), before);
+        });
       }
 
-      final first = await initOutput();
-      expect(first, contains('✅ Updated pubspec.yaml.'));
-      expect(first, contains('fp_dio:  DioPilotInterceptor'));
-      final main = File(p.join(tempDir.path, 'lib', 'main.dart'));
-      main.writeAsStringSync(
-        '${main.readAsStringSync()}\n// DioPilotInterceptor.register();\n',
-      );
-      final pubspec = File(p.join(tempDir.path, 'pubspec.yaml'));
-      final before = pubspec.readAsStringSync();
-      final second = await initOutput();
-      expect(pubspec.readAsStringSync(), before);
-      expect(second, contains('pubspec.yaml already has FlutterPilot'));
-      expect(second, isNot(contains('fp_dio:  ')));
-      // Riverpod is still not wired: it is still listed.
-      expect(second, contains('fp_riverpod:  '));
+      test('--no-pub does not run it, and says to', () async {
+        final out = await output(
+          testInit(flutter: (_, _) => throw StateError('ran')),
+          ['--no-pub'],
+        );
+        expect(out, contains('1. flutter pub get'));
+      });
     });
 
     test('adds the Firebase plugin for Auth/Firestore, not firebase_core '
@@ -275,11 +391,9 @@ $firebaseDeps''');
     });
 
     test('patchMain is idempotent', () {
-      final once = InitCommand.patchMain(
-        'void main() {\n  runApp(App());\n}\n',
-      )!;
-      expect(InitCommand.patchMain(once), once);
-      expect(InitCommand.patchMain('// no entrypoint'), isNull);
+      final once = withInitialize('void main() {\n  runApp(App());\n}\n')!;
+      expect(withInitialize(once), once);
+      expect(withInitialize('// no entrypoint'), isNull);
     });
 
     test(
@@ -304,7 +418,7 @@ void main() {
 ''');
 
         final runner = CommandRunner<void>('flutterpilot', 'CLI')
-          ..addCommand(InitCommand());
+          ..addCommand(testInit());
         await runner.run(['init', '-p', tempDir.path, '--source', 'git']);
 
         final mainContent = mainFile.readAsStringSync();
@@ -319,13 +433,13 @@ void main() {
 
     test('addNavigationTracker extends existing observers, skips .router', () {
       expect(
-        InitCommand.addNavigationTracker(
-          'MaterialApp(navigatorObservers: [MyObs()], home: X())',
+        withNavigationTracker(
+          'final a = MaterialApp(navigatorObservers: [MyObs()], home: X());',
         ),
-        'MaterialApp(navigatorObservers: [NavigationTracker(), MyObs()], home: X())',
+        'final a = MaterialApp(navigatorObservers: [NavigationTracker(), MyObs()], home: X());',
       );
-      const router = 'MaterialApp.router(routerConfig: r)';
-      expect(InitCommand.addNavigationTracker(router), router);
+      const router = 'final a = MaterialApp.router(routerConfig: r);';
+      expect(withNavigationTracker(router), router);
     });
 
     group('route tracking step', () {
@@ -380,22 +494,29 @@ void main() {
     });
 
     test('patchMain handles arrow-bodied main', () {
-      final out = InitCommand.patchMain('void main() => runApp(const App());')!;
+      final out = withInitialize('void main() => runApp(const App());')!;
       expect(out, contains('FlutterPilot.initialize();'));
       expect(out, contains('runApp(const App());'));
       expect(out, isNot(contains('=>')));
     });
 
-    test('ensureImport adds the SDK import when injected code needs it', () {
+    test('imports go above the first one, once', () {
+      const uri = 'package:fp_sdk/fp_sdk.dart';
+      const app = "// Copyright\n\nimport 'dart:io';\n\nvoid main() {}\n";
+      final out = withImports(app, [uri]);
       expect(
-        InitCommand.ensureImport('x(NavigationTracker())'),
-        startsWith("import 'package:fp_sdk/fp_sdk.dart';"),
+        out,
+        "// Copyright\n\nimport '$uri';\nimport 'dart:io';\n\nvoid main() {}\n",
       );
-      expect(InitCommand.ensureImport('plain()'), 'plain()');
+      expect(withImports(out, [uri]), out);
+      expect(
+        withImports('void main() {}', [uri]),
+        startsWith("import '$uri';"),
+      );
     });
 
     test('patchMain reuses an existing ensureInitialized()', () {
-      final out = InitCommand.patchMain('''
+      final out = withInitialize('''
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await setup();
@@ -463,7 +584,7 @@ Future<void> main() async {
           ..createSync(recursive: true)
           ..writeAsStringSync(template);
       }
-      await (CommandRunner<void>('flutterpilot', '')..addCommand(InitCommand()))
+      await (CommandRunner<void>('flutterpilot', '')..addCommand(testInit()))
           .run(['init', '-p', app.path, '--source', 'git']);
       for (final f in ['DebugProfile', 'Release']) {
         expect(

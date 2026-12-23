@@ -133,7 +133,7 @@ void main() {
   // folders named with forward slashes (field tests #341, #342).
   test('a Windows analyzer path loses the app folder, backslashes and all', () {
     final errors = analyzerErrorsIn(
-      r'ERROR|SYNTACTIC_ERROR|EXPECTED_TOKEN|D:\app\lib\screens.dart|44|23|6|Expected to find ",".'
+      r'ERROR|SYNTACTIC_ERROR|EXPECTED_TOKEN|D:\\app\\lib\\screens.dart|44|23|6|Expected to find ",".'
           '\n',
       r'D:\app',
     );

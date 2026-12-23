@@ -30,12 +30,12 @@ void main() {
     final note = protocolNote(1, server: 2)!;
     expect(note, contains('older than this server (protocol 1, server 2)'));
     expect(note, contains('the screen after wait_for and navigate_to'));
-    expect(note, contains('pubspec.yaml'));
+    expect(note, contains('fp upgrade'));
   });
 
   test('a newer app SDK says to rebuild the server', () {
     final note = protocolNote(3, server: 2)!;
     expect(note, contains('newer than this server'));
-    expect(note, contains('flutterpilot mcp install'));
+    expect(note, contains('fp upgrade'));
   });
 }

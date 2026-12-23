@@ -58,10 +58,15 @@ class DtdApp {
     return false;
   }
 
+  static final _pkgNameRe = RegExp(r'^name:\s*([\w]+)', multiLine: true);
+  static final _kindRe = RegExp(r'Kind: (\w+)');
+  static final _packageRe = RegExp(r'Package: (\w+)');
+
   /// The DTD records resolved paths (/private/var/… on macOS, where
   /// /var/… is a link to it).
-  static String _real(String path) {
+  static String _real(String path, [int depth = 0]) {
     final full = p.normalize(p.absolute(path));
+    if (depth >= 10) return full;
     // The nearest folder that exists, with the rest appended.
     for (var dir = full; ; dir = p.dirname(dir)) {
       try {
@@ -70,7 +75,7 @@ class DtdApp {
           final resolved = dir == full
               ? target
               : p.join(target, p.relative(full, from: dir));
-          return _real(resolved);
+          return _real(resolved, depth + 1);
         }
         final real = Directory(dir).resolveSymbolicLinksSync();
         return dir == full ? real : p.join(real, p.relative(full, from: dir));
@@ -99,10 +104,7 @@ class DtdApp {
   static String? _packageName(String dir) {
     try {
       final pubspec = File(p.join(dir, 'pubspec.yaml')).readAsStringSync();
-      return RegExp(
-        r'^name:\s*([\w]+)',
-        multiLine: true,
-      ).firstMatch(pubspec)?.group(1);
+      return _pkgNameRe.firstMatch(pubspec)?.group(1);
     } catch (_) {
       return null;
     }
@@ -129,10 +131,14 @@ class DtdDiscovery {
     if (_cached != null && now.difference(_cachedAt) < cacheFor) {
       return _cached!;
     }
+    final instances = parseInstances(await _listInstances(timeout));
+    final lists = await Future.wait([
+      for (final instance in instances) _vmServices(instance.wsUri, timeout),
+    ]);
     final found = <DtdApp>[];
-    for (final instance in parseInstances(await _listInstances(timeout))) {
-      final services = await _vmServices(instance.wsUri, timeout);
-      for (final s in services) {
+    for (var i = 0; i < instances.length; i++) {
+      final instance = instances[i];
+      for (final s in lists[i]) {
         final app = appFrom(s, instance.workspaceRoot, instance.started);
         if (app != null) found.add(app);
       }
@@ -178,13 +184,13 @@ class DtdDiscovery {
     final uri = service['uri'];
     if (uri is! String || uri.isEmpty) return null;
     final name = '${service['name'] ?? ''}';
-    final kind = RegExp(r'Kind: (\w+)').firstMatch(name)?.group(1);
+    final kind = DtdApp._kindRe.firstMatch(name)?.group(1);
     if (kind != null && kind != 'Flutter') return null;
     return DtdApp(
       uri: uri,
       workspaceRoot: workspaceRoot,
       started: started,
-      package: RegExp(r'Package: (\w+)').firstMatch(name)?.group(1),
+      package: DtdApp._packageRe.firstMatch(name)?.group(1),
       kind: kind,
     );
   }

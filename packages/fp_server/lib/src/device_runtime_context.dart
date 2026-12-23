@@ -6,6 +6,7 @@ import 'build_mode.dart';
 import 'code_freshness.dart';
 import 'error_freshness.dart';
 import 'interactive_elements.dart';
+import 'late_errors.dart';
 import 'operation_scheduler.dart';
 import 'screen_memory.dart';
 import 'screenshot_diff.dart';
@@ -44,6 +45,9 @@ class DeviceRuntimeContext {
   StreamSubscription<Event>? serviceEvents;
   StreamSubscription<Event>? isolateEvents;
   StreamSubscription<Event>? debugEvents;
+
+  /// Errors thrown since the last tool response.
+  final LateErrors lateErrors = LateErrors();
 
   /// Services registered on the VM service by `flutter run` (or an IDE debug
   /// session), e.g. `reloadSources` -> `s0.reloadSources`. Real hot reload and

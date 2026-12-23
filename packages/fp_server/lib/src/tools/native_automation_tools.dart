@@ -832,14 +832,32 @@ mixin _NativeAutomationToolsMixin on _FlutterPilotServerBase {
       if (_nativeOs == 'android') {
         final adbPath = _adb ?? await findAdb();
         if (adbPath != null) {
-          final s = await readAndroidDeviceState(
-            adbPath,
-            await _androidSerial(null),
-          );
-          if (s != null) state = PhoneState.android(s);
+          final serial = await _androidSerial(null);
+          final s = await readAndroidDeviceState(adbPath, serial);
+          if (s != null) {
+            state = PhoneState.android(s);
+          } else if (serial != null &&
+              await androidDeviceFrozen(adbPath, serial)) {
+            state = PhoneState.frozen(serial);
+          }
         }
       } else if (_nativeOs == 'ios' && _simulatorApp == null) {
         state = await readIosPhoneState();
+      } else if (_nativeOs == null && _activeContext?.service != null) {
+        // It connected but never said what it runs on: a phone that was
+        // frozen by then still has the port `flutter run` forwarded.
+        final adbPath = _adb ?? await findAdb();
+        final forwards = adbPath == null
+            ? null
+            : await adb(adbPath, null, ['forward', '--list']);
+        final serials = {
+          for (final f in parseAdbForwards('${forwards?.stdout ?? ''}'))
+            f.serial,
+        };
+        if (serials.length == 1 &&
+            await androidDeviceFrozen(adbPath!, serials.single)) {
+          state = PhoneState.frozen(serials.single);
+        }
       }
     } catch (_) {}
     _phoneStateCache = state;

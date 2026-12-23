@@ -1,479 +1,122 @@
-# FlutterPilot Installation & Setup Guide
+# Set up FlutterPilot
 
-Complete platform-specific setup guide for using FlutterPilot in your Flutter project.
+You need Flutter with Dart 3.11 or newer (`flutter --version`) and `git`.
 
-## Table of Contents
-- [Prerequisites](#prerequisites)
-- [iOS Setup](#ios-setup)
-- [Android Setup](#android-setup)
-- [Web Setup](#web-setup)
-- [macOS Setup](#macos-setup)
-- [Windows Setup](#windows-setup)
-- [Troubleshooting](#troubleshooting)
-
----
-
-## Prerequisites
-
-Before starting, ensure you have:
-- **Flutter SDK** ≥ 3.0.0 (check: `flutter --version`)
-- **Dart SDK** ≥ 3.11.0 (included with Flutter)
-- An IDE: VS Code, Android Studio, or Xcode
-- A Flutter project (or create: `flutter create my_app`)
-
-Verify setup:
-```bash
-flutter doctor
-```
-
----
-
-## Universal Setup (All Platforms)
-
-### Step 1: Add FlutterPilot SDK
+## 1. Install the CLI
 
 ```bash
-cd your_flutter_project
-flutter pub add fp_sdk
+dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
 ```
 
-This adds to `pubspec.yaml`:
-```yaml
-dependencies:
-  fp_sdk: ^0.1.0
-```
+Once `fp_cli` is on pub.dev, `dart pub global activate fp_cli` does the same.
 
-### Step 2: Initialize in Your App
+If your shell then says `fp` is not found, add pub's folder to your `PATH`
+(the install prints it): `$HOME/.pub-cache/bin` on macOS and Linux,
+`%LOCALAPPDATA%\Pub\Cache\bin` on Windows.
 
-In `lib/main.dart`, add **before** `runApp()`:
-
-```dart
-import 'package:flutter/material.dart';
-import 'package:fp_sdk/fp_sdk.dart';
-
-void main() {
-  // IMPORTANT: Initialize before runApp()
-  FlutterPilot.initialize();
-  
-  runApp(const MyApp());
-}
-
-class MyApp extends StatelessWidget {
-  const MyApp({Key? key}) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      home: const MyHomePage(),
-    );
-  }
-}
-```
-
-### Step 3: Verify SDK Loads
-
-Run your app and watch the debug console for:
-```
-FlutterPilot initialized 🚀
-```
-
-If you see this, SDK is working. Continue to platform-specific setup.
-
----
-
-## iOS Setup
-
-### Debugger Connection
-
-iOS requires special handling for the VM service URI.
-
-#### Using Xcode
-
-1. **Run the app**:
-   ```bash
-   flutter run -d ios
-   ```
-
-2. **Find VM Service URI** in console output:
-   ```
-   The Dart VM service is listening on http://127.0.0.1:54321/xxxxx=
-   ```
-
-3. **Start FlutterPilot Server**:
-   ```bash
-   dart run packages/fp_server/bin/fp_server.dart \
-     --uri "http://127.0.0.1:54321/xxxxx="
-   ```
-
-#### Using VS Code
-
-1. **Create `.vscode/launch.json`**:
-   ```json
-   {
-     "version": "0.2.0",
-     "configurations": [
-       {
-         "name": "Flutter",
-         "type": "dart",
-         "request": "launch",
-         "program": "lib/main.dart",
-         "deviceId": "iphone",
-         "flutterMode": "debug"
-       }
-     ]
-   }
-   ```
-
-2. **Press F5 to run**, then copy VM Service URI from debug console.
-
-### Network Access
-
-If running on a physical device:
-- iOS may block localhost VM service access
-- Use USB connection: `flutter run -d ios --observatory-port 12345`
-- This forwards VM service to your machine
-
----
-
-## Android Setup
-
-### Emulator (Recommended for Development)
-
-1. **Start Android Emulator**:
-   ```bash
-   emulator -avd Pixel_5_API_31
-   ```
-
-2. **Run the app**:
-   ```bash
-   flutter run -d emulator-5554
-   ```
-
-3. **Copy VM Service URI** from console
-
-4. **Start server**:
-   ```bash
-   dart run packages/fp_server/bin/fp_server.dart \
-     --uri "<VM-SERVICE-URI>"
-   ```
-
-### Physical Device (USB)
-
-1. **Enable USB debugging**: Settings → Developer Options → USB Debugging
-
-2. **Connect device**:
-   ```bash
-   adb devices  # Verify device is listed
-   ```
-
-3. **Run app**:
-   ```bash
-   flutter run -d <device-id>
-   ```
-
-4. **Forward VM service port** (if needed):
-   ```bash
-   adb forward tcp:12345 tcp:12345
-   flutter run --observatory-port 12345
-   ```
-
----
-
-## Web Setup
-
-### Important Limitations
-
-Web support is **limited**:
-- ❌ Cannot access VM service (uses JavaScript VM)
-- ❌ Widget tree unavailable
-- ❌ State inspection limited
-- ✅ Screenshot via canvas snapshot
-- ✅ Basic navigation tracking
-
-For **web testing**, use integration_test package instead.
-
-If you still want FlutterPilot on web:
+## 2. Set up your app
 
 ```bash
-flutter run -d chrome
+cd path/to/your_flutter_app
+fp setup
 ```
 
-The SDK initializes but will log warnings for unavailable features.
+That one command:
 
----
+1. adds `fp_sdk` and a plugin for each supported package the app uses, and
+   runs `flutter pub get`;
+2. adds the startup lines to `lib/main.dart`, and wires the plugins that need
+   only a line there;
+3. builds the MCP server and connects your AI client: the ones this project
+   has settings for, else Claude Code (`-c cursor -c vscode` picks others);
+4. lists what only you can wire, with the exact line for each.
 
-## macOS Setup
+If the packages cannot be resolved, the app is left as it was. A plugin that
+does not fit your package versions is left out, and the rest is set up. You
+can run `fp setup` again at any time: it changes only what is missing.
 
-### Desktop Development
+`fp init` does the app part alone and `fp mcp install` the client part.
 
-macOS requires Xcode command-line tools:
+## 3. Use it
+
+Restart your AI client in the app's folder and ask it something like
+"Launch the app and tell me what is on the screen." The agent can start the
+app itself; it also finds one you started with `flutter run`, `fp dev` or your
+IDE. There is no URI to copy.
+
+## Plugins
+
+| Your app uses | Plugin | Wired by `fp setup` |
+|---|---|---|
+| Riverpod | `fp_riverpod` | yes, when `lib/main.dart` has a `ProviderScope` without `observers` |
+| Bloc | `fp_bloc` | yes, unless the app sets `Bloc.observer` itself |
+| Dio | `fp_dio` | partly: add `dio.interceptors.add(DioPilotInterceptor());` to each `Dio` you create |
+| connectivity_plus | `fp_connectivity` | yes |
+| Drift | `fp_drift` | `DriftPilotInspector.registerDatabase('main', db);` |
+| sqflite | `fp_sqflite` | `SqflitePilotInspector.registerDatabase('main', db);` |
+| Hive | `fp_hive` | `HivePilotInspector.registerBox(box);` |
+| shared_preferences | `fp_shared_preferences` | `SharedPrefsPilotInspector.register(await SharedPreferences.getInstance());` |
+| go_router | `fp_gorouter` | `GoRouterPilotInspector.register(router);` |
+| Supabase | `fp_supabase` | `SupabasePilotInspector.register(Supabase.instance.client);` |
+| Firebase Auth, Firestore | `fp_firebase` | `FirebasePilotInspector.register(auth: FirebaseAuth.instance, firestore: FirebaseFirestore.instance);` |
+| flutter_secure_storage | `fp_secure_storage` | `SecureStoragePilotInspector.register(storage);` |
+
+Where the table shows a line, add it where that object is created, with
+`import 'package:<plugin>/<plugin>.dart';`.
+
+In a release build `FlutterPilot.initialize()` and the plugins return at once:
+they record nothing and no tool can connect.
+
+## Update
 
 ```bash
-xcode-select --install
+fp upgrade
 ```
 
-Then run normally:
+Run it in your app. It updates the CLI, rebuilds the server and moves the
+app's FlutterPilot packages, then says what changed. Afterwards restart your
+AI client and relaunch the app. In your other apps, run it again: only their
+packages are left to move. `fp upgrade --check` only looks, and `fp doctor`
+also tells you when something newer is out.
+
+A config that starts the server by name (`fp_server`, so a team can share the
+file) stays as it is: the program of that name on your `PATH` is replaced.
+
+From before `fp upgrade` existed: repeat step 1, then `fp upgrade`.
+
+## Without changing the app
+
+`fp mcp install` alone is enough to inspect any debug build: widget tree,
+screenshots, errors, logs, hot reload and profiles. Taps, text entry and
+assertions need the SDK.
+
+## Check every change
+
+`fp check` hot reloads the running app and reports compile errors, new
+exceptions and overflows. To have Claude Code or Codex do this by itself:
 
 ```bash
-flutter run -d macos
+fp check --install
 ```
 
-VM Service URI appears in console; use like iOS.
+It then runs whenever the agent is about to finish. If the changes broke the
+running app, the agent gets the error and goes on working. It says nothing when all
+is well, when no Dart file changed or when the app is not running. The hook
+goes to `.claude/settings.local.json` or `.codex/hooks.json`, for the agents
+this project uses (`-c claude` or `-c codex` picks one); `fp check --uninstall`
+removes it. Codex runs a new hook only after you trust it: type `/hooks` there.
 
-### Specific Issue: ARM64 Macs
-
-If you get `Cannot find kernel module`:
+## Work on FlutterPilot itself
 
 ```bash
-flutter clean
-flutter pub get
-flutter run -d macos
+dart pub global activate --source path <checkout>/packages/fp_cli
+fp setup --local <checkout>
 ```
 
----
+The app then uses the checkout's packages. `git pull` updates them.
 
-## Windows Setup
+## Something not working?
 
-### Prerequisites
-
-- Visual Studio 2019+ (Community free version OK)
-- Flutter Windows SDK
-- Windows 10+
-
-### Running
-
-```bash
-flutter run -d windows
-```
-
-VM Service URI appears in console output.
-
-### Firewall
-
-Windows Defender may block localhost port. If server can't connect:
-1. Open Windows Defender Firewall → Advanced Settings
-2. Inbound Rules → New Rule → Port → TCP → 127.0.0.1
-3. Or temporarily disable firewall for testing
-
----
-
-## Plugin Setup (Optional)
-
-Enhance FlutterPilot with state manager plugins:
-
-### Bloc Plugin
-
-```bash
-flutter pub add fp_bloc flutter_bloc
-```
-
-In `main.dart`:
-```dart
-import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:fp_bloc/fp_bloc.dart';
-
-void main() {
-  FlutterPilot.initialize();
-  Bloc.observer = BlocPilotObserver();  // Add this
-  runApp(MyApp());
-}
-```
-
-### Riverpod Plugin
-
-```bash
-flutter pub add fp_riverpod riverpod flutter_riverpod
-```
-
-In `main.dart`:
-```dart
-import 'package:riverpod/riverpod.dart';
-import 'package:fp_riverpod/fp_riverpod.dart';
-
-void main() {
-  FlutterPilot.initialize();
-  runApp(
-    ProviderScope(
-      observers: [RiverpodPilotObserver()],  // Add this
-      child: MyApp(),
-    ),
-  );
-}
-```
-
-### Dio Plugin (HTTP Mocking)
-
-```bash
-flutter pub add fp_dio dio
-```
-
-In `main.dart`:
-```dart
-import 'package:dio/dio.dart';
-import 'package:fp_dio/fp_dio.dart';
-
-final dio = Dio();
-
-void main() {
-  FlutterPilot.initialize();
-  dio.interceptors.add(DioPilotInterceptor());
-  runApp(MyApp());
-}
-```
-
-### Other Plugins
-
-- **fp_shared_preferences** — SharedPreferences spy
-- **fp_drift** — Database SQL queries
-- **fp_sqflite** — SQLite query inspection
-- **fp_hive** — Hive box inspection
-- **fp_gorouter** — Navigation inspector
-- **fp_supabase** — Supabase client inspector
-- **fp_connectivity** — Network connectivity inspector
-- **fp_firebase** — Firebase Auth & Firestore inspector
-- **fp_secure_storage** — Encrypted storage inspector
-
-Setup follows same pattern: `flutter pub add`, then register in `main()`.
-
----
-
-## Troubleshooting
-
-### "FlutterPilot: SDK not initialized"
-
-**Problem**: Plugin logs warning but doesn't register.
-
-**Solution**: Ensure `FlutterPilot.initialize()` is called **before** `runApp()`:
-
-```dart
-void main() {
-  FlutterPilot.initialize();  // Must be first!
-  Bloc.observer = BlocPilotObserver();  // After FlutterPilot
-  runApp(MyApp());
-}
-```
-
-### "Extension not found in any isolate"
-
-**Problem**: Server calls an extension but plugin is not loaded.
-
-**Solution**: Check plugin is registered. Example for Bloc:
-
-```dart
-// ❌ Wrong: observer set after or not at all
-void main() {
-  FlutterPilot.initialize();
-  runApp(MyApp());  // Missing Bloc.observer = ...
-}
-
-// ✅ Correct
-void main() {
-  FlutterPilot.initialize();
-  Bloc.observer = BlocPilotObserver();  // Add this
-  runApp(MyApp());
-}
-```
-
-Verify with server tool: `get_app_summary(setup: true)` will show which plugins loaded.
-
-### "Cannot find VM Service URI"
-
-**Problem**: `flutter run` output doesn't show URI.
-
-**Solution**: Ensure you're in **debug mode**:
-
-```bash
-# ❌ Won't show VM service
-flutter run --release
-
-# ✅ Correct
-flutter run
-flutter run --debug
-```
-
-Copy the URI that looks like:
-```
-The Dart VM service is listening on http://127.0.0.1:54321/xxxxx=
-```
-
-### "Server connection refused"
-
-**Problem**: Server starts but can't reach app.
-
-**Solution**: Verify URI is correct. Test with curl:
-
-```bash
-curl "http://127.0.0.1:54321/xxxxx=" -v
-```
-
-If refused:
-- Ensure app is still running
-- Ensure URI is current (can expire on hot reload)
-- Restart app if needed
-
-### "Hot reload breaks state inspection"
-
-**Problem**: After hot reload, state tools return empty.
-
-**Solution**: Plugin state is reset on hot reload. This is **expected**:
-- State maps are cleared to prevent memory leaks
-- Your app state persists in widgets
-- Re-run state-changing actions, then inspect
-
-If this is problematic, run with `--no-fast-start`:
-```bash
-flutter run --no-fast-start
-```
-
-### Platform-Specific Issues
-
-#### iOS: "Port already in use"
-
-```bash
-# Kill process on port
-lsof -ti:54321 | xargs kill -9
-
-# Or use different port
-flutter run --observatory-port 12345
-```
-
-#### Android: "Device offline"
-
-```bash
-adb devices  # Check device listed
-adb reconnect  # Reconnect
-flutter run
-```
-
-#### Web: "No VM service available"
-
-Web uses JavaScript VM, not Dart VM. State inspection won't work. This is a fundamental limitation, not a bug.
-
-### "Slow performance after SDK init"
-
-FlutterPilot adds < 2% overhead (measured). If app is sluggish:
-
-1. Check if debugger is attached (can slow Flutter)
-2. Ensure app is built in release mode for benchmarks
-3. Close other apps consuming RAM
-4. Try smaller `maxDepth` in `get_widget_tree` calls
-
----
-
-## Next Steps
-
-After setup:
-1. **Verify tools work**: Run `get_app_summary` → should show current route
-2. **Check plugins**: Run `get_app_summary(setup: true)` → shows loaded plugins
-3. **Test AI integration**: Try with Claude or Cursor
-4. **Read [TOOLS.generated.md](../TOOLS.generated.md)** → MCP tools reference; call `get_app_summary(setup: true)` for the runtime set
-
----
-
-## Getting Help
-
-- **GitHub Issues**: https://github.com/abugeek/FlutterPilot/issues
-- **Discord**: Join our community
-- **Stack Overflow**: Tag with `#flutterpilot`
-
-Common issues are documented in [Troubleshooting](#troubleshooting) above.
+`fp doctor` checks the versions, the wiring, the client's config, the
+connected phones and the running app, and prints the fix for each problem. See
+also [Troubleshooting](./TROUBLESHOOTING.md).

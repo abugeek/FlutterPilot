@@ -39,22 +39,26 @@ class AppSettingsOverride with WidgetsBindingObserver {
   ui.Locale? _appLocale;
   final _patched = Expando<MediaQuery>();
   Element? _localizations;
+  Element? _cachedProbe;
+  List<Element>? _cachedRootMediaQueries;
   var _hooked = false;
+
+  static final _localeSep = RegExp('[-_]');
+  static final _langRe = RegExp(r'^[A-Za-z]{2,8}$');
+  static final _scriptRe = RegExp(r'^[A-Za-z]{4}$');
+  static final _countryRe = RegExp(r'^([A-Za-z]{2}|\d{3})$');
 
   /// "fr", "en-GB", "en_GB", "zh-Hans-CN" → [ui.Locale]; null if malformed.
   static ui.Locale? parseLocale(String tag) {
-    final parts = tag.split(RegExp('[-_]'));
+    final parts = tag.split(_localeSep);
     final language = parts.first;
-    if (!RegExp(r'^[A-Za-z]{2,8}$').hasMatch(language)) return null;
+    if (!_langRe.hasMatch(language)) return null;
     String? script;
     String? country;
     for (final part in parts.skip(1)) {
-      if (script == null &&
-          country == null &&
-          RegExp(r'^[A-Za-z]{4}$').hasMatch(part)) {
+      if (script == null && country == null && _scriptRe.hasMatch(part)) {
         script = '${part[0].toUpperCase()}${part.substring(1).toLowerCase()}';
-      } else if (country == null &&
-          RegExp(r'^([A-Za-z]{2}|\d{3})$').hasMatch(part)) {
+      } else if (country == null && _countryRe.hasMatch(part)) {
         country = part.toUpperCase();
       } else {
         return null;
@@ -76,6 +80,8 @@ class AppSettingsOverride with WidgetsBindingObserver {
     _windowSize = null;
     _appLocale = null;
     _localizations = null;
+    _cachedProbe = null;
+    _cachedRootMediaQueries = null;
     WidgetsBinding.instance.removeObserver(this);
   }
 
@@ -136,7 +142,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
     _hook();
     _applyMediaOverrides(changed: true);
     await _nextFrame();
-    final probe = _find<Navigator>() ?? _find<MediaQuery>();
+    final probe = _mediaProbe();
     final media = probe?.getInheritedWidgetOfExactType<MediaQuery>();
     return {'inset': media?.data.viewInsets.bottom, 'height': height};
   }
@@ -165,13 +171,31 @@ class AppSettingsOverride with WidgetsBindingObserver {
   /// Never write the effective value back as a new override. The device may
   /// use a nonlinear text scaler or change insets after this measurement.
   ({double scale, double inset})? effectiveMedia() {
-    final probe = _find<Navigator>() ?? _find<MediaQuery>();
+    final probe = _mediaProbe();
     final media = probe?.getInheritedWidgetOfExactType<MediaQuery>();
     if (media == null) return null;
     return (
       scale: media.data.textScaler.scale(100).round() / 100,
       inset: media.data.viewInsets.bottom,
     );
+  }
+
+  Element? _mediaProbe() {
+    final cached = _cachedProbe;
+    if (cached != null && cached.mounted && cached.widget is Navigator) {
+      return cached;
+    }
+    return _cachedProbe = _find<Navigator>() ?? _find<MediaQuery>();
+  }
+
+  List<Element> _cachedRoots() {
+    final cached = _cachedRootMediaQueries;
+    if (cached != null &&
+        cached.isNotEmpty &&
+        cached.every((e) => e.mounted && e.widget is MediaQuery)) {
+      return cached;
+    }
+    return _cachedRootMediaQueries = _rootMediaQueries();
   }
 
   void _hook() {
@@ -207,7 +231,8 @@ class AppSettingsOverride with WidgetsBindingObserver {
   void _applyMediaOverrides({bool changed = false}) {
     final owner = WidgetsBinding.instance.buildOwner;
     if (owner == null) return;
-    for (final element in _rootMediaQueries()) {
+    _cachedRootMediaQueries = null;
+    for (final element in _cachedRoots()) {
       final parent = _parentOf(element);
       final scale = _textScale;
       final inset = _keyboardInset;
@@ -268,7 +293,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
   /// [View]) one frame late.
   void _checkAfterFrame(Duration _) {
     if (_overridesMedia &&
-        _rootMediaQueries().any((e) => !identical(e.widget, _patched[e]))) {
+        _cachedRoots().any((e) => !identical(e.widget, _patched[e]))) {
       SchedulerBinding.instance.addPostFrameCallback(
         (_) => _applyMediaOverrides(),
       );
@@ -290,7 +315,10 @@ class AppSettingsOverride with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeMetrics() => _deviceChanged();
+  void didChangeMetrics() {
+    _cachedRootMediaQueries = null;
+    _deviceChanged();
+  }
 
   @override
   void didChangeTextScaleFactor() => _deviceChanged();

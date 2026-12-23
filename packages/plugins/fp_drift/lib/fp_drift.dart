@@ -32,6 +32,7 @@ class DriftPilotInspector {
   static const int _maxResults = 1000;
 
   static void registerDatabase(String name, GeneratedDatabase db) {
+    if (kReleaseMode) return; // nothing can ask for it there
     _databases[name] = db;
     if (!_initialized) {
       _initialized = true;

@@ -75,6 +75,7 @@ import 'src/state_history.dart';
 import 'src/style_explorer.dart';
 import 'src/test_recorder.dart';
 import 'src/ui_health_auditor.dart';
+import 'src/wait_error_watch.dart';
 import 'src/widget_inspector.dart';
 
 export 'src/app_crawler.dart';
@@ -98,6 +99,7 @@ export 'src/sql_snapshot.dart';
 export 'src/ui_health_auditor.dart';
 export 'src/widget_inspector.dart';
 import 'src/type_names.dart';
+import 'src/onstage.dart';
 
 part 'src/extensions/widget_extensions.dart';
 
@@ -352,6 +354,9 @@ class FlutterPilot {
   static final RingBuffer<Map<String, dynamic>> _consoleBuffer = RingBuffer(
     _consoleBufferMax,
   );
+  static final RingBuffer<int> _consoleBufferEntryBytes = RingBuffer(
+    _consoleBufferMax,
+  );
   static int _consoleBufferBytes = 0;
 
   /// Returns a copy of the captured console log buffer (up to 500 entries).
@@ -370,8 +375,10 @@ class FlutterPilot {
   /// - FPS and screen mutation counter
   /// - Device viewport dimensions
   static Map<String, dynamic> getAppSnapshot() {
-    final currentRoute = NavigationTracker.currentRoute;
     final navStack = NavigationTracker.stack;
+    final currentRoute = navStack.isNotEmpty
+        ? (navStack.last ?? NavigationTracker.unknown)
+        : NavigationTracker.unknown;
     final interactiveElements = PilotWidgetInspector.getInteractiveElements();
 
     Map<String, dynamic>? focusedInfo;
@@ -493,6 +500,9 @@ class FlutterPilot {
   /// Extracts instant post-action state for telemetry and feedback.
   static int _errorsReported = 0;
 
+  /// The errors so far were shown in another answer than an action's.
+  static void errorsRead() => _errorsReported = ErrorInspector.capturedCount;
+
   static Future<Map<String, dynamic>> getPostActionState({
     String? previousRoute,
     Duration? settleTimeout,
@@ -514,20 +524,25 @@ class FlutterPilot {
         primaryFocus.context!.widget.key,
       );
     }
-    final interactive = PilotWidgetInspector.getInteractiveElements();
+    final interactive = PilotWidgetInspector.getInteractiveElements(
+      includeSource: false,
+    );
     final newErrors = ErrorInspector.countSince(_errorsReported);
     _errorsReported = ErrorInspector.capturedCount;
 
     final health = () {
       try {
-        return UiHealthAuditor.audit(interactiveElements: interactive);
+        return UiHealthAuditor.postActionHealth(
+          interactiveElements: interactive,
+        );
       } catch (_) {
         return null;
       }
     }();
-    final overflows = (health?['overflows'] as List<dynamic>?) ?? const [];
+    final overflows = health?.overflows ?? const <Map<String, dynamic>>[];
     final clippedElements =
-        (health?['clippedElements'] as List<dynamic>?) ?? const [];
+        health?.clippedElements ?? const <Map<String, dynamic>>[];
+    final loading = health?.loading ?? _progressShowing();
 
     return {
       'route': currentRoute,
@@ -553,7 +568,7 @@ class FlutterPilot {
       if (clippedElements.isNotEmpty) 'clippedElements': clippedElements,
       'draft': ?_draft(),
       if (!settled) 'stillMoving': true,
-      if (_progressShowing()) 'loading': true,
+      if (loading) 'loading': true,
     };
   }
 
@@ -587,7 +602,7 @@ class FlutterPilot {
         found = true;
         return;
       }
-      e.debugVisitOnstageChildren(visit);
+      e.visitOnstageChildren(visit);
     }
 
     visit(root);
@@ -612,11 +627,36 @@ class FlutterPilot {
       SoftKeyboard.topY == _lastKeyboardTop &&
       (!_keyboardChange.isRunning || _keyboardChange.elapsedMilliseconds >= 64);
 
+  static bool get _isTestBinding =>
+      typeNameOf(WidgetsBinding.instance).contains('Test');
+
   static Future<bool> _waitForScreenSettled({
     Duration timeout = const Duration(seconds: 2),
     bool quickSettle = false,
   }) async {
-    if (WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+    if (_isTestBinding) {
+      return true;
+    }
+    final topNow = SoftKeyboard.topY;
+    if (topNow != _lastKeyboardTop) {
+      _lastKeyboardTop = topNow;
+      _keyboardChange
+        ..reset()
+        ..start();
+    }
+    // Fast-path: if no frames are scheduled, no animations are ticking, the
+    // keyboard inset is stable, and no route is mid-transition, the screen is
+    // already settled — avoid an unconditional extra frame + 2 text scans.
+    // Only while frames are enabled: a hidden window never reports a
+    // scheduled frame, however much of its tree is waiting to rebuild.
+    final scheduler = SchedulerBinding.instance;
+    if (scheduler.framesEnabled &&
+        scheduler.schedulerPhase == SchedulerPhase.idle &&
+        !scheduler.hasScheduledFrame &&
+        scheduler.transientCallbackCount == 0 &&
+        (!_keyboardChange.isRunning ||
+            _keyboardChange.elapsedMilliseconds >= 64) &&
+        _routesSettled()) {
       return true;
     }
     final effectiveTimeout = quickSettle
@@ -647,7 +687,7 @@ class FlutterPilot {
       )) {
         return true;
       }
-      await SchedulerBinding.instance.endOfFrame.timeout(
+      await scheduler.endOfFrame.timeout(
         const Duration(milliseconds: 50),
         onTimeout: () {},
       );
@@ -672,7 +712,11 @@ class FlutterPilot {
       if (out.length > 400) return;
       if (o is RenderOffstage && o.offstage) return;
       if (o is RenderParagraph && o.attached && o.hasSize) {
-        out[o] = o.localToGlobal(Offset.zero);
+        try {
+          out[o] = o.localToGlobal(Offset.zero);
+        } on FlutterError catch (_) {
+          // A build error left it outside the tree: not on screen.
+        }
       }
       // An Overlay keeps the pages under an opaque one laid out but not
       // painted; only its onstage children are on screen.
@@ -742,7 +786,7 @@ class FlutterPilot {
           return;
         }
       }
-      e.debugVisitOnstageChildren(visit);
+      e.visitOnstageChildren(visit);
     }
 
     visit(root);
@@ -883,23 +927,38 @@ class FlutterPilot {
     String logger = '',
   }) {
     final safeMessage = _redactDiagnosticText(message);
+    final timestamp = DateTime.now().toIso8601String();
     final entry = {
-      'timestamp': DateTime.now().toIso8601String(),
+      'timestamp': timestamp,
       'level': level,
       'logger': logger,
       'message': safeMessage,
     };
-    _consoleBufferBytes += utf8.encode(jsonEncode(entry)).length;
+    // Approximate UTF-8 serialized JSON byte size without running jsonEncode
+    // on every debugPrint (68 bytes covers fixed JSON keys/punctuation).
+    final entryBytes =
+        68 +
+        timestamp.length +
+        level.length +
+        logger.length +
+        utf8.encode(safeMessage).length;
+    if (_consoleBuffer.length == _consoleBufferMax &&
+        _consoleBufferEntryBytes.isNotEmpty) {
+      _consoleBufferBytes -= _consoleBufferEntryBytes.removeFirst();
+    }
+    _consoleBufferBytes += entryBytes;
     _consoleBuffer.add(entry);
+    _consoleBufferEntryBytes.add(entryBytes);
     while (_consoleBufferBytes > _consoleBufferMaxBytes &&
         _consoleBuffer.isNotEmpty) {
-      final removed = _consoleBuffer.removeFirst();
-      _consoleBufferBytes -= utf8.encode(jsonEncode(removed)).length;
+      _consoleBuffer.removeFirst();
+      _consoleBufferBytes -= _consoleBufferEntryBytes.removeFirst();
     }
   }
 
   static void _clearConsoleBuffer() {
     _consoleBuffer.clear();
+    _consoleBufferEntryBytes.clear();
     _consoleBufferBytes = 0;
   }
 
@@ -1044,78 +1103,118 @@ class FlutterPilot {
   /// - [RenderBox] global bounds → `bounds`
   static void _extractWidgetProps(Element element, Map<String, dynamic> props) {
     final widget = element.widget;
-    final dyn = widget as dynamic;
 
-    // TextField / TextFormField / EditableText enabled/readOnly check — must be
-    // applied FIRST so later generic onPressed/onTap/onChanged callback checks don't
-    // overwrite it to false (TextField often has no onPressed callback even when
-    // enabled — it responds to focus + IME input).
-    try {
-      final w = widget;
-      bool? explicitEnabled;
-      try {
-        explicitEnabled = dyn.enabled as bool?;
-      } catch (_) {}
-      bool? readOnly;
-      try {
-        readOnly = dyn.readOnly as bool?;
-      } catch (_) {}
-      final isEditableKind =
-          w.toString().startsWith('TextField<') ||
-          w.toString().startsWith('TextFormField<') ||
-          w.toString().startsWith('EditableText<') ||
-          typeNameOf(w) == 'TextField' ||
-          typeNameOf(w) == 'TextFormField' ||
-          typeNameOf(w) == 'EditableText';
-      if (isEditableKind || explicitEnabled != null || readOnly != null) {
-        props['isEnabled'] = (explicitEnabled ?? true) && !(readOnly == true);
-        if (readOnly == true) props['readOnly'] = true;
-      }
-    } catch (_) {}
-
-    // Direct text content (Text widget)
-    try {
-      final t = dyn.data;
-      if (t is String) props['text'] = t;
-    } catch (_) {}
-
-    // Enabled/disabled via common callback names — only set if not already set
-    // by the widget-specific check above.
-    if (!props.containsKey('isEnabled')) {
-      try {
-        props['isEnabled'] = (dyn.onPressed as Object?) != null;
-      } catch (_) {}
+    // Fast typed paths for common Flutter framework widgets to avoid throwing
+    // dynamic NoSuchMethodErrors and expensive widget.toString() calls.
+    var handledTyped = true;
+    switch (widget) {
+      case Text():
+        if (widget.data != null) props['text'] = widget.data;
+      case TextField():
+        props['isEnabled'] = (widget.enabled ?? true) && !widget.readOnly;
+        if (widget.readOnly) props['readOnly'] = true;
+      case TextFormField():
+        props['isEnabled'] = widget.enabled;
+      case EditableText():
+        props['isEnabled'] = !widget.readOnly;
+        if (widget.readOnly) props['readOnly'] = true;
+      case ButtonStyleButton():
+        props['isEnabled'] = widget.enabled;
+      case IconButton():
+        props['isEnabled'] = widget.onPressed != null;
+      case CupertinoButton():
+        props['isEnabled'] = widget.enabled;
+      case Checkbox():
+        if (widget.value != null) props['isChecked'] = widget.value;
+        props['isEnabled'] = widget.onChanged != null;
+      case Switch():
+        props['isChecked'] = widget.value;
+        props['isEnabled'] = widget.onChanged != null;
+      case CupertinoCheckbox():
+        if (widget.value != null) props['isChecked'] = widget.value;
+        props['isEnabled'] = widget.onChanged != null;
+      case CupertinoSwitch():
+        props['isChecked'] = widget.value;
+        props['isEnabled'] = widget.onChanged != null;
+      case Slider():
+        props['value'] = widget.value;
+        props['min'] = widget.min;
+        props['max'] = widget.max;
+        props['isEnabled'] = widget.onChanged != null;
+      case CupertinoSlider():
+        props['value'] = widget.value;
+        props['min'] = widget.min;
+        props['max'] = widget.max;
+        props['isEnabled'] = widget.onChanged != null;
+      case ListTile():
+        props['isEnabled'] = widget.enabled;
+      case GestureDetector():
+        props['isEnabled'] = widget.onTap != null;
+      default:
+        handledTyped = false;
     }
-    if (!props.containsKey('isEnabled')) {
+
+    if (!handledTyped) {
+      final dyn = widget as dynamic;
+      final base = baseTypeNameOf(widget);
+      // TextField / TextFormField / EditableText from other Material libraries
       try {
-        props['isEnabled'] = (dyn.onTap as Object?) != null;
+        bool? explicitEnabled;
+        try {
+          explicitEnabled = dyn.enabled as bool?;
+        } catch (_) {}
+        bool? readOnly;
+        try {
+          readOnly = dyn.readOnly as bool?;
+        } catch (_) {}
+        final isEditableKind =
+            base == 'TextField' ||
+            base == 'TextFormField' ||
+            base == 'EditableText';
+        if (isEditableKind || explicitEnabled != null || readOnly != null) {
+          props['isEnabled'] = (explicitEnabled ?? true) && !(readOnly == true);
+          if (readOnly == true) props['readOnly'] = true;
+        }
       } catch (_) {}
-    }
-    // Checkbox / Switch — use onChanged for enabled check and value for state
-    try {
-      final v = dyn.value;
-      if (v is bool) props['isChecked'] = v;
+
+      try {
+        final t = dyn.data;
+        if (t is String) props['text'] = t;
+      } catch (_) {}
+
       if (!props.containsKey('isEnabled')) {
-        props['isEnabled'] = (dyn.onChanged as Object?) != null;
+        try {
+          props['isEnabled'] = (dyn.onPressed as Object?) != null;
+        } catch (_) {}
       }
-    } catch (_) {}
-
-    // Slider
-    try {
-      final v = dyn.value;
-      if (v is double) {
-        props['value'] = v;
-        props['isEnabled'] = (dyn.onChanged as Object?) != null;
+      if (!props.containsKey('isEnabled')) {
+        try {
+          props['isEnabled'] = (dyn.onTap as Object?) != null;
+        } catch (_) {}
       }
-    } catch (_) {}
-    try {
-      final mn = dyn.min;
-      if (mn is double) props['min'] = mn;
-    } catch (_) {}
-    try {
-      final mx = dyn.max;
-      if (mx is double) props['max'] = mx;
-    } catch (_) {}
+      try {
+        final v = dyn.value;
+        if (v is bool) props['isChecked'] = v;
+        if (!props.containsKey('isEnabled')) {
+          props['isEnabled'] = (dyn.onChanged as Object?) != null;
+        }
+      } catch (_) {}
+      try {
+        final v = dyn.value;
+        if (v is double) {
+          props['value'] = v;
+          props['isEnabled'] = (dyn.onChanged as Object?) != null;
+        }
+      } catch (_) {}
+      try {
+        final mn = dyn.min;
+        if (mn is double) props['min'] = mn;
+      } catch (_) {}
+      try {
+        final mx = dyn.max;
+        if (mx is double) props['max'] = mx;
+      } catch (_) {}
+    }
 
     // EditableText — current controller text and focus state
     bool foundEditable = false;
@@ -1133,7 +1232,7 @@ class FlutterPilot {
         } catch (_) {}
         return;
       }
-      e.debugVisitOnstageChildren(visitForEditable);
+      e.visitOnstageChildren(visitForEditable);
     }
 
     visitForEditable(element);
@@ -1166,10 +1265,6 @@ class FlutterPilot {
 
   static const int _maxDiagnosticStringLength = 10000;
   static const int _maxDiagnosticCollectionItems = 500;
-  static final RegExp _sensitiveKey = RegExp(
-    r'(password|passwd|secret|token|api[_-]?key|authorization|cookie|private[_-]?key|client[_-]?secret)',
-    caseSensitive: false,
-  );
 
   static String _redactDiagnosticText(String value) {
     if (value.length > _maxDiagnosticStringLength) {
@@ -1188,7 +1283,7 @@ class FlutterPilot {
 
   static dynamic _safeJsonEncode(dynamic object, [int depth = 0, String? key]) {
     if (depth > 10) return '<max depth exceeded>';
-    if (key != null && _sensitiveKey.hasMatch(key)) return '<redacted>';
+    if (key != null && Redaction.isSecret(key)) return '<redacted>';
     if (object == null || object is num || object is bool || object is String) {
       return object is String ? _redactDiagnosticText(object) : object;
     }

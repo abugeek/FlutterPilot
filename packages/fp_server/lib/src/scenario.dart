@@ -177,8 +177,7 @@ class Scenario {
   final secret = <String>[];
   for (final MapEntry(key: name, value: rows) in tables.entries) {
     final first = rows is List && rows.isNotEmpty ? rows.first : null;
-    if (first is Map &&
-        first.keys.any((c) => Redaction.sensitiveName.hasMatch('$c'))) {
+    if (first is Map && first.keys.any((c) => Redaction.isSecret('$c'))) {
       secret.add(name);
     } else {
       kept[name] = rows;
@@ -198,7 +197,7 @@ restorableStates(Map<String, dynamic> states, String valueKey) {
   final secret = <String>[];
   for (final MapEntry(key: name, value: entry) in states.entries) {
     if (entry is! Map) continue;
-    if (Redaction.sensitiveName.hasMatch(name)) {
+    if (Redaction.isSecret(name)) {
       secret.add(name);
       continue;
     }

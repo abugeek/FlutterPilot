@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'ai_overlay_manager.dart';
+import 'onstage.dart';
 import 'widget_inspector.dart';
 
 /// [root] as a pub root directory the widget inspector can match creation
@@ -31,25 +32,88 @@ class SourceLocator {
 
   /// Where [element]'s widget is created, e.g. `lib/ui/tile.dart:42:7`.
   /// Null when the widget has no recorded location.
+  ///
+  /// Uses [InspectorSerializationDelegate.additionalNodeProperties] directly on
+  /// `element.widget` (skipping `toDiagnosticsNode`, `debugDescribeChildren`,
+  /// and `toDescription`) and caches per [Element] keyed on widget identity.
+  static final _locCache = Expando<({Widget widget, String? location})>();
+  static final _shortPathCache = <String, String>{};
+
   static String? locationOf(Element element) {
-    final json = element.toDiagnosticsNode().toJsonMap(
-      InspectorSerializationDelegate(
-        service: WidgetInspectorService.instance,
-        subtreeDepth: 0,
-      ),
+    final widget = element.widget;
+    final cached = _locCache[element];
+    if (cached != null && identical(cached.widget, widget)) {
+      return cached.location;
+    }
+    final props = InspectorSerializationDelegate(
+      service: WidgetInspectorService.instance,
+      subtreeDepth: 0,
+    ).additionalNodeProperties(DiagnosticsProperty<Object?>('', widget));
+    final location = props['creationLocation'];
+    String? formatted;
+    if (location is Map) {
+      final file = location['file']?.toString();
+      if (file != null) {
+        formatted =
+            '${shortPath(file)}:${location['line']}:${location['column']}';
+      }
+    }
+    _locCache[element] = (widget: widget, location: formatted);
+    return formatted;
+  }
+
+  /// Of [files] (paths ending in what [shortPath] gives), those no widget on
+  /// screen comes from: their code has not run on this screen.
+  static List<String> notOnScreen(Iterable<String> files) {
+    final missing = files.toSet();
+    void visit(Element element) {
+      if (missing.isEmpty) return;
+      if (debugIsWidgetLocalCreation(element.widget)) {
+        final at = locationOf(element);
+        if (at != null) {
+          final file = at.replaceFirst(RegExp(r':\d+:\d+$'), '');
+          missing.removeWhere((f) => f == file || file.endsWith('/$f'));
+        }
+      }
+      element.visitOnstageChildren(visit);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitOnstageChildren(visit);
+    return missing.toList();
+  }
+
+  /// Nearest app-created widget at or above [element] and its location,
+  /// without walking ancestors beyond the first match or computing bounds.
+  static ({String type, String? loc})? nearestAppSource(Element element) {
+    Element? found;
+    if (debugIsWidgetLocalCreation(element.widget)) {
+      found = element;
+    } else {
+      element.visitAncestorElements((a) {
+        if (debugIsWidgetLocalCreation(a.widget)) {
+          found = a;
+          return false;
+        }
+        return true;
+      });
+    }
+    if (found == null) return null;
+    return (
+      type: found!.widget.runtimeType.toString(),
+      loc: locationOf(found!),
     );
-    final location = json['creationLocation'];
-    if (location is! Map) return null;
-    final file = location['file']?.toString();
-    if (file == null) return null;
-    return '${shortPath(file)}:${location['line']}:${location['column']}';
   }
 
   /// `file:///Users/me/app/lib/ui/tile.dart` -> `lib/ui/tile.dart`.
   static String shortPath(String file) {
+    final cached = _shortPathCache[file];
+    if (cached != null) return cached;
     final path = file.startsWith('file://') ? Uri.parse(file).path : file;
     final lib = path.lastIndexOf('/lib/');
-    return lib >= 0 ? path.substring(lib + 1) : path;
+    final result = lib >= 0 ? path.substring(lib + 1) : path;
+    if (_shortPathCache.length >= 4096) _shortPathCache.clear();
+    _shortPathCache[file] = result;
+    return result;
   }
 
   /// The element drawn at global logical point [position]: the deepest

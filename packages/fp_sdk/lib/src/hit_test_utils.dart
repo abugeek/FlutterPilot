@@ -1,3 +1,5 @@
+import 'dart:ui' show FlutterView;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -7,6 +9,14 @@ import 'type_names.dart';
 
 /// Utilities for verifying widget hittability and occlusion.
 class HitTestUtils {
+  /// Resolves the [FlutterView] for a [RenderObject] in O(1) via its
+  /// [PipelineOwner.rootNode], avoiding an O(depth) Element ancestor walk.
+  static FlutterView? viewOfRenderObject(RenderObject? ro) {
+    final rootNode = ro?.owner?.rootNode;
+    if (rootNode is RenderView) return rootNode.flutterView;
+    return WidgetsBinding.instance.platformDispatcher.implicitView;
+  }
+
   /// The marker every route puts around its page; `isCurrent` is false
   /// once another route (a dialog, a sheet, a pushed page) is on top.
   static bool isRouteBelowTop(Widget widget) {
@@ -35,32 +45,39 @@ class HitTestUtils {
 
   /// The visible part of a render box after viewport and ancestor clips.
   /// Overlapping siblings can still intercept taps. Test those separately.
-  static Rect? visibleBounds(Element element) => _paintBounds(element, false);
+  static Rect? visibleBounds(Element element) =>
+      _paintBounds(element, false)?.visible;
+
+  /// Both the full transformed bounds and clipped visible bounds in a single
+  /// O(depth) pass with one [Matrix4], returning null when hidden or clipped
+  /// out of view.
+  static ({Rect full, Rect visible})? boundsAndVisible(
+    Element element, {
+    bool ignoreKeyboard = false,
+  }) => _paintBounds(element, false, ignoreKeyboard: ignoreKeyboard);
 
   /// A laid-out onstage box lost entirely to a paint or screen clip. Exclude
   /// zero opacity, offstage, degenerate transforms and missing geometry.
   static bool fullyClipped(Element element) =>
-      _paintBounds(element, true)?.isEmpty == true;
+      _paintBounds(element, true)?.visible.isEmpty == true;
 
   /// Only attribute occlusion to the IME if a painted part would be in
   /// the viewport with the same clips and no keyboard. An offscreen row
   /// below a scrollable clip is not evidence of keyboard interference.
   static bool behindKeyboard(Element element, {required bool actionable}) {
-    final view =
-        element.findAncestorWidgetOfExactType<View>()?.view ??
-        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final view = viewOfRenderObject(element.renderObject);
     final top = SoftKeyboard.top(view);
     if (top == null) return false;
-    final bounds = _paintBounds(element, false, ignoreKeyboard: true);
-    if (bounds == null) return false;
+    final result = _paintBounds(element, false, ignoreKeyboard: true);
+    if (result == null) return false;
+    final bounds = result.visible;
     if (bounds.top >= top) return true;
     if (!actionable) return false;
-    final box = element.renderObject as RenderBox;
-    final center = box.localToGlobal(box.size.center(Offset.zero));
+    final center = result.full.center;
     return bounds.contains(center) && center.dy >= top;
   }
 
-  static Rect? _paintBounds(
+  static ({Rect full, Rect visible})? _paintBounds(
     Element element,
     bool keepClipped, {
     bool ignoreKeyboard = false,
@@ -72,38 +89,68 @@ class HitTestUtils {
         box.size.isEmpty) {
       return null;
     }
-    final view =
-        element.findAncestorWidgetOfExactType<View>()?.view ??
-        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final view = viewOfRenderObject(box);
     if (view == null) return null;
+
+    // Pass 1 (bottom-up): bail immediately on hidden/offstage ancestors and
+    // record the chain plus any approximate paint clips.
+    final chain = <RenderObject>[];
+    List<(int, Rect)>? clips;
+    RenderObject? node = box;
+    while (node != null) {
+      if (_hidden(node)) return null;
+      final index = chain.length;
+      chain.add(node);
+      final parent = node.parent;
+      if (parent != null) {
+        // A layout error above left it without a place on screen.
+        if (parent is RenderBox && !parent.hasSize) return null;
+        final clip = parent.describeApproximatePaintClip(node);
+        if (clip != null && clip.isFinite) {
+          (clips ??= []).add((index + 1, clip));
+        }
+      }
+      node = parent;
+    }
+
     final size = view.physicalSize / view.devicePixelRatio;
-    final screen = Rect.fromLTRB(
+    var clipBounds = Rect.fromLTRB(
       0,
       0,
       size.width,
       ignoreKeyboard ? size.height : SoftKeyboard.top(view) ?? size.height,
     );
-    var visible = MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Offset.zero & box.size,
-    );
-    if (!visible.isFinite || visible.isEmpty) return null;
-    visible = visible.intersect(screen);
-    if (!keepClipped && visible.isEmpty) return null;
-    RenderObject child = box;
-    while (true) {
-      if (_hidden(child)) return null;
-      final parent = child.parent;
-      if (parent == null) return visible;
-      final clip = parent.describeApproximatePaintClip(child);
-      if (clip != null && clip.isFinite) {
-        visible = visible.intersect(
-          MatrixUtils.transformRect(parent.getTransformTo(null), clip),
+
+    // Pass 2 (top-down): accumulate a single Matrix4 from root to box,
+    // transforming each ancestor clip in O(1) as we pass it.
+    // Match RenderObject.getTransformTo(null): skip RenderView's own
+    // applyPaintTransform (chain.length - 1) so coordinates stay logical,
+    // not multiplied by devicePixelRatio.
+    final transform = Matrix4.identity();
+    var clipCursor = clips == null ? -1 : clips.length - 1;
+    final rootIndex = chain.length - 1;
+    for (var i = rootIndex; i > 0; i--) {
+      while (clipCursor >= 0 && clips![clipCursor].$1 == i) {
+        final transformedClip = MatrixUtils.transformRect(
+          transform,
+          clips[clipCursor].$2,
         );
-        if (!visible.isFinite || (!keepClipped && visible.isEmpty)) return null;
+        clipBounds = clipBounds.intersect(transformedClip);
+        if (!clipBounds.isFinite || (!keepClipped && clipBounds.isEmpty)) {
+          return null;
+        }
+        clipCursor--;
       }
-      child = parent;
+      if (i < rootIndex) {
+        chain[i].applyPaintTransform(chain[i - 1], transform);
+      }
     }
+
+    final full = MatrixUtils.transformRect(transform, Offset.zero & box.size);
+    if (!full.isFinite || full.isEmpty) return null;
+    final visible = full.intersect(clipBounds);
+    if (!visible.isFinite || (!keepClipped && visible.isEmpty)) return null;
+    return (full: full, visible: visible);
   }
 
   /// Checks if the [element] can receive pointer events.
@@ -133,9 +180,7 @@ class HitTestUtils {
       return false;
     }
 
-    final view =
-        element.findAncestorWidgetOfExactType<View>()?.view ??
-        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final view = viewOfRenderObject(renderObject);
     if (view == null) {
       return false;
     }

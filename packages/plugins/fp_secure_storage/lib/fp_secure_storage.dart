@@ -67,6 +67,7 @@ class SecureStoragePilotInspector {
     FlutterSecureStorage storage, {
     Set<String>? alwaysRedactPatterns,
   }) {
+    if (kReleaseMode) return; // nothing can ask for it there
     FlutterPilot.registerCapability(
       'secure_storage',
       version: '1',

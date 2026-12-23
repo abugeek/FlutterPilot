@@ -239,7 +239,7 @@ Element _unwrap(Element element) {
       break;
     }
     Element? next;
-    element.debugVisitOnstageChildren((child) => next = child);
+    element.visitOnstageChildren((child) => next = child);
     if (next == null) break;
     element = next!;
   }
@@ -251,7 +251,7 @@ List<Element>? _numericPair(Element element) {
   final widget = row.widget;
   if (widget is! Row || widget.children.length > 4) return null;
   final cells = <Element>[];
-  row.debugVisitOnstageChildren((child) {
+  row.visitOnstageChildren((child) {
     final w = child.widget;
     if (w is Spacer || (w is SizedBox && w.child == null)) return;
     cells.add(_unwrap(child));
@@ -286,10 +286,7 @@ extension on CompositionAuditor {
           boxes.add((item, box));
         }
         if (boxes.length == items.length) {
-          final issue = _summaryRows(
-            boxes,
-            Directionality.maybeOf(column) == TextDirection.rtl,
-          );
+          final issue = _summaryRows(boxes, _isRtl(column));
           if (issue['passed'] == false) {
             _suggest(
               'summaryDrift',
@@ -302,7 +299,7 @@ extension on CompositionAuditor {
       items.clear();
     }
 
-    column.debugVisitOnstageChildren((element) {
+    column.visitOnstageChildren((element) {
       final w = element.widget;
       if (w is Divider || (w is SizedBox && w.child == null)) return;
       final pair = _numericPair(element);

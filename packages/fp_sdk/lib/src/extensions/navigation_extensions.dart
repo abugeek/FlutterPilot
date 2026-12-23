@@ -171,11 +171,20 @@ extension _NavigationExtensions on FlutterPilot {
         );
       }
       final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
+      final errors = WaitErrorWatch(
+        enabled: parameters['stopOnError'] == 'true',
+      );
       while (DateTime.now().isBefore(deadline)) {
         final current = NavigationTracker.currentRoute;
         if (current == route) {
           return ServiceExtensionResponse.result(
             json.encode({'status': 'reached', 'route': route}),
+          );
+        }
+        if (errors.reason() case final why?) {
+          return ServiceExtensionResponse.error(
+            ServiceExtensionResponse.extensionError,
+            why,
           );
         }
         await Future.delayed(const Duration(milliseconds: 100));
@@ -233,6 +242,22 @@ extension _NavigationExtensions on FlutterPilot {
       return ServiceExtensionResponse.error(
         ServiceExtensionResponse.extensionError,
         'Timeout: widget "$key" not found within ${timeoutMs}ms',
+      );
+    });
+
+    // -- ext.flutterpilot.notOnScreen -----------------------------------------
+    // Which of the files just edited draw nothing on this screen, so that
+    // "0 new errors" is not taken for a check of them.
+    registerExtension('ext.flutterpilot.notOnScreen', (
+      method,
+      parameters,
+    ) async {
+      final files = jsonDecode(parameters['files'] ?? '[]') as List;
+      return ServiceExtensionResponse.result(
+        json.encode({
+          if (SourceLocator.available)
+            'files': SourceLocator.notOnScreen(files.cast<String>()),
+        }),
       );
     });
 

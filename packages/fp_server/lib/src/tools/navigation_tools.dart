@@ -222,14 +222,10 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
         if (waitForRoute != null && waitForRoute.isNotEmpty) {
           final stopwatch = Stopwatch()..start();
           while (stopwatch.elapsedMilliseconds < timeoutMs) {
-            final res = await _callExtensionRaw(
-              'ext.flutterpilot.getNavigationStack',
-              {},
-            );
-            final router = await _callExtensionRaw(
-              'ext.flutterpilot.getGoRouterState',
-              {},
-            );
+            final (res, router) = await (
+              _callExtensionRaw('ext.flutterpilot.getNavigationStack', {}),
+              _callExtensionRaw('ext.flutterpilot.getGoRouterState', {}),
+            ).wait;
             final loc = router.data?['currentLocation']?.toString();
             final stack =
                 (res.data?['stack'] as List?)
@@ -702,6 +698,12 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
     final vm = context?.service;
     final pid = vm == null ? null : (await vm.getVM()).pid;
     Future<String?> viewport() async {
+      // A snapshot walks the whole tree; an SDK that says its viewport in
+      // the ping saves that on each of up to 40 polls.
+      final ping = await _callExtensionRaw('ext.flutterpilot.ping', {});
+      if (ping.data?['viewport'] case final Map v) {
+        return '${v['width']}x${v['height']}';
+      }
       final snapshot = await _callExtensionRaw(
         'ext.flutterpilot.getAppSnapshot',
         {},

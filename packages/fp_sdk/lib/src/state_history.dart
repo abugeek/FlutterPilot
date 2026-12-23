@@ -63,7 +63,7 @@ class StateHistory {
   }
 
   static String _text(String name, Object? value) {
-    if (Redaction.sensitiveName.hasMatch(name)) return Redaction.mask;
+    if (Redaction.isSecret(name)) return Redaction.mask;
     var text = Redaction.text('$value');
     if (text.length > _maxValueChars) {
       text = '${text.substring(0, _maxValueChars)}…';

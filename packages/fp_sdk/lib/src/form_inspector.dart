@@ -1,6 +1,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart' show InputDecorator;
 import 'package:flutter/widgets.dart';
+import 'onstage.dart';
 
 /// What is wrong with a form field: the validation error it shows, or the
 /// one its validator would give for the current value (a form that has not
@@ -13,7 +14,10 @@ class FormInspector {
   /// The error of the field [element] is (or is part of, or holds): `shown`
   /// is on screen; `pending` is what the validator says about the current
   /// value without it being shown. Null for a field with neither.
-  static ({String? shown, String? pending})? of(Element element) {
+  static ({String? shown, String? pending})? of(
+    Element element, {
+    bool checkPending = true,
+  }) {
     FormFieldState<dynamic>? field = _fieldState(element);
     String? decorated;
     // Down the single-child wrappers a field is built from (TextField →
@@ -27,9 +31,12 @@ class FormInspector {
         decorated = _errorOf(w);
         break;
       }
-      final children = <Element>[];
-      current.debugVisitOnstageChildren(children.add);
-      current = children.length == 1 ? children.single : null;
+      Element? only;
+      var count = 0;
+      current.visitOnstageChildren((c) {
+        if (++count == 1) only = c;
+      });
+      current = count == 1 ? only : null;
     }
     if (field == null) {
       // The TextField inside a TextFormField: the field is just above.
@@ -40,7 +47,9 @@ class FormInspector {
       });
     }
     final shown = field?.errorText ?? decorated;
-    final pending = shown == null && field != null ? _validate(field!) : null;
+    final pending = checkPending && shown == null && field != null
+        ? _validate(field!)
+        : null;
     if (shown == null && pending == null) return null;
     return (shown: shown, pending: pending);
   }
@@ -64,7 +73,7 @@ class FormInspector {
         final message = _errorOf(w);
         if (message != null) problems.add('${_labelOf(e)}: "$message"');
       }
-      e.debugVisitOnstageChildren((c) => visit(c, inField));
+      e.visitOnstageChildren((c) => visit(c, inField));
     }
 
     visit(root, false);
@@ -110,7 +119,7 @@ class FormInspector {
         label = text ?? (widget is Text ? widget.data : null);
         if (label != null) return;
       }
-      e.debugVisitOnstageChildren(visit);
+      e.visitOnstageChildren(visit);
     }
 
     visit(field);

@@ -68,13 +68,14 @@ project, confirm the new-user workflow:
 
 ```bash
 dart pub global activate fp_cli
-fp init
-fp mcp install
-flutter run
+fp setup
+fp doctor
 ```
 
-`fp init` selects hosted packages once `fp_sdk` is available. It detects
-supported integrations and prints any plugin wiring the app still needs.
+`fp setup` uses pub.dev when the CLI came from there and pub.dev has every
+package the app needs for this release; otherwise it uses git. Then change the
+install command to `dart pub global activate fp_cli` in `README.md`,
+`docs/SETUP.md`, the READMEs of `fp_cli` and `fp_server`, and `site/index.html`.
 
 ## Replace the old GitHub pre-release
 
@@ -97,3 +98,7 @@ Bump all 15 package versions together. Update plugin constraints on `fp_sdk`,
 `flutterpilotVersion` in `packages/fp_cli/lib/src/version.dart`, and each
 package changelog. Run both validation commands above before publishing the
 new versions.
+
+`fp upgrade` and `fp doctor` compare versions, so people who installed from
+pub.dev get a change only with a new version number. People who installed from
+git get every push to `main`.

@@ -9,12 +9,14 @@ class ControlCursor {
   String? _route;
   bool _compact = false;
   List<String> _rows = const [];
+  Map<int, String> _uniqueKeyByIndex = const {};
   static const _maxRows = 250;
 
   void reset() {
     _token = null;
     _route = null;
     _rows = const [];
+    _uniqueKeyByIndex = const {};
   }
 
   Map<String, dynamic> read(
@@ -24,7 +26,31 @@ class ControlCursor {
     bool compact = false,
   }) {
     final maps = raw.whereType<Map>().toList();
-    final rows = maps.map(jsonEncode).toList();
+    if (maps.length > _maxRows) {
+      reset();
+      return {
+        'count': maps.length,
+        'overflow': true,
+        'note':
+            'Too many controls for a revision. Use query or types without since.',
+      };
+    }
+    final rows = <String>[];
+    var totalChars = 0;
+    for (final m in maps) {
+      final encoded = jsonEncode(m);
+      totalChars += encoded.length;
+      if (totalChars > 128 * 1024) {
+        reset();
+        return {
+          'count': maps.length,
+          'overflow': true,
+          'note':
+              'Too many controls for a revision. Use query or types without since.',
+        };
+      }
+      rows.add(encoded);
+    }
     final prior = _rows;
     final valid = _token == since && _route == route && _compact == compact;
     _compact = compact;
@@ -34,16 +60,6 @@ class ControlCursor {
     ];
     if (valid && changed.isEmpty && rows.length == prior.length) {
       return {'cursor': since, 'count': rows.length, 'unchanged': true};
-    }
-    if (rows.length > _maxRows ||
-        rows.fold<int>(0, (s, r) => s + r.length) > 128 * 1024) {
-      reset();
-      return {
-        'count': maps.length,
-        'overflow': true,
-        'note':
-            'Too many controls for a revision. Use query or types without since.',
-      };
     }
     _token = List.generate(
       3,
@@ -55,6 +71,16 @@ class ControlCursor {
     for (final item in maps) {
       unique.update(item['key'], (n) => n + 1, ifAbsent: () => 1);
     }
+    final uniqueKeys = <int, String>{};
+    final refIndices = <int>[];
+    for (var i = 0; i < maps.length; i++) {
+      final key = maps[i]['key'];
+      if (key is String && key.isNotEmpty && unique[key] == 1) {
+        uniqueKeys[i] = key;
+        refIndices.add(i);
+      }
+    }
+    _uniqueKeyByIndex = uniqueKeys;
     return {
       'cursor': _token, 'count': rows.length,
       if (!valid) 'full': true,
@@ -69,13 +95,7 @@ class ControlCursor {
             )),
           },
       ],
-      'refIndices': [
-        for (var i = 0; i < maps.length; i++)
-          if (maps[i]['key'] is String &&
-              (maps[i]['key'] as String).isNotEmpty &&
-              unique[maps[i]['key']] == 1)
-            i,
-      ],
+      'refIndices': refIndices,
       if (!valid)
         'note':
             'Tap ref "cursor:index" for refIndices. Apply changed indexes and trim to count.',
@@ -87,13 +107,8 @@ class ControlCursor {
     if (parts.length != 2 || parts.first != _token) return null;
     final i = int.tryParse(parts.last);
     if (i == null || i < 0 || i >= _rows.length) return null;
-    final row = _rows[i];
-    final key = jsonDecode(row)['key'];
-    if (key is! String ||
-        key.isEmpty ||
-        _rows.where((r) => jsonDecode(r)['key'] == key).length != 1) {
-      return null;
-    }
-    return {'key': key, 'guardRow': row, 'guardRoute': _route ?? ''};
+    final key = _uniqueKeyByIndex[i];
+    if (key == null) return null;
+    return {'key': key, 'guardRow': _rows[i], 'guardRoute': _route ?? ''};
   }
 }

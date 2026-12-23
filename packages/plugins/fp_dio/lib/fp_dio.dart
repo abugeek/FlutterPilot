@@ -116,6 +116,7 @@ class DioPilotInterceptor extends Interceptor {
   }
 
   static void register() {
+    if (kReleaseMode) return; // nothing can ask for it there
     if (!_initialized) {
       _initialized = true;
       _registerExtensions();
@@ -292,6 +293,7 @@ class DioPilotInterceptor extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    if (kReleaseMode) return super.onRequest(options, handler);
     _onRequestAsync(options, handler);
   }
 
@@ -425,6 +427,7 @@ class DioPilotInterceptor extends Interceptor {
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
+    if (kReleaseMode) return super.onResponse(response, handler);
     final isMocked =
         response.requestOptions.extra['flutterpilot_mocked'] == true ||
         response.extra['flutterpilot_mocked'] == true;
@@ -443,6 +446,7 @@ class DioPilotInterceptor extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
+    if (kReleaseMode) return super.onError(err, handler);
     final errBody = _sanitizeData(err.response?.data, maxLen: 2048);
     _addLog({
       'type': 'error',
