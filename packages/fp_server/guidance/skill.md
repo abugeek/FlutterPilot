@@ -20,15 +20,16 @@ This skill guides AI coding agents (Antigravity, Claude, Cursor, Copilot, Cline,
 
 ## Step-by-Step Autonomous Workflow
 
+Use the action response first. Inspect a scoped tree if the target or outcome is unclear. For visual changes, check the rendered result as well.
+
 ```mermaid
 flowchart TD
     A[Connect Session] --> B[get_app_summary]
-    B --> C[get_widget_tree / Scoped Tree]
-    C --> D{Perform Action}
+    B --> D{Perform Action}
     D -->|Single Action| E[tap_widget / enter_text]
     D -->|Tap then wait / form| F[tap_widget waitFor / fill_form]
     D -->|Batch Sequence| G[execute_action_chain]
-    E & F & G --> I[Verify UI / State / Diff]
+    E & F & G --> I[Read action response]
     I --> J{Error or Crash?}
     J -- Yes --> K[get_errors -> Fix Code -> hot_reload -> assert_widget]
     J -- No --> L[Complete Task]

@@ -1,0 +1,74 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git reset --hard *)",
+      "Bash(git clean -f*)",
+      "Bash(git clean -df*)",
+      "Bash(git clean -xf*)",
+      "Bash(git push *--force*)",
+      "Bash(git push *-f *)",
+      "Bash(git push -f *)",
+      "Bash(git push --force*)",
+      "Bash(git push *+*:*)",
+      "Bash(rm -rf /)",
+      "Edit(./.claude/settings*.json)",
+      "Edit(./.claude/verify.py)",
+      "Edit(./.github/workflows/**)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/.env)",
+      "Read(./**/.env.*)",
+      "Read(./**/*.p8)",
+      "Read(./**/*.p12)",
+      "Read(./**/*.jks)",
+      "Read(./**/*.keystore)",
+      "Read(./**/key.properties)",
+      "Read(./**/*service-account*.json)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/credentials)"
+    ]
+  },
+  "sandbox": {
+    "enabled": false,
+    "autoAllowBashIfSandboxed": false,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "denyRead": [
+        "./.env",
+        "~/.ssh",
+        "~/.aws/credentials",
+        "~/.config/gcloud/application_default_credentials.json"
+      ],
+      "denyWrite": [
+        "./.claude/settings.json",
+        "./.claude/verify.py",
+        "./.github/workflows"
+      ]
+    }
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PROJECT_DIR}/.claude/verify.py\" --hook",
+            "timeout": 15
+          }
+        ],
+        "matcher": "^(Write|Edit|MultiEdit)$"
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"${CLAUDE_PROJECT_DIR}/.claude/verify.py\" --hook",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
