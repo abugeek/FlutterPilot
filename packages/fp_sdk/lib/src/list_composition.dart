@@ -72,8 +72,8 @@ extension _ListReview on CompositionAuditor {
       if (entries.length < 3) continue;
       final rows = <_Tile>[];
       for (final (element, shell) in entries) {
-        final bounds = _bounds(element);
-        if (bounds == null || !_fullyVisible(element, bounds)) continue;
+        final bounds = _fullyVisibleBounds(element);
+        if (bounds == null) continue;
         final tile = _parts(element.widget);
         if (tile == null) {
           _reviewRun(rows);
@@ -97,8 +97,8 @@ extension _ListReview on CompositionAuditor {
     if (rows.length >= 4 && rows.every((r) => r.simpleCard)) {
       var extra = 0.0;
       for (final row in rows) {
-        final outer = _bounds(row.shell!);
-        if (outer == null || !_fullyVisible(row.shell!, outer)) {
+        final outer = _fullyVisibleBounds(row.shell!);
+        if (outer == null) {
           extra = 0;
           break;
         }
@@ -116,7 +116,7 @@ extension _ListReview on CompositionAuditor {
       if (!row.resolveLabels()) return;
     }
     final title = first.title!;
-    final style = _type(title)!;
+    final style = first.titleType!;
     final subtitle = first.subtitle == null ? null : _type(first.subtitle!);
     // A larger subtitle can be intentional (e.g. the value of a metric).
     // Require a strong, repeated difference and no competing color cue.
@@ -128,7 +128,7 @@ extension _ListReview on CompositionAuditor {
                 subtitle.weight >= style.weight + 200) &&
         rows.every(
           (row) =>
-              _type(row.title!) == style &&
+              row.titleType == style &&
               row.subtitle != null &&
               _type(row.subtitle!) == subtitle &&
               row.sameInk,
@@ -173,8 +173,9 @@ class _Tile {
   final Rect bounds;
   final Element? shell;
   final _TileParts tile;
-  late final rtl = Directionality.maybeOf(element) == TextDirection.rtl;
+  late final rtl = _isRtl(element);
   Element? title, subtitle;
+  _Type? titleType, subtitleType;
   late final double start;
   double? iconWidth;
 
@@ -210,24 +211,25 @@ class _Tile {
       } else if (identical(w, tile.subtitle)) {
         subtitle = child;
       } else if (w is Icon && identical(w, tile.leading)) {
-        final rect = _bounds(child);
-        if (rect != null && _fullyVisible(child, rect)) iconWidth = rect.width;
+        final rect = _fullyVisibleBounds(child);
+        if (rect != null) iconWidth = rect.width;
       } else if (w is! Text && w is! Icon && w is! ListTile) {
-        child.debugVisitOnstageChildren(visit);
+        child.visitOnstageChildren(visit);
       }
     }
 
-    element.debugVisitOnstageChildren(visit);
-    if (budget < 0 || title == null || _type(title!) == null) return false;
-    final box = _bounds(title!);
-    if (box == null || !_fullyVisible(title!, box)) return false;
+    element.visitOnstageChildren(visit);
+    if (budget < 0 || title == null) return false;
+    titleType = _type(title!);
+    if (titleType == null) return false;
+    final box = _fullyVisibleBounds(title!);
+    if (box == null) return false;
     start = rtl ? bounds.right - box.right : box.left - bounds.left;
     return start.isFinite;
   }
 
   bool get sameInk {
-    final box = _bounds(subtitle!);
-    if (box == null || !_fullyVisible(subtitle!, box)) return false;
+    if (_fullyVisibleBounds(subtitle!) == null) return false;
     final a = (title!.renderObject as RenderParagraph).text.style;
     final b = (subtitle!.renderObject as RenderParagraph).text.style;
     return a != null &&

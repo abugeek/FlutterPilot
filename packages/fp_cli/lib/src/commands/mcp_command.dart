@@ -4,7 +4,9 @@ import 'dart:isolate';
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
-import '../version.dart';
+import '../dart_sdk.dart';
+import '../install_source.dart';
+import 'doctor_command.dart';
 
 /// `flutterpilot mcp ...`: connect AI clients to the FlutterPilot server.
 class McpCommand extends Command<void> {
@@ -117,7 +119,8 @@ class McpInstallCommand extends Command<void> {
       'with the official Dart MCP server for the code side. Other servers '
       'in those files are kept. Prints the entry for any other client.';
 
-  McpInstallCommand() {
+  /// [guided]: run by `setup`, which says what comes next itself.
+  McpInstallCommand({this.guided = false}) {
     argParser
       ..addOption(
         'project-root',
@@ -146,6 +149,11 @@ class McpInstallCommand extends Command<void> {
         help:
             'Compile the server to an executable (fast start; clients need '
             'no dart on PATH). --no-compile runs it with "dart run".',
+      )
+      ..addFlag(
+        'rebuild',
+        negatable: false,
+        help: 'Compile the server even if the one there is current.',
       )
       ..addOption(
         'server-path',
@@ -186,6 +194,8 @@ class McpInstallCommand extends Command<void> {
       );
   }
 
+  final bool guided;
+
   @override
   Future<void> run() async {
     final project = p.normalize(
@@ -197,12 +207,6 @@ class McpInstallCommand extends Command<void> {
         usage,
       );
     }
-    final serverPath = argResults!['server-path'] as String?;
-    final serverDir =
-        (serverPath == null
-            ? await _serverPackage(argResults!['local'] as String?)
-            : null) ??
-        _hostPackage(serverPath);
     final chosen = argResults!['client'] as List<String>;
     final clients = chosen.contains('all')
         ? McpClient.values
@@ -212,13 +216,12 @@ class McpInstallCommand extends Command<void> {
 
     final ServerLaunch launch;
     try {
-      await _resolve(serverDir);
-      launch = argResults!['compile'] as bool
-          ? await _compile(serverDir)
-          : (
-              command: Platform.resolvedExecutable,
-              args: ['run', p.join(serverDir, 'bin', 'fp_server.dart')],
-            );
+      launch = await installServer(
+        local: argResults!['local'] as String?,
+        serverPath: argResults!['server-path'] as String?,
+        compile: argResults!['compile'] as bool,
+        rebuild: argResults!['rebuild'] as bool,
+      );
     } on ProcessException catch (e) {
       stderr.writeln('❌ ${e.message}\nNothing was written.');
       exitCode = 1;
@@ -234,7 +237,7 @@ class McpInstallCommand extends Command<void> {
     ];
 
     final dart = argResults!['dart'] as bool && await _hasDartMcp()
-        ? Platform.resolvedExecutable
+        ? dartExecutable
         : null;
     if (argResults!['dart'] as bool && dart == null) {
       stdout.writeln(
@@ -262,6 +265,10 @@ class McpInstallCommand extends Command<void> {
         stdout.writeln('  echo ${_shellQuote(file)} >> .git/info/exclude');
       }
     }
+    if (guided) {
+      if (failed) exitCode = 1;
+      return;
+    }
     // Claude Code starts servers in the project folder, where the server
     // looks first: no -p, so one entry serves every project.
     final args = [...launch.args, ...extra];
@@ -276,8 +283,8 @@ class McpInstallCommand extends Command<void> {
       '${const JsonEncoder.withIndent('  ').convert({
         'mcpServers': {'flutterpilot': serverEntry(McpClient.claude, project, launch, extraArgs: extra)},
       })}\n'
-      '\nNext: run the app (flutter run, flutterpilot dev or your IDE); the '
-      'server finds it.',
+      '\nNext: run the app (flutter run, fp dev or your IDE); the server '
+      'finds it.',
     );
     if (clients.contains(McpClient.claude)) {
       stdout.writeln(
@@ -298,7 +305,7 @@ class McpInstallCommand extends Command<void> {
       // so this is advice about a shorter list, not a cap to fit.
       stdout.writeln(
         'Cursor no longer states a tool limit (checked 2026-10-14), but a '
-        'shorter list is cheaper: flutterpilot mcp install --client cursor '
+        'shorter list is cheaper: fp mcp install --client cursor '
         '--tools core lists 29 for the app, plus the Dart MCP server\'s 4.',
       );
     }
@@ -403,7 +410,7 @@ class McpInstallCommand extends Command<void> {
   /// Whether this SDK has the Dart MCP server.
   static Future<bool> _hasDartMcp() async {
     try {
-      final r = await Process.run(Platform.resolvedExecutable, [
+      final r = await Process.run(dartExecutable, [
         'mcp-server',
         '--version',
       ]).timeout(const Duration(seconds: 60));
@@ -575,6 +582,41 @@ class McpInstallCommand extends Command<void> {
     return result;
   }
 
+  /// Points the `flutterpilot` server [client]'s config already has at
+  /// [launch], keeping its options (`--tools core`, `-p`, …). Null when the
+  /// config has none, or starts [launch] already.
+  static String? updateLaunch(
+    String project,
+    McpClient client,
+    ServerLaunch launch,
+  ) {
+    final ServerLaunch? before;
+    try {
+      before = installedLaunch(project, client);
+    } catch (_) {
+      return 'ℹ️ ${client.label}: ${client.configPath} is not plain JSON: check '
+          'that it starts ${launch.command}';
+    }
+    if (before == null) return null;
+    // `dart run <script> <options>`: the options start after the script.
+    final script = p.basename(before.command).startsWith('dart')
+        ? before.args.indexWhere((a) => a.endsWith('.dart')) + 1
+        : 0;
+    final args = [...launch.args, ...before.args.skip(script)];
+    if (before.command == launch.command &&
+        jsonEncode(before.args) == jsonEncode(args)) {
+      return null;
+    }
+    final entry = _entry(client, launch.command, args);
+    return _editServers(project, client, 'flutterpilot', entry, (servers) {
+      final old = servers['flutterpilot'];
+      // An `env` or the like the user added stays.
+      servers['flutterpilot'] = {if (old is Map) ...old, ...entry};
+      return '✅ ${client.label}: ${client.configPath} now starts the updated '
+          'server.';
+    });
+  }
+
   /// What starts FlutterPilot in [client]'s config under [project]: null
   /// when the file or the entry isn't there. Throws a [FormatException]
   /// for a file that can't be read (JSONC).
@@ -600,14 +642,16 @@ class McpInstallCommand extends Command<void> {
   /// [_serverPackage] for other commands (smoke).
   static Future<String?> serverPackage(String? local) => _serverPackage(local);
 
-  /// The fp_server package: from --local, or next to this CLI's
-  /// own package (a checkout, or the clone `pub global activate` made);
-  /// null when the CLI came from pub.dev and has no server beside it.
+  /// The fp_server package of a checkout: from --local, or next to this
+  /// CLI's own package; null when there is none beside it.
   static Future<String?> _serverPackage(String? local) async {
     String dir;
     if (local != null) {
       dir = p.join(p.absolute(local), 'packages', 'fp_server');
     } else {
+      // In pub's cache there may be one beside it, but nothing runs there.
+      final install = await CliInstall.detect();
+      if (install.origin != CliOrigin.checkout) return null;
       final lib = await Isolate.resolvePackageUri(
         Uri.parse('package:fp_cli/fp_cli.dart'),
       );
@@ -636,38 +680,123 @@ class McpInstallCommand extends Command<void> {
         p.join(env['HOME'] ?? env['USERPROFILE'] ?? '.', '.flutterpilot');
   }
 
+  /// Gets the server ready to run and says how to start it.
+  ///
+  /// A CLI from pub.dev or git builds it in [homeDir]: one place for every
+  /// project, outside pub's cache, so that an update reaches every client
+  /// config and `dart pub cache clean` breaks none. A checkout builds its own.
+  static Future<ServerLaunch> installServer({
+    String? local,
+    String? serverPath,
+    bool compile = true,
+    bool rebuild = false,
+    CliInstall? install,
+  }) async {
+    install ??= await CliInstall.detect();
+    final checkout =
+        serverPath == null &&
+            (local != null || install.origin == CliOrigin.checkout)
+        ? await _serverPackage(local)
+        : null;
+    final serverDir = checkout ?? _hostPackage(serverPath, install);
+    await _resolve(serverDir);
+    if (!compile) {
+      return (
+        command: dartExecutable,
+        args: ['run', p.join(serverDir, 'bin', 'fp_server.dart')],
+      );
+    }
+    final id = checkout == null && serverPath == null ? install.id : null;
+    final exe = File(serverExe(serverDir));
+    final current =
+        exe.existsSync() &&
+        (id == null
+            ? serverPath == null &&
+                  DoctorCommand.staleServerBinary(exe.path) == null
+            : builtServer()?.id == id);
+    if (current && !rebuild) {
+      stdout.writeln('✅ The FlutterPilot server is already up to date.');
+    } else {
+      await _compile(serverDir, exe);
+      final stamp = File('${exe.path}.json');
+      if (id != null) {
+        stamp.writeAsStringSync(
+          jsonEncode({'id': id, 'version': install.version}),
+        );
+      } else if (stamp.existsSync()) {
+        stamp.deleteSync();
+      }
+    }
+    return (command: exe.path, args: const <String>[]);
+  }
+
+  static String serverExe(String serverDir) => p.join(
+    serverDir,
+    'build',
+    Platform.isWindows ? 'fp_server.exe' : 'fp_server',
+  );
+
+  /// The server in [homeDir], and which FlutterPilot it was built from (a
+  /// [CliInstall.id]; null for one built before that was noted). Null when
+  /// there is no server there.
+  static ({String path, String? id})? builtServer() {
+    final exe = File(serverExe(p.join(homeDir, 'server')));
+    if (!exe.existsSync()) return null;
+    try {
+      final stamp = jsonDecode(File('${exe.path}.json').readAsStringSync());
+      return (path: exe.path, id: (stamp as Map)['id'] as String?);
+    } catch (_) {
+      return (path: exe.path, id: null);
+    }
+  }
+
   /// A small package depending on fp_server (this release from
-  /// pub.dev, or [serverPath]) whose executable is the server — for a CLI
-  /// installed from pub.dev, which has no server beside it.
-  static String _hostPackage(String? serverPath) {
+  /// pub.dev, the same git commit, or [serverPath]) whose executable is the
+  /// server — for an installed CLI: pub runs nothing inside its own cache.
+  static String _hostPackage(String? serverPath, CliInstall install) {
     final dir = p.join(homeDir, 'server');
-    final dependency = serverPath == null
-        ? '^$flutterpilotVersion'
-        : '\n    path: ${jsonEncode(p.absolute(serverPath))}';
-    File(p.join(dir, 'pubspec.yaml'))
-      ..createSync(recursive: true)
-      ..writeAsStringSync(
-        'name: fp_server_host\n'
-        'publish_to: none\n'
-        'environment:\n  sdk: ^3.11.0\n'
-        'dependencies:\n  fp_server: $dependency\n',
-      );
-    File(p.join(dir, 'bin', 'fp_server.dart'))
-      ..createSync(recursive: true)
-      ..writeAsStringSync(
-        "import 'package:fp_server/fp_server.dart';\n\n"
-        'Future<void> main(List<String> args) => runFlutterPilotServer(args);\n',
-      );
-    // Its pubspec may name a new version: resolve again.
-    final config = File(p.join(dir, '.dart_tool', 'package_config.json'));
-    if (config.existsSync()) config.deleteSync();
+    final dependency = serverPath != null
+        ? '\n    path: ${jsonEncode(p.absolute(serverPath))}'
+        : install.origin == CliOrigin.git
+        ? '\n    git:\n'
+              '      url: ${jsonEncode(install.url)}\n'
+              '      path: packages/fp_server\n'
+              '      ref: ${install.commit}'
+        : '^${install.version}';
+    final changed = _write(
+      p.join(dir, 'pubspec.yaml'),
+      'name: fp_server_host\n'
+      'publish_to: none\n'
+      'environment:\n  sdk: ^3.11.0\n'
+      'dependencies:\n  fp_server: $dependency\n',
+    );
+    _write(
+      p.join(dir, 'bin', 'fp_server.dart'),
+      "import 'package:fp_server/fp_server.dart';\n\n"
+      'Future<void> main(List<String> args) => runFlutterPilotServer(args);\n',
+    );
+    // Its pubspec names another version: resolve again.
+    if (changed) {
+      for (final stale in ['.dart_tool/package_config.json', 'pubspec.lock']) {
+        final file = File(p.join(dir, stale));
+        if (file.existsSync()) file.deleteSync();
+      }
+    }
     return dir;
   }
 
-  /// Compiles the server to `build/fp_server` — again on every
-  /// install, so an update never leaves a stale executable.
+  /// Writes [path] unless it reads [content] already; whether it did.
+  static bool _write(String path, String content) {
+    final file = File(path);
+    if (file.existsSync() && file.readAsStringSync() == content) return false;
+    file
+      ..createSync(recursive: true)
+      ..writeAsStringSync(content);
+    return true;
+  }
+
   static Future<void> _dart(String dir, List<String> args) async {
-    final dart = Platform.resolvedExecutable;
+    final dart = dartExecutable;
     final r = await Process.run(dart, args, workingDirectory: dir);
     if (r.exitCode != 0) {
       throw ProcessException(
@@ -684,27 +813,47 @@ class McpInstallCommand extends Command<void> {
     if (!File(
       p.join(serverDir, '.dart_tool', 'package_config.json'),
     ).existsSync()) {
-      stdout.writeln('Fetching server dependencies…');
+      stdout.writeln('⏳ Fetching the FlutterPilot server…');
       await _dart(serverDir, ['pub', 'get']);
     }
   }
 
-  static Future<ServerLaunch> _compile(String serverDir) async {
-    final exe = p.join(
-      serverDir,
-      'build',
-      Platform.isWindows ? 'fp_server.exe' : 'fp_server',
-    );
-    Directory(p.dirname(exe)).createSync(recursive: true);
-    stdout.writeln('Compiling the FlutterPilot server (about a minute)…');
+  /// Compiles beside [exe], then swaps it in: a failed build leaves the old
+  /// server working, and so does an AI client that is running it right now
+  /// (Windows locks a running program's file, but lets it be renamed).
+  static Future<void> _compile(String serverDir, File exe) async {
+    exe.parent.createSync(recursive: true);
+    stdout.writeln('⏳ Compiling the FlutterPilot server…');
+    // Of this run only: two installs at once each had the other's file.
+    final fresh = '${exe.path}.$pid.new';
     await _dart(serverDir, [
       'compile',
       'exe',
       p.join('bin', 'fp_server.dart'),
       '-o',
-      exe,
+      fresh,
     ]);
-    return (command: exe, args: const <String>[]);
+    for (final old in exe.parent.listSync().whereType<File>()) {
+      if (!old.path.endsWith('.old')) continue;
+      try {
+        old.deleteSync();
+      } on FileSystemException {
+        // Still running.
+      }
+    }
+    if (exe.existsSync()) {
+      exe.renameSync(
+        '${exe.path}.${DateTime.now().millisecondsSinceEpoch}.old',
+      );
+    }
+    try {
+      File(fresh).renameSync(exe.path);
+    } on FileSystemException {
+      // Another install put its own there meanwhile.
+      if (!exe.existsSync()) rethrow;
+      File(fresh).deleteSync();
+    }
+    stdout.writeln('✅ Compiled the FlutterPilot server.');
   }
 
   static String _shellQuote(String s) => RegExp(r'^[\w@%+=:,./-]+$').hasMatch(s)

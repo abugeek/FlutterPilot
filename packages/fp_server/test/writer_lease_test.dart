@@ -127,6 +127,11 @@ void main(List<String> args) async {
       process.kill();
       await process.exitCode;
     }
-    expect(contender.acquire(key), isTrue);
+    // On Windows `dart` runs the program in a child, which dies just after it.
+    var free = false;
+    for (var i = 0; i < 50 && !(free = contender.acquire(key)); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(free, isTrue);
   });
 }

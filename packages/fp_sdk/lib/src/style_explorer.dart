@@ -1,6 +1,8 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import 'type_names.dart';
+
 /// "What does this look like, in numbers?": the text styles, paddings,
 /// fills, borders and corner radii a widget is drawn with, read from its
 /// render objects — what a design spec states and a screenshot only hints
@@ -27,23 +29,56 @@ class StyleExplorer {
     final icons = <Map<String, Object?>>[];
     final padding = <Map<String, Object?>>[];
     final boxes = <Map<String, Object?>>[];
+    var textExtra = 0;
+    var iconsExtra = 0;
+    var paddingExtra = 0;
+    var boxesExtra = 0;
     var budget = 600; // a screen has thousands: describe a widget, not a page
     var custom = 0;
 
     void visit(RenderObject ro) {
       if (--budget < 0) return;
       if (ro is RenderParagraph) {
-        final entry = _text(ro.text, ro.textScaler);
-        if (entry != null) {
-          (entry.containsKey('icon') ? icons : text).add(entry..remove('icon'));
+        if (text.length >= maxPerKind && icons.length >= maxPerKind) {
+          final kind = _textKind(ro.text);
+          if (kind == 1) {
+            textExtra++;
+          } else if (kind == 2) {
+            iconsExtra++;
+          }
+        } else {
+          final entry = _text(ro.text, ro.textScaler);
+          if (entry != null) {
+            if (entry.remove('icon') != null) {
+              if (icons.length < maxPerKind) {
+                icons.add(entry);
+              } else {
+                iconsExtra++;
+              }
+            } else if (text.length < maxPerKind) {
+              text.add(entry);
+            } else {
+              textExtra++;
+            }
+          }
         }
       } else if (ro is RenderEditable) {
         final span = ro.text;
-        final entry = span == null ? null : _text(span, ro.textScaler);
-        if (entry != null) text.add(entry..remove('icon'));
+        if (span != null) {
+          if (text.length >= maxPerKind) {
+            if (_textKind(span) != 0) textExtra++;
+          } else {
+            final entry = _text(span, ro.textScaler);
+            if (entry != null) text.add(entry..remove('icon'));
+          }
+        }
       } else if (ro is RenderPadding) {
-        final entry = _padding(ro);
-        if (entry != null) padding.add(entry);
+        if (padding.length >= maxPerKind) {
+          if (_hasNonZeroPadding(ro)) paddingExtra++;
+        } else {
+          final entry = _padding(ro);
+          if (entry != null) padding.add(entry);
+        }
       } else if (ro is RenderCustomPaint) {
         // The app's own painters only: the framework paints checkboxes,
         // outlines and spinners with CustomPaint too.
@@ -54,7 +89,13 @@ class StyleExplorer {
         }
       } else {
         final box = _box(ro);
-        if (box != null) boxes.add(box);
+        if (box != null) {
+          if (boxes.length < maxPerKind) {
+            boxes.add(box);
+          } else {
+            boxesExtra++;
+          }
+        }
       }
       ro.visitChildren(visit);
     }
@@ -75,17 +116,17 @@ class StyleExplorer {
       if (around != null && behind != null) break;
     }
 
-    List<Object?> capped(List<Map<String, Object?>> all) => [
-      ...all.take(maxPerKind),
-      if (all.length > maxPerKind) '+${all.length - maxPerKind} more',
+    List<Object?> capped(List<Map<String, Object?>> all, int extra) => [
+      ...all,
+      if (extra > 0) '+$extra more',
     ];
 
     return {
       'style': {
-        if (text.isNotEmpty) 'text': capped(text),
-        if (icons.isNotEmpty) 'icons': capped(icons),
-        if (padding.isNotEmpty) 'padding': capped(padding),
-        if (boxes.isNotEmpty) 'boxes': capped(boxes),
+        if (text.isNotEmpty) 'text': capped(text, textExtra),
+        if (icons.isNotEmpty) 'icons': capped(icons, iconsExtra),
+        if (padding.isNotEmpty) 'padding': capped(padding, paddingExtra),
+        if (boxes.isNotEmpty) 'boxes': capped(boxes, boxesExtra),
         'paddingAround': ?around,
         'behind': ?behind,
         if (custom > 0)
@@ -193,6 +234,33 @@ class StyleExplorer {
   static bool _mixed(TextSpan span) =>
       span.children?.any((c) => c.style != null) ?? false;
 
+  /// 0 = empty/no style, 1 = text, 2 = icon glyph.
+  static int _textKind(InlineSpan span) {
+    final style = span.style;
+    if (style == null) return 0;
+    final plain = span.toPlainText(includeSemanticsLabels: false).trim();
+    if (plain.isEmpty) return 0;
+    final family = style.fontFamily;
+    final isIcon =
+        family != null &&
+        (family.contains('Icons') || family.contains('Symbols')) &&
+        plain.runes.length == 1;
+    return isIcon ? 2 : 1;
+  }
+
+  static bool _hasNonZeroPadding(RenderPadding ro) {
+    var resolved = ro.padding.resolve(ro.textDirection);
+    final parent = ro.parent;
+    if (parent is RenderDecoratedBox) {
+      final inset = parent.decoration.padding.resolve(ro.textDirection);
+      final rest = resolved - inset;
+      if (inset != EdgeInsets.zero && rest.isNonNegative) {
+        resolved = rest;
+      }
+    }
+    return resolved != EdgeInsets.zero;
+  }
+
   /// A fill, border, radius or shadow drawn by [ro]; null when it draws
   /// none.
   static Map<String, Object?>? _box(RenderObject ro) {
@@ -239,7 +307,7 @@ class StyleExplorer {
       if (radius != null) out['radius'] = radius;
     } else if (ro is RenderOpacity) {
       if (ro.opacity < 1) out['opacity'] = _round(ro.opacity);
-    } else if (ro.runtimeType.toString() == '_RenderColoredBox') {
+    } else if (typeNameOf(ro) == '_RenderColoredBox') {
       // ColoredBox's render object is private; its color is public on it.
       try {
         final color = (ro as dynamic).color;
@@ -266,7 +334,7 @@ class StyleExplorer {
       out['shape'] = 'circle';
     } else if (shape is ContinuousRectangleBorder ||
         shape is BeveledRectangleBorder) {
-      out['shape'] = shape.runtimeType.toString();
+      out['shape'] = typeNameOf(shape);
     }
     if (shape is OutlinedBorder) {
       final side = _side(shape.side);

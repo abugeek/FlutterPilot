@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart'; // ignore: deprecated_member_use
+import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'ai_overlay_manager.dart';
 import 'form_inspector.dart';
@@ -6,15 +7,15 @@ import 'hit_test_utils.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
 import 'primary_view.dart';
+import 'onstage.dart';
 
 extension on Element {
   /// On-screen children, minus FlutterPilot's own overlay (the AI tap badge).
-  void visitScreenChildren(ElementVisitor visitor) =>
-      debugVisitOnstageChildren((c) {
-        if (c.widget is! AiOverlayMarker && !isSecondaryView(c.widget)) {
-          visitor(c);
-        }
-      });
+  void visitScreenChildren(ElementVisitor visitor) => visitOnstageChildren((c) {
+    if (c.widget is! AiOverlayMarker && !isSecondaryView(c.widget)) {
+      visitor(c);
+    }
+  });
 }
 
 /// Provides high-performance, single-pass introspection and semantic element querying into the live Flutter widget tree.
@@ -28,15 +29,23 @@ class PilotWidgetInspector {
 
   static Map<String, dynamic>? lastCapturedTree;
 
+  static final _cleanKeyPattern = RegExp(r"\[<'(.*)'>\]|\[<(.*)>\]|\['(.*)'\]");
+  static final _indexPattern = RegExp(r':nth-child\((\d+)\)|\[index=(\d+)\]');
+  static final _selectorPattern = RegExp(r'^([a-zA-Z0-9_]+)\[(.*)\]$');
+  static final _whitespacePattern = RegExp(r'\s+');
+
+  /// Whether the last [findElement] match was already verified hittable.
+  static bool lastMatchHittable = false;
+
   /// Extracts the inner string from a key, stripping [<'...'>] wrappers.
   static String? extractCleanKey(Key? key) => _extractCleanKey(key);
-  static String? _extractCleanKey(Key? key) {
+  static String? _extractCleanKey(Key? key, [String? rawKey]) {
     if (key == null) return null;
     if (key is ValueKey) {
       return key.value.toString();
     }
-    final raw = key.toString();
-    final match = RegExp(r"\[<'(.*)'>\]|\[<(.*)>\]|\['(.*)'\]").firstMatch(raw);
+    final raw = rawKey ?? key.toString();
+    final match = _cleanKeyPattern.firstMatch(raw);
     if (match != null) {
       return match.group(1) ?? match.group(2) ?? match.group(3) ?? raw;
     }
@@ -163,8 +172,23 @@ class PilotWidgetInspector {
       text = _extractDescendantText(element);
     }
     final ro = element.renderObject;
-    final selector = _computeSemanticSelector(element);
-    final value = _controlValue(element);
+    final selector = _computeSemanticSelector(
+      element,
+      typeName: typeName,
+      knownText:
+          (widget is Text ||
+              (_isButtonOrClickable(typeName) && children.isEmpty))
+          ? text
+          : null,
+    );
+    final value =
+        (widget is Text ||
+            widget is RichText ||
+            widget is Icon ||
+            widget is Image ||
+            (widget is SizedBox && widget.child == null))
+        ? null
+        : _controlValue(element);
     return [
       {
         'type': typeName,
@@ -172,7 +196,7 @@ class PilotWidgetInspector {
         'selector': ?selector,
         if (text.isNotEmpty) 'text': text,
         'value': ?value,
-        if (ro is RenderBox && ro.hasSize && widget is! Text)
+        if (ro is RenderBox && ro.attached && ro.hasSize && widget is! Text)
           'layout': () {
             final pos = ro.localToGlobal(Offset.zero);
             return {
@@ -324,9 +348,7 @@ class PilotWidgetInspector {
     // Check positional indexing (e.g. ListTile:nth-child(2) or Button[index=1])
     int? targetIndex;
     var queryToSearch = cleanQuery;
-    final indexMatch = RegExp(
-      r':nth-child\((\d+)\)|\[index=(\d+)\]',
-    ).firstMatch(cleanQuery);
+    final indexMatch = _indexPattern.firstMatch(cleanQuery);
     if (indexMatch != null) {
       final idxStr = indexMatch.group(1) ?? indexMatch.group(2);
       targetIndex = int.tryParse(idxStr ?? '');
@@ -336,8 +358,7 @@ class PilotWidgetInspector {
     // Parse selector pattern if present (e.g. Type['value'])
     String? typeTarget;
     String? valueTarget;
-    final selectorRegex = RegExp(r'^([a-zA-Z0-9_]+)\[(.*)\]$');
-    final match = selectorRegex.firstMatch(queryToSearch);
+    final match = _selectorPattern.firstMatch(queryToSearch);
     if (match != null) {
       typeTarget = match.group(1)!;
       var rawVal = match.group(2)!.trim();
@@ -348,10 +369,13 @@ class PilotWidgetInspector {
       valueTarget = rawVal;
     }
 
+    final queryLower = queryToSearch.toLowerCase();
+    final valueLower = valueTarget?.toLowerCase();
     final matches = <Element>[];
     final bestElements = <Element>[];
     Element? bestMatch;
     int bestPriority = -1; // Higher is better
+    bool bestHittable = false;
     bool foundExact = false;
 
     void evaluateElement(Element element) {
@@ -359,9 +383,11 @@ class PilotWidgetInspector {
 
       final widget = element.widget;
       final typeName = typeNameOf(widget);
-      final widgetKey = widget.key?.toString();
-
-      final cleanKey = _extractCleanKey(widget.key);
+      final rawKeyObj = widget.key;
+      final widgetKey = rawKeyObj?.toString();
+      final cleanKey = rawKeyObj == null
+          ? null
+          : _extractCleanKey(rawKeyObj, widgetKey);
       final id = _extractIdentifier(widget);
       // Hit-testing is the expensive part: only do it for elements that match.
       bool? hittable;
@@ -376,10 +402,12 @@ class PilotWidgetInspector {
           targetIndex != null || (accepted ??= accept?.call(element) ?? true);
       void consider(int priority) {
         if (!allowed()) return;
-        final effective = priority + (isHittable() ? 5 : 0);
+        final hit = isHittable();
+        final effective = priority + (hit ? 5 : 0);
         if (effective > bestPriority) {
           bestMatch = element;
           bestPriority = effective;
+          bestHittable = hit;
           bestElements
             ..clear()
             ..add(element);
@@ -418,7 +446,7 @@ class PilotWidgetInspector {
           } else {
             final label = _describeDescendants(element);
             final text = label.text.toLowerCase();
-            final value = valueTarget.toLowerCase();
+            final value = valueLower!;
             final ownLabel = tooltipMessage(widget)?.toLowerCase();
             // A selector's value can name a widget by the key the app wrote
             // (TextField['checkout_name']), not only by its visible label.
@@ -447,15 +475,14 @@ class PilotWidgetInspector {
           (targetIndex != null || bestPriority < 80 + 5)) {
         final label = _describeDescendants(element);
         final text = label.text.toLowerCase();
-        final q = queryToSearch.toLowerCase();
         if (label.glyphOnly) {
           // Only an icon's name ("menu" for Icons.menu): a weak label, so
           // any real text or tooltip that matches wins over it.
-          if (text == q) consider(67);
-        } else if (text == q) {
+          if (text == queryLower) consider(67);
+        } else if (text == queryLower) {
           consider(80);
         } else if (partial &&
-            text.contains(q) &&
+            text.contains(queryLower) &&
             // A wrapper around other controls (a tap-to-dismiss detector
             // over the whole page) holds every label on screen: tapping its
             // centre would press whatever happens to be there.
@@ -475,16 +502,15 @@ class PilotWidgetInspector {
               widget is CupertinoTextField ||
               typeName == 'TextField' ||
               typeName == 'CupertinoTextField')) {
-        final q = queryToSearch.toLowerCase();
         final names = widget is TextField
             ? fieldNames(widget.decoration)
             : widget is CupertinoTextField
             ? [widget.placeholder]
             : _otherLibraryFieldNames(widget);
-        if (names.any((n) => n != null && n.toLowerCase() == q) ||
+        if (names.any((n) => n != null && n.toLowerCase() == queryLower) ||
             // The name the tappable list gives the field: every text it
             // shows, which also covers a label or hint passed as a widget.
-            _sameWords(_describeDescendants(element).text, q)) {
+            _sameWords(_describeDescendants(element).text, queryLower)) {
           consider(75);
         }
       }
@@ -492,31 +518,28 @@ class PilotWidgetInspector {
       // Priority 70 / 60: Text / RichText / EditableText Direct Match
       if (targetIndex != null || bestPriority < 70 + 5) {
         if (widget is Text && widget.data != null) {
-          if (widget.data!.toLowerCase() == queryToSearch.toLowerCase()) {
+          final lower = widget.data!.toLowerCase();
+          if (lower == queryLower) {
             consider(70);
           } else if (partial &&
               (targetIndex != null || bestPriority < 60 + 5) &&
-              widget.data!.toLowerCase().contains(
-                queryToSearch.toLowerCase(),
-              )) {
+              lower.contains(queryLower)) {
             consider(60);
           }
         } else if (widget is RichText) {
-          final plain = widget.text.toPlainText();
-          if (plain.toLowerCase() == queryToSearch.toLowerCase()) {
+          final lower = widget.text.toPlainText().toLowerCase();
+          if (lower == queryLower) {
             consider(70);
           } else if (partial &&
               (targetIndex != null || bestPriority < 60 + 5) &&
-              plain.toLowerCase().contains(queryToSearch.toLowerCase())) {
+              lower.contains(queryLower)) {
             consider(60);
           }
         } else if (partial &&
             widget is EditableText &&
             !widget.obscureText &&
             (targetIndex != null || bestPriority < 60 + 5)) {
-          if (widget.controller.text.toLowerCase().contains(
-            queryToSearch.toLowerCase(),
-          )) {
+          if (widget.controller.text.toLowerCase().contains(queryLower)) {
             consider(60);
           }
         }
@@ -526,12 +549,11 @@ class PilotWidgetInspector {
       final tooltip = tooltipMessage(widget);
       if ((targetIndex != null || bestPriority < 57 + 5) && tooltip != null) {
         final message = tooltip.toLowerCase();
-        final q = queryToSearch.toLowerCase();
-        if (message == q) {
+        if (message == queryLower) {
           consider(57);
         } else if (partial &&
             (targetIndex != null || bestPriority < 50 + 5) &&
-            message.contains(q)) {
+            message.contains(queryLower)) {
           consider(50);
         }
       }
@@ -543,19 +565,18 @@ class PilotWidgetInspector {
       if (widget is Semantics &&
           (targetIndex != null || bestPriority < 86 + 5)) {
         final label = widget.properties.label?.toLowerCase();
-        final q = queryToSearch.toLowerCase();
-        if (label == q) {
+        if (label == queryLower) {
           consider(_semanticToggle(widget) ? 86 : 57);
         } else if (partial &&
             (targetIndex != null || bestPriority < 50 + 5) &&
-            (label?.contains(q) ?? false)) {
+            (label?.contains(queryLower) ?? false)) {
           consider(50);
         }
       }
 
       // Priority 40: Type Exact Match
       if ((targetIndex != null || bestPriority < 40 + 5) &&
-          typeName.toLowerCase() == queryToSearch.toLowerCase()) {
+          typeName.toLowerCase() == queryLower) {
         consider(40);
       }
 
@@ -570,24 +591,24 @@ class PilotWidgetInspector {
     if (targetIndex != null) {
       if (targetIndex >= 0 && targetIndex < matches.length) {
         final selected = matches[targetIndex];
+        lastMatchHittable = false;
         return accept == null || accept(selected) ? selected : null;
       }
+      lastMatchHittable = false;
       return null;
     }
 
     // Substring-only tiers (90 Type['value'], 69 button text, 60 text,
     // 50 tooltip, ±5 boost):
     // several different texts contain the query, so any pick is a guess.
-    final raw =
-        bestPriority >= 5 &&
-            bestMatch != null &&
-            HitTestUtils.isElementHittable(bestMatch!)
+    final raw = bestPriority >= 5 && bestMatch != null && bestHittable
         ? bestPriority - 5
         : bestPriority;
     lastAmbiguity = null;
     if (unique && bestElements.toSet().length > 1) {
       lastAmbiguity =
           '"$cleanQuery" matches multiple widgets. Use a unique key.';
+      lastMatchHittable = false;
       return null;
     }
     final substringOnly = raw == 90 || raw == 69 || raw == 60 || raw == 50;
@@ -599,9 +620,11 @@ class PilotWidgetInspector {
           '"$cleanQuery" matches several widgets: '
           '${bestTexts.take(5).map((t) => '"$t"').join(', ')}. '
           'Use the exact text, a key, or a Type[\'text\'] selector.';
+      lastMatchHittable = false;
       return null;
     }
     lastMatchPartial = substringOnly && bestMatch != null;
+    lastMatchHittable = bestMatch != null && bestHittable;
     return bestMatch;
   }
 
@@ -735,7 +758,7 @@ class PilotWidgetInspector {
         fields.add(e.state as EditableTextState);
         return;
       }
-      e.debugVisitOnstageChildren(find);
+      e.visitOnstageChildren(find);
     }
 
     find(element);
@@ -794,7 +817,7 @@ class PilotWidgetInspector {
     bool visit(Element e) {
       if (leaves >= 2) return true;
       var inner = false;
-      e.debugVisitOnstageChildren((child) {
+      e.visitOnstageChildren((child) {
         if (visit(child)) inner = true;
       });
       final type = baseTypeNameOf(e.widget);
@@ -803,7 +826,7 @@ class PilotWidgetInspector {
       return control || inner;
     }
 
-    element.debugVisitOnstageChildren(visit);
+    element.visitOnstageChildren(visit);
     return leaves >= 2;
   }
 
@@ -884,7 +907,7 @@ class PilotWidgetInspector {
     List<String> words(String s) =>
         s
             .toLowerCase()
-            .split(RegExp(r'\s+'))
+            .split(_whitespacePattern)
             .where((w) => w.isNotEmpty)
             .toList()
           ..sort();
@@ -959,11 +982,16 @@ class PilotWidgetInspector {
         : (text: parts.join(' '), glyphOnly: false);
   }
 
-  static String? _computeSemanticSelector(Element element) {
-    final type = typeNameOf(element.widget);
-    final text = _extractDescendantText(element);
+  static String? _computeSemanticSelector(
+    Element element, {
+    String? typeName,
+    String? knownText,
+  }) {
+    final widget = element.widget;
+    final type = typeName ?? typeNameOf(widget);
 
     if (_isButtonOrClickable(type)) {
+      final text = knownText ?? _extractDescendantText(element);
       if (text.isNotEmpty) {
         final cleanText = text.length > 25
             ? '${text.substring(0, 25)}...'
@@ -976,22 +1004,29 @@ class PilotWidgetInspector {
     if (type == 'TextField' ||
         type == 'TextFormField' ||
         type == 'EditableText') {
+      final text = _extractDescendantText(element);
       if (text.isNotEmpty) {
         return "$type['$text']";
       }
       return type;
     }
 
-    if (element.widget is Text && text.isNotEmpty) {
-      final cleanText = text.length > 25 ? '${text.substring(0, 25)}...' : text;
-      return "Text['$cleanText']";
+    if (widget is Text) {
+      final text =
+          (knownText ?? widget.data ?? widget.textSpan?.toPlainText() ?? '')
+              .trim();
+      if (text.isNotEmpty) {
+        final cleanText = text.length > 25
+            ? '${text.substring(0, 25)}...'
+            : text;
+        return "Text['$cleanText']";
+      }
+      return null;
     }
 
-    {
-      final msg = tooltipMessage(element.widget);
-      if (msg != null && msg.isNotEmpty) {
-        return "Tooltip['$msg']";
-      }
+    final msg = tooltipMessage(widget);
+    if (msg != null && msg.isNotEmpty) {
+      return "Tooltip['$msg']";
     }
 
     return null;
@@ -1058,7 +1093,13 @@ class PilotWidgetInspector {
       text = _extractDescendantText(element);
     }
 
-    final selector = _computeSemanticSelector(element);
+    final selector = _computeSemanticSelector(
+      element,
+      typeName: typeName,
+      knownText: (widget is Text || _isButtonOrClickable(typeName))
+          ? text
+          : null,
+    );
 
     // If compact mode is enabled, collapse intermediate single-child layout wrappers without keys
     if (compact && keyStr == null && _isTransparentLayoutWrapper(typeName)) {
@@ -1236,7 +1277,9 @@ class PilotWidgetInspector {
 
   /// Returns a concise, high-signal list of all interactive or text elements
   /// that are currently visible and hittable on screen.
-  static List<Map<String, dynamic>> getInteractiveElements() {
+  static List<Map<String, dynamic>> getInteractiveElements({
+    bool includeSource = true,
+  }) {
     final root = WidgetsBinding.instance.rootElement;
     if (root == null) return [];
 
@@ -1283,7 +1326,7 @@ class PilotWidgetInspector {
     // small control of its own: then under that control (DrawerButton) or
     // the handler itself, so the label isn't every text in the container.
     final targets = <Element>[];
-    // Membership checks go here, not to the list: findNested below asks once
+    // Membership checks go here, not to the list: nested checks ask once
     // per element under every target, quadratic on a long list.
     final targetSet = <Element>{};
     for (final h in hits) {
@@ -1308,37 +1351,28 @@ class PilotWidgetInspector {
 
     final elements = <Map<String, dynamic>>[];
     final byRect = <String, int>{};
+    final scrollRects = <ScrollableState, Rect?>{};
     for (final target in targets) {
       final ro = target.renderObject;
       if (ro is! RenderBox || !ro.hasSize) continue;
-      // Text of other targets inside this one is theirs: a container whose
-      // label would only repeat its children's (a drawer scrim, a card
-      // around buttons) has none of its own.
-      final nested = <Element>{};
-      void findNested(Element e) {
-        if (targetSet.contains(e)) {
-          nested.add(e);
-        } else {
-          e.visitScreenChildren(findNested);
-        }
-      }
-
-      target.visitScreenChildren(findNested);
       final key = _userKey(target);
+      // Single pass: extract descendant text while skipping any nested target
+      // subtrees and noting whether any nested target existed.
+      final extracted = _extractTextSkippingTargets(target, targetSet);
       // A handler around the whole screen with the screen's controls inside
       // it (tap outside to dismiss the keyboard, an idle timer) is not one
       // of them: listed, it came first with every loose text on the screen
       // as its label ("Tab 1 of 8 Tab 2 of 8 … TODAY'S REVENUE …").
-      if (key == null && nested.isNotEmpty && _coversTheView(ro)) continue;
+      if (key == null && extracted.hasNested && _coversTheView(ro)) continue;
       final isBuiltinToggle = _isToggle(target.widget);
       final semanticToggle = isBuiltinToggle
           ? null
           : _wrapperSemanticsToggle(target);
       final isToggle = isBuiltinToggle || semanticToggle != null;
-      var text = _extractDescendantText(target, skip: nested);
+      var text = extracted.text;
       if (text.isEmpty) text = _wrapperSemanticsLabel(target) ?? '';
       if (text.isEmpty && isToggle) text = _nearbyLabel(target);
-      if (key == null && text.isEmpty && nested.isNotEmpty) continue;
+      if (key == null && text.isEmpty && extracted.hasNested) continue;
       // A framework handler with no key or text can't be addressed anyway.
       if (key == null &&
           text.isEmpty &&
@@ -1362,10 +1396,10 @@ class PilotWidgetInspector {
               ? toggleState(target.widget)
               : semanticToggle?.state),
         // A field's validation error, when one is shown.
-        'fieldError': ?FormInspector.of(target)?.shown,
-        'source': ?_source(target),
+        'fieldError': ?FormInspector.of(target, checkPending: false)?.shown,
+        if (includeSource) 'source': ?_source(target),
         // Part of it is scrolled out of its list: scrolling shows it.
-        if (_cutByScroll(target, ro)) 'scrollClipped': true,
+        if (_cutByScroll(target, ro, pos, scrollRects)) 'scrollClipped': true,
         'bounds': {
           'x': pos.dx.round(),
           'y': pos.dy.round(),
@@ -1384,17 +1418,182 @@ class PilotWidgetInspector {
     return elements;
   }
 
-  /// Whether a scrollable around [element] cuts [box] at its scrolling edge.
-  static bool _cutByScroll(Element element, RenderBox box) {
-    final r = box.localToGlobal(Offset.zero) & box.size;
+  /// Controls another control lies over in part: a tap there reaches the
+  /// other one. A small button placed on a card, content that scrolls out
+  /// from under the button and pages below a menu or drawer are not reported.
+  static List<Map<String, dynamic>> coveredControls() {
+    final root = WidgetsBinding.instance.rootElement;
+    if (root == null) return const [];
+    final controls =
+        <({Element element, Element owner, RenderBox box, Rect rect})>[];
+    void visit(Element e, Element owner) {
+      if (HitTestUtils.isRouteBelowTop(e.widget)) return;
+      if (debugIsWidgetLocalCreation(e.widget)) owner = e;
+      final ro = e.renderObject;
+      if (_isGesturePrimitive(e.widget) &&
+          !_isDragOnly(e.widget) &&
+          ro is RenderBox &&
+          isLaidOut(ro) &&
+          !_coversTheView(ro)) {
+        final rect = HitTestUtils.visibleBounds(e);
+        // An InkWell and the detector inside it are one control.
+        if (rect != null && controls.lastOrNull?.rect != rect) {
+          controls.add((element: e, owner: owner, box: ro, rect: rect));
+        }
+      }
+      e.visitScreenChildren((c) => visit(c, owner));
+    }
+
+    visit(root, root);
+    // In reading order, only those that start above the end of this one.
+    controls.sort((a, b) => a.rect.top.compareTo(b.rect.top));
+    final found = <Map<String, dynamic>>[];
+    for (var i = 0; i < controls.length; i++) {
+      for (var j = i + 1; j < controls.length; j++) {
+        if (controls[j].rect.top >= controls[i].rect.bottom) break;
+        final overlap = controls[i].rect.intersect(controls[j].rect);
+        if (overlap.width < 4 || overlap.height < 4) continue;
+        final hit = _hitAt(overlap.center);
+        final first = hit.contains(controls[i].box);
+        if (first == hit.contains(controls[j].box)) continue;
+        final top = controls[first ? i : j], under = controls[first ? j : i];
+        final share =
+            overlap.width *
+            overlap.height /
+            (under.rect.width * under.rect.height);
+        if (share < 0.25 && !overlap.contains(under.rect.center)) continue;
+        if (_scrollsAway(under.element) || !_reachable(under)) continue;
+        found.add({
+          'target': _controlName(under.element, under.owner),
+          'coveredBy': _controlName(top.element, top.owner),
+          'percent': (share * 100).round(),
+          'source': ?_source(under.owner),
+          'coveredBySource': ?_source(top.owner),
+        });
+      }
+    }
+    return found;
+  }
+
+  static String _controlName(Element element, Element owner) {
+    final text = _extractDescendantText(element);
+    return text.isEmpty ? typeNameOf(owner.widget) : text;
+  }
+
+  static Set<Object> _hitAt(Offset position) {
+    final view = primaryView;
+    if (view == null) return const {};
+    final result = HitTestResult();
+    try {
+      WidgetsBinding.instance.hitTestInView(result, position, view.viewId);
+    } catch (_) {
+      // A box a layout error left without a size asserts when it is asked.
+      return const {};
+    }
+    return {for (final entry in result.path) entry.target};
+  }
+
+  /// Whether some part of it still takes a tap: nothing of a page under an
+  /// open drawer or menu does.
+  static bool _reachable(
+    ({Element element, Element owner, RenderBox box, Rect rect}) c,
+  ) {
+    final r = c.rect.deflate(2);
+    return [
+      r.topLeft,
+      r.topRight,
+      r.bottomLeft,
+      r.bottomRight,
+      r.centerLeft,
+      r.centerRight,
+      r.center,
+    ].any((p) => _hitAt(p).contains(c.box));
+  }
+
+  static bool _scrollsAway(Element element) {
     for (
       var s = Scrollable.maybeOf(element);
       s != null;
       s = Scrollable.maybeOf(s.context)
     ) {
-      final vp = s.context.findRenderObject();
-      if (vp is! RenderBox || !vp.hasSize) continue;
-      final v = vp.localToGlobal(Offset.zero) & vp.size;
+      final position = s.position;
+      if (!position.hasContentDimensions ||
+          position.maxScrollExtent > position.minScrollExtent) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Single-pass equivalent of `findNested` + `_extractDescendantText(skip: nested)`.
+  static ({String text, bool hasNested}) _extractTextSkippingTargets(
+    Element target,
+    Set<Element> targetSet,
+  ) {
+    final parts = <String>{};
+    final iconNames = <String>{};
+    var hasNested = false;
+    void add(String? t) {
+      final v = t?.trim();
+      if (v != null && v.isNotEmpty) parts.add(v);
+    }
+
+    void extract(Element e, bool fromApp) {
+      if (!identical(e, target) && targetSet.contains(e)) {
+        hasNested = true;
+        return;
+      }
+      final w = e.widget;
+      fromApp = fromApp || debugIsWidgetLocalCreation(w);
+      if (w is Text) {
+        add(w.data ?? w.textSpan?.toPlainText());
+        return;
+      } else if (w is RichText) {
+        add(w.text.toPlainText());
+        return;
+      } else if (w is Semantics && fromApp) {
+        add(w.properties.label);
+      } else if (tooltipMessage(w) case final message?) {
+        add(message);
+      } else if (w is IconButton) {
+        add(w.tooltip);
+      } else if (w is Icon) {
+        if (w.semanticLabel != null) {
+          add(w.semanticLabel);
+        } else if (w.icon != null) {
+          final name = _resolveIconName(w.icon!);
+          if (!name.startsWith('Icon#')) iconNames.add(name);
+        }
+        return;
+      }
+      e.visitScreenChildren((c) => extract(c, fromApp));
+    }
+
+    extract(target, false);
+    final text = parts.isEmpty ? iconNames.join(' ') : parts.join(' ');
+    return (text: text, hasNested: hasNested);
+  }
+
+  /// Whether a scrollable around [element] cuts [box] at its scrolling edge.
+  static bool _cutByScroll(
+    Element element,
+    RenderBox box,
+    Offset pos,
+    Map<ScrollableState, Rect?> scrollRects,
+  ) {
+    final r = pos & box.size;
+    for (
+      var s = Scrollable.maybeOf(element);
+      s != null;
+      s = Scrollable.maybeOf(s.context)
+    ) {
+      final state = s;
+      final v = scrollRects.putIfAbsent(state, () {
+        final vp = state.context.findRenderObject();
+        if (vp is! RenderBox || !vp.hasSize) return null;
+        return vp.localToGlobal(Offset.zero) & vp.size;
+      });
+      if (v == null) continue;
       final cut = s.position.axis == Axis.vertical
           ? r.top < v.top - 0.5 || r.bottom > v.bottom + 0.5
           : r.left < v.left - 0.5 || r.right > v.right + 0.5;
@@ -1612,25 +1811,51 @@ class PilotWidgetInspector {
     }
   }
 
-  /// A control or one of its labels. Enabled state is checked separately.
-  static bool isActionTarget(Element element) {
-    bool handles(Element e) {
-      final w = e.widget;
-      if (w is ListTile) return w.onTap != null || w.onLongPress != null;
-      return _isNamedControl(e) ||
-          w is EditableText ||
-          w is TextField ||
-          w is TextFormField ||
-          w is CupertinoTextField ||
-          (w is GestureDetector && !_isDragOnly(w)) ||
-          (w is InkResponse && w.onTap != null) ||
-          (w is Semantics && w.properties.onTap != null);
+  static bool _handlesAction(Element e) {
+    final w = e.widget;
+    if (w is ListTile) return w.onTap != null || w.onLongPress != null;
+    return _isNamedControl(e) ||
+        w is EditableText ||
+        w is TextField ||
+        w is TextFormField ||
+        w is CupertinoTextField ||
+        (w is GestureDetector && !_isDragOnly(w)) ||
+        (w is InkResponse && w.onTap != null) ||
+        (w is Semantics && w.properties.onTap != null);
+  }
+
+  /// The control that makes up [wrapper], for an app's own widget around one
+  /// (`AppButton(key: ...)`, a NavigationDrawerDestination): it fills most of
+  /// it and is under its center, where a tap on [wrapper] lands.
+  static Element? innerControl(Element wrapper) {
+    final box = wrapper.renderObject;
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final center = box.localToGlobal(box.size.center(Offset.zero));
+    Element? found;
+    void visit(Element e) {
+      if (found != null) return;
+      final ro = e.renderObject;
+      if (_handlesAction(e) &&
+          _coversMostOf(e, wrapper) &&
+          ro is RenderBox &&
+          ro.attached &&
+          ro.size.contains(ro.globalToLocal(center))) {
+        found = e;
+        return;
+      }
+      e.visitOnstageChildren(visit);
     }
 
-    if (handles(element)) return true;
+    wrapper.visitOnstageChildren(visit);
+    return found;
+  }
+
+  /// A control or one of its labels. Enabled state is checked separately.
+  static bool isActionTarget(Element element) {
+    if (_handlesAction(element)) return true;
     var found = false;
     element.visitAncestorElements((ancestor) {
-      found = handles(ancestor);
+      found = _handlesAction(ancestor);
       return !found && ancestor.widget is! Navigator;
     });
     return found;

@@ -97,6 +97,15 @@ void main() {
       );
     });
 
+    test('a covered browser window goes on drawing', () {
+      bool keepsDrawing(String device) => launchCommandFor(
+        app('a'),
+        device: device,
+      ).command.any((a) => a.contains('occluded-windows'));
+      expect(keepsDrawing('chrome'), isTrue);
+      expect(keepsDrawing('windows'), isFalse);
+    });
+
     test('flutter run writes the URI file of its device', () {
       expect(
         launchCommandFor(app('a'), device: 'emulator-5554').command,

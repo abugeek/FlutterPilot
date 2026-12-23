@@ -5,6 +5,7 @@ import 'hit_test_utils.dart';
 import 'soft_keyboard.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
+import 'onstage.dart';
 
 part 'composition_patterns.dart';
 part 'summary_rows.dart';
@@ -17,8 +18,35 @@ part 'grid_composition.dart';
 typedef _Json = Map<String, dynamic>;
 typedef _Type = ({double size, int weight});
 
+final _trailingZeros = RegExp(r'\.?0+$');
+
 String _dp(double value) =>
-    value.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    value.toStringAsFixed(2).replaceFirst(_trailingZeros, '');
+
+bool _isRtl(Element element) =>
+    element.getInheritedWidgetOfExactType<Directionality>()?.textDirection ==
+    TextDirection.rtl;
+
+/// Reads the enclosing [ThemeData] without registering a dependency on
+/// [element] (avoids forcing extra rebuilds on subsequent scale/theme sweeps).
+ThemeData _themeOfWithoutDepend(Element element) {
+  ThemeData? found;
+  element.visitAncestorElements((a) {
+    final w = a.widget;
+    if (w is Theme) {
+      found = w.data;
+      return false;
+    }
+    return true;
+  });
+  final theme = found ?? ThemeData.fallback();
+  final mat = Localizations.of<MaterialLocalizations>(
+    element,
+    MaterialLocalizations,
+  );
+  final category = mat?.scriptCategory ?? ScriptCategory.englishLike;
+  return ThemeData.localize(theme, theme.typography.geometryThemeFor(category));
+}
 
 _Type? _type(Element element) {
   final paragraph = element.renderObject;
@@ -45,7 +73,7 @@ String _describe(_Type style) => '${_dp(style.size)}dp/${style.weight}';
 // Suggest the smallest stronger heading role in the local theme, including
 // nested themes and the paragraph's own nonlinear text scaling.
 String _suggestRole(Element heading, _Type body) {
-  final text = Theme.of(heading).textTheme;
+  final text = _themeOfWithoutDepend(heading).textTheme;
   final scaler = (heading.renderObject as RenderParagraph).textScaler;
   _Type? best;
   var suggestion = '';
@@ -72,9 +100,17 @@ String _suggestRole(Element heading, _Type body) {
   return suggestion;
 }
 
-Rect? _bounds(Element element) {
-  if (!HitTestUtils.isElementVisible(element)) return null;
-  return _boxBounds(element);
+Rect? _bounds(Element element) => HitTestUtils.boundsAndVisible(element)?.full;
+
+/// Full bounds only when the element is completely unclipped inside its
+/// viewport and ancestors, computed in a single O(depth) pass.
+Rect? _fullyVisibleBounds(Element element) {
+  final pair = HitTestUtils.boundsAndVisible(element);
+  if (pair == null) return null;
+  return pair.visible.width >= pair.full.width - 0.5 &&
+          pair.visible.height >= pair.full.height - 0.5
+      ? pair.full
+      : null;
 }
 
 Rect? _boxBounds(Element element) {
@@ -183,7 +219,7 @@ class CompositionAuditor {
       return;
     }
     _suggestions[key] = {
-      'widget': element.widget.runtimeType.toString(),
+      'widget': typeNameOf(element.widget),
       'source': source,
       'kind': kind,
       'details': details,
@@ -199,7 +235,7 @@ class CompositionAuditor {
     if (h == null || p == null || p.top < h.bottom || p.top - h.bottom > 32) {
       return;
     }
-    final rtl = Directionality.maybeOf(heading) == TextDirection.rtl;
+    final rtl = _isRtl(heading);
     final offset = rtl ? p.right - h.right : p.left - h.left;
     if (offset.abs() > 1) return;
     _suggest(
@@ -215,7 +251,7 @@ class CompositionAuditor {
   void _reviewGaps(Element element, Flex flex) {
     if (flex.mainAxisAlignment != MainAxisAlignment.start) return;
     final peers = <Element>[];
-    element.debugVisitOnstageChildren((child) {
+    element.visitOnstageChildren((child) {
       final w = child.widget;
       if (w is SizedBox && w.child == null) return;
       peers.add(child);
@@ -255,34 +291,36 @@ class CompositionAuditor {
     );
   }
 
+  static const _suggestionKinds = [
+    'weakHierarchy',
+    'cardStack',
+    'panelGutters',
+    'panelAlignment',
+    'nestedPanels',
+    'gridAlignment',
+    'gridSpace',
+    'rowAlignment',
+    'unevenGaps',
+    'summaryDrift',
+    'sectionSpacing',
+    'textHeight',
+    'smallNavigation',
+    'narrowText',
+    'fieldAlignment',
+  ];
+
   Map<String, dynamic> result() {
     _reviewFields();
     _reviewLists();
     _reviewPanels();
     _reviewGrids();
+    final grouped = <String, List<_Json>>{};
+    for (final row in _suggestions.values) {
+      final list = grouped[row['kind'] as String] ??= [];
+      if (list.length < 12) list.add(row);
+    }
     return {
-      for (final kind in [
-        'weakHierarchy',
-        'cardStack',
-        'panelGutters',
-        'panelAlignment',
-        'nestedPanels',
-        'gridAlignment',
-        'gridSpace',
-        'rowAlignment',
-        'unevenGaps',
-        'summaryDrift',
-        'sectionSpacing',
-        'textHeight',
-        'smallNavigation',
-        'narrowText',
-        'fieldAlignment',
-      ])
-        if (_suggestions.values.any((row) => row['kind'] == kind))
-          kind: _suggestions.values
-              .where((row) => row['kind'] == kind)
-              .take(12)
-              .toList(),
+      for (final kind in _suggestionKinds) kind: ?grouped[kind],
       if (rules.isNotEmpty)
         'composition': [
           for (final (i, rule) in rules.indexed)
@@ -316,7 +354,7 @@ class CompositionAuditor {
     final (first, a) = _matches[keys.first]!.single;
     final (last, b) = _matches[keys.last]!.single;
     final check = rule['check'];
-    final rtl = Directionality.maybeOf(first) == TextDirection.rtl;
+    final rtl = _isRtl(first);
     if (check == 'sectionStack') {
       return _sectionStack([
         for (final key in keys) _matches[key]!.single,

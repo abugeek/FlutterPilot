@@ -1,0 +1,113 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:fp_cli/src/change_check.dart';
+import 'package:fp_cli/src/commands/check_command.dart';
+import 'package:fp_cli/src/smoke.dart';
+import 'package:test/test.dart';
+
+void main() {
+  group('which edits are new', () {
+    late Directory root;
+    setUp(() => root = Directory.systemTemp.createTempSync('fp_check_'));
+    tearDown(() => root.deleteSync(recursive: true));
+
+    File write(String path, DateTime at) => File('${root.path}/$path')
+      ..createSync(recursive: true)
+      ..setLastModifiedSync(at);
+
+    test('nothing until a Dart file changes, here or in a folder package', () {
+      write('app/lib/main.dart', DateTime(2026, 1, 1));
+      write('shared/lib/shared.dart', DateTime(2025, 1, 1));
+      write(
+        'app/.dart_tool/package_config.json',
+        DateTime(2026),
+      ).writeAsStringSync(
+        jsonEncode({
+          'packages': [
+            {'name': 'app', 'rootUri': '../'},
+            {'name': 'shared', 'rootUri': '../../shared'},
+            {'name': 'http', 'rootUri': 'file:///nowhere/http'},
+          ],
+        }),
+      );
+      final check = ChangeCheck('${root.path}/app');
+      expect(check.isNew(check.lastEdit()), isTrue);
+      check.done(check.lastEdit(), blocks: 1);
+      expect(check.isNew(check.lastEdit()), isFalse);
+      expect(check.blocks, 1);
+
+      write('app/lib/notes.md', DateTime(2026, 2, 1));
+      expect(check.isNew(check.lastEdit()), isFalse);
+      write('shared/lib/shared.dart', DateTime(2026, 2, 1));
+      expect(check.isNew(check.lastEdit()), isTrue);
+    });
+  });
+
+  group('the Stop hook in the settings', () {
+    const other = {'type': 'command', 'command': 'say done'};
+    const ours = {'type': 'command', 'command': 'fp check --hook'};
+    final settings = <String, dynamic>{
+      'permissions': {'allow': <String>[]},
+      'hooks': <String, dynamic>{
+        'Stop': [
+          {
+            'hooks': [other],
+          },
+        ],
+      },
+    };
+
+    test('is added beside others, once, and removed without a trace', () {
+      final once = ChangeCheck.withStopHook(settings, ours);
+      final twice = ChangeCheck.withStopHook(once, {
+        'type': 'command',
+        'command': '/new/fp',
+        'args': ['check', '--hook'],
+      });
+      expect((once['hooks'] as Map)['Stop'], hasLength(2));
+      expect((twice['hooks'] as Map)['Stop'], hasLength(2));
+      expect(jsonEncode(twice), contains('/new/fp'));
+      expect(ChangeCheck.withStopHook(twice, null), settings);
+      expect(ChangeCheck.withStopHook({}, null), isEmpty);
+    });
+  });
+
+  test('Codex gets one command line that names the project', () {
+    final codex = CheckCommand.codexHandler('/x/fp', '/my app');
+    expect(codex['command'], '"/x/fp" check --hook -p "/my app"');
+    // Its hook is recognized as ours, to replace and to remove.
+    final file = ChangeCheck.withStopHook({}, codex);
+    expect(ChangeCheck.withStopHook(file, codex), file);
+    expect(ChangeCheck.withStopHook(file, null), isEmpty);
+  });
+
+  test('the hook goes to the agents the project uses, else to Claude', () {
+    final root = Directory.systemTemp.createTempSync('fp_hosts_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    expect(HookHost.usedBy(root.path), [HookHost.claude]);
+    Directory('${root.path}/.codex').createSync();
+    expect(HookHost.usedBy(root.path), [HookHost.codex]);
+    File('${root.path}/.mcp.json').writeAsStringSync('{}');
+    expect(HookHost.usedBy(root.path), HookHost.values);
+  });
+
+  test('only a fault in the code is a problem', () {
+    McpAnswer failed(String text, [Map<String, dynamic>? structured]) =>
+        McpAnswer(true, text, const [], structured);
+    final clean = CheckCommand.verdict(McpAnswer(false, 'Applied', const []));
+    expect(clean, (ran: true, problem: null));
+    for (final answer in [
+      failed('Applied hot reload — ERRORS DETECTED', {'status': 'error'}),
+      failed('reloadSources failed: the code does not compile.\nlib/a.dart'),
+    ]) {
+      expect(CheckCommand.verdict(answer).ran, isTrue);
+      expect(CheckCommand.verdict(answer).problem, answer.text);
+    }
+    expect(CheckCommand.verdict(failed('Not connected')), (
+      ran: false,
+      problem:
+          'no app of this project is running (flutter run, or launch_app).',
+    ));
+  });
+}

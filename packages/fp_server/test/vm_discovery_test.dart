@@ -49,6 +49,28 @@ void main() {
     expect(await VmDiscoveryService.discover(roots: [tmp]), liveUri);
   });
 
+  test('does not wait for older dead ports once a newer app answers', () async {
+    // Takes the connection and never answers.
+    final silent = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    silent.listen((_) {});
+    addTearDown(silent.close);
+    writeUri('current', liveUri, modified: DateTime.now());
+    writeUri(
+      'old',
+      'ws://127.0.0.1:${silent.port}/x=/ws',
+      modified: DateTime.now().subtract(const Duration(hours: 1)),
+    );
+    final clock = Stopwatch()..start();
+    expect(
+      await VmDiscoveryService.discover(
+        roots: [tmp],
+        timeout: const Duration(seconds: 8),
+      ),
+      liveUri,
+    );
+    expect(clock.elapsed, lessThan(const Duration(seconds: 6)));
+  });
+
   test('prefers the most recently launched app', () async {
     final other = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     other.listen((r) => r.response.close());

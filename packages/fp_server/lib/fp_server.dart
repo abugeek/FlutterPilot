@@ -26,6 +26,7 @@ import 'src/cpu_profile.dart';
 import 'src/debug_log_merge.dart';
 import 'src/design_review.dart';
 import 'src/effect_policy.dart';
+import 'src/error_details.dart';
 import 'src/fleet_compare.dart';
 import 'src/fleet_manager.dart';
 import 'src/frame_timeline.dart';
@@ -230,13 +231,19 @@ abstract class _FlutterPilotServerBase {
     final packageUris =
         (await vm.lookupPackageUris(isolateId, fileUris)).uris ??
         const <String?>[];
+    final scripts = await Future.wait([
+      for (var i = 0; i < unknown.length; i++)
+        if (loaded[i < packageUris.length ? packageUris[i] : null] ??
+                loaded[fileUris[i]]
+            case final id?)
+          vm.getObject(isolateId, id)
+        else
+          Future<Obj?>.value(),
+    ]);
     for (var i = 0; i < unknown.length; i++) {
-      final id =
-          loaded[i < packageUris.length ? packageUris[i] : null] ??
-          loaded[fileUris[i]];
+      final script = scripts[i];
       var differs = false;
-      if (id != null) {
-        final script = await vm.getObject(isolateId, id);
+      if (script != null) {
         differs =
             script is Script &&
             script.source != null &&
@@ -290,8 +297,13 @@ abstract class _FlutterPilotServerBase {
     for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
       final id = ref.id;
       if (id == null) continue;
+      final List<String> rpcs;
+      try {
+        rpcs = (await vm.getIsolate(id)).extensionRPCs ?? const [];
+      } on SentinelException {
+        continue; // It ended since getVM listed it (a hot restart).
+      }
       first ??= id;
-      final rpcs = (await vm.getIsolate(id)).extensionRPCs ?? const [];
       if (rpcs.any((r) => r.startsWith('ext.flutter.'))) return id;
     }
     return first;
@@ -324,6 +336,7 @@ abstract class _FlutterPilotServerBase {
   _DevicePin? _verificationPin;
   final _writers = WriterLeases();
   bool get observer;
+  bool get reloadOnly;
   bool _verificationBusy = false;
   int _activeWrites = 0;
   bool _switching = false;
@@ -445,6 +458,10 @@ abstract class _FlutterPilotServerBase {
     // agent reads as "the app is busy, retry" (task 02).
     final argTypes = argTypesFromSchema(inputSchema?.toJson());
     final requiredArgs = inputSchema?.required ?? const <String>[];
+    final known = knownToolArguments([
+      ...properties,
+      'deviceId', // refused with its own message in _registerTool
+    ]);
     // The argument gate: an unknown name, a missing required argument, or a
     // value that cannot be brought to its schema type. Split out of [checked]
     // so the fuzz test (task 02 §D) can check every tool's arguments without
@@ -453,10 +470,11 @@ abstract class _FlutterPilotServerBase {
       Map<String, dynamic> args, {
       bool schemaOnly = false,
     }) {
-      final unknown = unknownToolArguments(args.keys, [
-        ...properties,
-        'deviceId', // refused with its own message in _registerTool
-      ]);
+      args = withGuessedNames(args, properties);
+      final unknown = [
+        for (final given in args.keys)
+          if (!known.contains(given)) given,
+      ];
       if (unknown.isNotEmpty) {
         return (
           args: args,
@@ -667,13 +685,16 @@ abstract class _FlutterPilotServerBase {
           }
         }
         log(result, text);
-        final tip = _batchNudge.after(name, isError: result.isError == true);
-        if (tip != null) {
+        final notes = [
+          ?_activeContext?.lateErrors.after(name, text),
+          ?_batchNudge.after(name, isError: result.isError == true),
+        ];
+        if (notes.isNotEmpty) {
           result = keepingStructured(
             result,
             content: [
               ...result.content,
-              TextContent(text: tip),
+              for (final note in notes) TextContent(text: note),
             ],
           );
         }
@@ -730,6 +751,7 @@ abstract class _FlutterPilotServerBase {
   bool get _isReconnecting;
   Queue<Map<String, dynamic>> get _eventBuffer;
   Queue<Map<String, dynamic>> get _debugLogBuffer;
+  Future<void> get _nextDebugLog;
   void _clearDebugLogBuffer();
   Map<String, ScreenshotFrame> get _screenshotBaselines;
   int get _screenshotBaselineBytes;
@@ -905,6 +927,11 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   final McpServer server;
   @override
   final bool observer;
+
+  /// Only hot_reload may change the app, beside whichever agent holds the
+  /// writer lease: what pressing `r` in the terminal does (`fp check`).
+  @override
+  final bool reloadOnly;
   String? _vmServiceUri;
   @override
   String get vmServiceUri => _redactVmServiceUri(_vmServiceUri ?? '');
@@ -942,10 +969,18 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   VmService? _vmService;
   @override
   final Queue<Map<String, dynamic>> _eventBuffer = Queue();
+  final Queue<int> _eventSizes = Queue(); // of each entry of _eventBuffer
   int _eventBufferBytes = 0;
   @override
   final Queue<Map<String, dynamic>> _debugLogBuffer = Queue();
+  final Queue<int> _debugLogSizes = Queue(); // of each of _debugLogBuffer
   int _debugLogBufferBytes = 0;
+
+  Completer<void>? _logArrival;
+
+  /// Completes when the next console line arrives.
+  @override
+  Future<void> get _nextDebugLog => (_logArrival ??= Completer<void>()).future;
   @override
   late final SelfHealManager _selfHealManager;
   @override
@@ -1012,6 +1047,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   FlutterPilotServer({
     String? vmServiceUri,
     this.observer = false,
+    this.reloadOnly = false,
     this.allowDestructive = false,
     this.allowRemoteConnections = false,
     this.remoteAccessToken,
@@ -1578,6 +1614,15 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (event.kind == EventKind.kIsolateStart) {
           context.zeroCodeErrors.clear();
         }
+        // A restart from the terminal or the IDE ends the isolate calls go to;
+        // the next one looks up its successor.
+        if (event.kind == EventKind.kIsolateExit) {
+          final gone = event.isolate?.id;
+          if (gone != null && gone == context.cachedMainIsolateId) {
+            context.cachedMainIsolateId = null;
+          }
+          _appRootByIsolate.remove(gone);
+        }
         // A reload from the terminal or the IDE counts like one of ours.
         if (event.kind == EventKind.kIsolateReload) {
           context.lastReload = DateTime.now();
@@ -1642,6 +1687,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
                 'timestamp': timestamp,
                 'data': data,
               }, deviceId: context.deviceId);
+              if (severity != 'warning') context.lateErrors.add(exception);
               // Subscribers get the new error list and summary pushed (task 27).
               _notifyErrorsChanged();
 
@@ -1662,6 +1708,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
                 context.zeroCodeErrors.removeAt(0);
               }
               if (context.hasSdk == false) {
+                context.lateErrors.add('${error['exception']}');
                 _appendEvent({
                   'type': 'error',
                   'timestamp': timestamp,
@@ -1758,17 +1805,31 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     required String timestamp,
     String? deviceId,
   }) {
+    final device = deviceId ?? _fleetManager.activeDeviceId ?? 'default';
+    // The line before it from the same source, as printed: a masked line
+    // still ends in the name of what it leaves to this one.
+    final previous = _debugLogBuffer.lastOrNull;
     final entry = <String, dynamic>{
-      'deviceId': deviceId ?? _fleetManager.activeDeviceId ?? 'default',
+      'deviceId': device,
       'timestamp': timestamp,
       'level': level,
       'logger': logger,
       // App output may print credentials (security review).
-      'message': Redaction.text(message),
+      'message': Redaction.line(
+        message,
+        previous:
+            previous?['logger'] == logger && previous?['deviceId'] == device
+            ? previous!['message'] as String
+            : null,
+      ),
     };
+    final size = _entryBytes(entry);
     _debugLogBuffer.add(entry);
-    _debugLogBufferBytes += _entryBytes(entry);
+    _debugLogSizes.add(size);
+    _debugLogBufferBytes += size;
     _trimDebugLogBuffer();
+    _logArrival?.complete();
+    _logArrival = null;
   }
 
   void _appendEvent(Map<String, dynamic> entry, {String? deviceId}) {
@@ -1776,18 +1837,22 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       'deviceId': deviceId ?? _fleetManager.activeDeviceId ?? 'default',
       ...entry,
     };
+    final size = _entryBytes(deviceEntry);
     _eventBuffer.add(deviceEntry);
-    _eventBufferBytes += _entryBytes(deviceEntry);
+    _eventSizes.add(size);
+    _eventBufferBytes += size;
     while (_eventBuffer.length > _Constants.eventBufferMax ||
         _eventBufferBytes > _Constants.eventBufferMaxBytes) {
-      _eventBufferBytes -= _entryBytes(_eventBuffer.removeFirst());
+      _eventBuffer.removeFirst();
+      _eventBufferBytes -= _eventSizes.removeFirst();
     }
   }
 
   void _trimDebugLogBuffer() {
     while (_debugLogBuffer.length > _Constants.debugLogBufferMax ||
         _debugLogBufferBytes > _Constants.debugLogBufferMaxBytes) {
-      _debugLogBufferBytes -= _entryBytes(_debugLogBuffer.removeFirst());
+      _debugLogBuffer.removeFirst();
+      _debugLogBufferBytes -= _debugLogSizes.removeFirst();
     }
   }
 
@@ -1797,6 +1862,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   @override
   void _clearDebugLogBuffer() {
     _debugLogBuffer.clear();
+    _debugLogSizes.clear();
     _debugLogBufferBytes = 0;
   }
 
@@ -2075,6 +2141,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   }
 
   static String _boundToolText(String text) {
+    // A UTF-16 code unit is at most three bytes of UTF-8.
+    if (text.length * 3 <= _Constants.maxToolResponseBytes) return text;
     final bytes = utf8.encode(text);
     if (bytes.length <= _Constants.maxToolResponseBytes) return text;
     return '${utf8.decode(bytes.take(_Constants.maxToolResponseBytes).toList(), allowMalformed: true)}\n[response truncated]';
@@ -2202,7 +2270,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (_vmService == null && _initialConnectPending) {
       if (debugInitialConnect == null && _initialConnectFuture != null) {
         await _initialConnectFuture!.timeout(
-          const Duration(milliseconds: 250),
+          // Told to retry, an agent spends a whole turn; connecting to a
+          // running app takes a fraction of this.
+          const Duration(seconds: 3),
           onTimeout: () {},
         );
       }
@@ -2495,6 +2565,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         (context.deviceId == _fleetManager.activeDeviceId
             ? _cachedMainIsolateId
             : null);
+    // The isolate that just said it has no such extension.
+    String? without;
     void cacheIsolate(String? isolateId) {
       context.cachedMainIsolateId = isolateId;
       cachedIsolateId = isolateId;
@@ -2528,6 +2600,14 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       'No answer from the app within ${callTimeout.inSeconds} s. The action '
       'may or may not have run — check with get_app_summary before retrying.',
       ErrorCategory.timeout,
+    );
+    // The isolate ended before it answered. An action is not sent to the new
+    // one: it was meant for the screen from before the restart.
+    final restarted = _ExtensionResult.error(
+      'The app restarted (a hot restart from the terminal or IDE?), so this '
+      'action was not confirmed. Check the screen with get_app_summary, then '
+      'call it again.',
+      ErrorCategory.connectionLost,
     );
 
     Future<Response> send(String id) async {
@@ -2575,12 +2655,15 @@ class FlutterPilotServer extends _FlutterPilotServerBase
             context: context,
           );
           if (fallback != null) return fallback;
+          without = cachedIsolateId;
         } else if (e.code == 105 ||
             (replaySafe && e.message.contains('Isolate'))) {
           cacheIsolate(null);
         } else {
           return _ExtensionResult.error(
-            e.data?['details'] as String? ?? 'Extension error: ${e.message}',
+            shortErrorDetails(
+              e.data?['details'] as String? ?? 'Extension error: ${e.message}',
+            ),
             ErrorCategory.extensionError,
           );
         }
@@ -2590,6 +2673,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         budget.check();
         if (!replaySafe) return actionTimedOut;
         // Fall back to full isolate refresh
+      } on SentinelException {
+        cacheIsolate(null);
+        if (!replaySafe && budget.dispatched) return restarted;
       } catch (e) {
         if (!replaySafe && budget.dispatched) {
           return _ExtensionResult.error(
@@ -2608,7 +2694,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       budget.check();
       final vm = await vmService.getVM().timeout(_Constants.vmServiceTimeout);
       for (final isolateRef in vm.isolates ?? []) {
-        if (isolateRef.id == null) continue;
+        if (isolateRef.id == null || isolateRef.id == without) continue;
         try {
           final response = await send(isolateRef.id!);
           if (response.json != null) {
@@ -2634,7 +2720,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
             continue;
           }
           return _ExtensionResult.error(
-            e.data?['details'] as String? ?? 'Extension error: ${e.message}',
+            shortErrorDetails(
+              e.data?['details'] as String? ?? 'Extension error: ${e.message}',
+            ),
             ErrorCategory.extensionError,
           );
         } on TimeoutException {
@@ -2643,6 +2731,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
             'Extension call timed out. The app may be unresponsive.',
             ErrorCategory.timeout,
           );
+        } on SentinelException {
+          if (!replaySafe && budget.dispatched) return restarted;
         }
       }
       if (extension.startsWith('ext.dart.io.') && context.isWeb) {

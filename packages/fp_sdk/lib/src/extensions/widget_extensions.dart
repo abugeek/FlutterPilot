@@ -162,11 +162,17 @@ extension _WidgetExtensions on FlutterPilot {
         'visible' => HitTestUtils.isElementVisible(element),
         'actionable' =>
           HitTestUtils.isElementVisible(element) &&
-              !_isElementDisabled(element) &&
               HitTestUtils.isElementHittable(element) &&
-              PilotWidgetInspector.isActionTarget(element),
+              _acts(element),
         _ => false,
       };
+
+  static bool _acts(Element element) {
+    final control = PilotWidgetInspector.isActionTarget(element)
+        ? element
+        : PilotWidgetInspector.innerControl(element);
+    return control != null && !_isElementDisabled(control);
+  }
 
   static Element? _findTarget(
     String target,
@@ -312,14 +318,24 @@ extension _WidgetExtensions on FlutterPilot {
   }) async {
     trace?.stage('lookup');
     var element = PilotWidgetInspector.findElement(target);
+    bool? cachedHittable =
+        element != null && PilotWidgetInspector.lastMatchHittable ? true : null;
+    bool isHittable(Element el) =>
+        cachedHittable ??= HitTestUtils.isElementHittable(el);
+    void resetElement(Element? next) {
+      element = next;
+      cachedHittable = next != null && PilotWidgetInspector.lastMatchHittable
+          ? true
+          : null;
+    }
 
     // References never auto-scroll, dismiss a keyboard or resolve by label.
     // Once verified, the control receives its pointer before any await.
     if (guard != null &&
         (element == null ||
-            PilotWidgetInspector.extractCleanKey(element.widget.key) !=
+            PilotWidgetInspector.extractCleanKey(element!.widget.key) !=
                 target ||
-            !HitTestUtils.isElementHittable(element) ||
+            !isHittable(element!) ||
             !_matchesGuard(target, guard))) {
       return (status: 'stale', error: _staleRef);
     }
@@ -331,51 +347,51 @@ extension _WidgetExtensions on FlutterPilot {
     bool coveredByKeyboard() =>
         element != null &&
         !PilotWidgetInspector.lastMatchPartial &&
-        SoftKeyboard.covers(element);
+        SoftKeyboard.covers(element!);
     bool look() =>
         element == null ||
         PilotWidgetInspector.lastMatchPartial ||
-        (!coveredByKeyboard() && !HitTestUtils.isElementHittable(element));
+        (!coveredByKeyboard() && !isHittable(element!));
     if (look()) {
       await FlutterPilot._waitForScreenSettled();
-      element = PilotWidgetInspector.findElement(target);
-      if (element != null &&
-          !coveredByKeyboard() &&
-          !HitTestUtils.isElementHittable(element)) {
+      resetElement(PilotWidgetInspector.findElement(target));
+      if (element != null && !coveredByKeyboard() && !isHittable(element!)) {
         // A dismissing drawer/dialog barrier may still be fading out after
         // text positions stopped moving; wait briefly for it to clear.
         final deadline = DateTime.now().add(const Duration(milliseconds: 400));
-        while (DateTime.now().isBefore(deadline) &&
-            !HitTestUtils.isElementHittable(element!)) {
+        while (DateTime.now().isBefore(deadline) && !isHittable(element!)) {
           await Future<void>.delayed(const Duration(milliseconds: 40));
-          element = PilotWidgetInspector.findElement(target);
+          resetElement(PilotWidgetInspector.findElement(target));
           if (element == null) break;
         }
       }
       if (look()) {
         scrolled = await ScrollSimulator.scrollUntilVisible(target);
-        element = PilotWidgetInspector.findElement(target);
+        resetElement(PilotWidgetInspector.findElement(target));
       }
     }
-    element ??= await _awaitTarget(target, appearWithin);
+    if (element == null) {
+      resetElement(await _awaitTarget(target, appearWithin));
+    }
     if (element == null) {
       return (status: 'notFound', error: _makeWidgetNotFoundMessage(target));
     }
 
-    RenderObject? ro = element.renderObject;
+    RenderObject? ro = element!.renderObject;
     if (!coveredByKeyboard() &&
         (ro is! RenderBox ||
             !ro.hasSize ||
             !ro.attached ||
-            !HitTestUtils.isElementHittable(element))) {
+            !isHittable(element!))) {
       try {
         await Scrollable.ensureVisible(
-          element,
+          element!,
           duration: const Duration(milliseconds: 150),
           alignment: 0.5,
         );
         await InteractionManager.pumpAndSettleAdaptive();
-        ro = element.renderObject;
+        cachedHittable = null;
+        ro = element!.renderObject;
         scrolled = true;
       } catch (_) {}
     }
@@ -384,34 +400,35 @@ extension _WidgetExtensions on FlutterPilot {
     if ((ro is! RenderBox ||
             !ro.hasSize ||
             !ro.attached ||
-            !HitTestUtils.isElementHittable(element)) &&
+            !isHittable(element!)) &&
         await SoftKeyboard.hide()) {
       _tapNote =
           'Closed the on-screen keyboard first: it covered "$target" '
           '(the field keeps focus).';
-      element = PilotWidgetInspector.findElement(target) ?? element;
-      if (!HitTestUtils.isElementHittable(element)) {
+      resetElement(PilotWidgetInspector.findElement(target) ?? element);
+      if (!isHittable(element!)) {
         try {
           await Scrollable.ensureVisible(
-            element,
+            element!,
             duration: const Duration(milliseconds: 150),
             alignment: 0.5,
           );
           await InteractionManager.pumpAndSettleAdaptive();
+          cachedHittable = null;
         } catch (_) {}
       }
-      ro = element.renderObject;
+      ro = element!.renderObject;
     }
     if (ro is! RenderBox || !ro.hasSize || !ro.attached) {
       return (status: 'noLayout', error: 'No layout for target: $target');
     }
-    if (!HitTestUtils.isElementHittable(element)) {
+    if (!isHittable(element!)) {
       return (status: 'covered', error: _coveredMessage(target));
     }
-    if (_isElementDisabled(element)) {
+    if (_isElementDisabled(element!)) {
       return (status: 'disabled', error: _disabledMessage(target));
     }
-    if (scrolled) TestRecorder.addScroll(element);
+    if (scrolled) TestRecorder.addScroll(element!);
     TestRecorder.add('tap', element: element, data: {'target': target});
     trace?.stage('dispatch');
     await InteractionManager.tapAt(
@@ -738,7 +755,7 @@ extension _WidgetExtensions on FlutterPilot {
         }
         return;
       }
-      e.debugVisitOnstageChildren(clearText);
+      e.visitOnstageChildren(clearText);
     }
 
     clearText(element);
@@ -843,7 +860,8 @@ extension _WidgetExtensions on FlutterPilot {
   /// Lists only show what is on screen; a control below the fold in a lazy
   /// list is not built yet, so "not found" may mean "not scrolled to".
   static const _offScreenHint =
-      '\nIf it is below the fold or in a lazy list it is not built yet: '
+      '\nIf it is below the fold, in a lazy list or on another page of a '
+      'PageView it is not built yet: '
       'scroll_into_view(key: <exact text or key>) or gesture_widget(swipe) '
       'on the list, then retry.';
 
@@ -952,9 +970,7 @@ extension _WidgetExtensions on FlutterPilot {
         diff['hasChanges'] != true &&
         NavigationTracker.currentRoute == routeBefore;
     int? quietMs;
-    final isTest = WidgetsBinding.instance.runtimeType.toString().contains(
-      'Test',
-    );
+    final isTest = FlutterPilot._isTestBinding;
     final effectiveQuietWatch = quickSettle
         ? const Duration(milliseconds: 100)
         : _quietWatch;
@@ -971,7 +987,8 @@ extension _WidgetExtensions on FlutterPilot {
       armFrameHook();
       while (watch.elapsed < effectiveQuietWatch && quiet()) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
-        if (!frameDirty && NavigationTracker.currentRoute == routeBefore) {
+        final routeChanged = NavigationTracker.currentRoute != routeBefore;
+        if (!frameDirty && !routeChanged) {
           continue;
         }
         frameDirty = false;
@@ -1607,7 +1624,7 @@ extension _WidgetExtensions on FlutterPilot {
       }
       // No exact match in any list: a partial one already on screen will do.
       final success =
-          await ScrollSimulator.scrollUntilVisible(target) ||
+          await ScrollSimulator.scrollUntilVisible(target, pages: true) ||
           switch (PilotWidgetInspector.findElement(target)) {
             final e? => HitTestUtils.isElementHittable(e),
             null => false,
@@ -1848,7 +1865,7 @@ extension _WidgetExtensions on FlutterPilot {
           }
           return;
         }
-        e.debugVisitOnstageChildren(clearText);
+        e.visitOnstageChildren(clearText);
       }
 
       clearText(element);
@@ -1981,7 +1998,7 @@ extension _WidgetExtensions on FlutterPilot {
           sliderElement = e;
           return;
         }
-        e.debugVisitOnstageChildren(findSlider);
+        e.visitOnstageChildren(findSlider);
       }
 
       findSlider(element);
@@ -2206,7 +2223,7 @@ extension _WidgetExtensions on FlutterPilot {
       );
       var element = find();
       if (element == null && parameters['autoScroll'] == 'true') {
-        await ScrollSimulator.scrollUntilVisible(target);
+        await ScrollSimulator.scrollUntilVisible(target, pages: true);
         element = find();
       }
       if (element == null) {
@@ -2266,7 +2283,7 @@ extension _WidgetExtensions on FlutterPilot {
       final mode = parameters['visibility'] ?? 'visible';
       var found = _hasText(text, mode, exact);
       if (!found && parameters['autoScroll'] == 'true') {
-        await ScrollSimulator.scrollUntilVisible(text);
+        await ScrollSimulator.scrollUntilVisible(text, pages: true);
         found = _hasText(text, mode, exact);
       }
       if (found) {
@@ -2313,7 +2330,7 @@ extension _WidgetExtensions on FlutterPilot {
         if (typeNameOf(e.widget) == type && _matchesVisibility(e, mode)) {
           actual++;
         }
-        e.debugVisitOnstageChildren(countWidgets);
+        e.visitOnstageChildren(countWidgets);
       }
 
       final root = WidgetsBinding.instance.rootElement;
@@ -2468,6 +2485,9 @@ extension _WidgetExtensions on FlutterPilot {
       // gone: true waits for the widget to leave the screen (a sync banner,
       // a spinner label); matching what is already there is no wait at all.
       final gone = parameters['gone'] == 'true';
+      final errors = WaitErrorWatch(
+        enabled: parameters['stopOnError'] == 'true',
+      );
       while (DateTime.now().isBefore(deadline)) {
         if (failureKey != null) {
           final failEl = _findTarget(failureKey, 'visible');
@@ -2493,6 +2513,12 @@ extension _WidgetExtensions on FlutterPilot {
               }),
             );
           }
+        }
+        if (errors.reason() case final why?) {
+          return ServiceExtensionResponse.error(
+            ServiceExtensionResponse.extensionError,
+            why,
+          );
         }
         await Future.delayed(const Duration(milliseconds: 50));
       }
@@ -2590,7 +2616,7 @@ extension _WidgetExtensions on FlutterPilot {
                   }
                   return;
                 }
-                e.debugVisitOnstageChildren(findText);
+                e.visitOnstageChildren(findText);
               }
 
               findText(element);
@@ -2666,9 +2692,39 @@ extension _WidgetExtensions on FlutterPilot {
       final condition = parameters['condition'];
       Future<Map<String, dynamic>> measure() async {
         final designQuality = parameters['designQuality'] == 'true';
+        final wantPreview =
+            condition != null && parameters['conditionPreview'] == 'true';
+        // When the preview's target pixelRatio matches AccessibilityAuditor's
+        // 1.0 capture (e.g. 2x Retina/mobile displays at scale: 0.5), encode
+        // PNG directly from the same ui.Image to avoid a second GPU raster.
+        final baseDpr =
+            (primaryView ??
+                    WidgetsBinding
+                        .instance
+                        .platformDispatcher
+                        .views
+                        .firstOrNull)
+                ?.devicePixelRatio ??
+            1.0;
+        final canReusePreview =
+            wantPreview && ((baseDpr * 0.5) - 1.0).abs() < 0.01;
+        String? reusedPreviewBase64;
         // The contrast pass waits for resize animations. Read geometry and
         // component styles afterwards so moving controls aren't sampled early.
-        final a11y = await AccessibilityAuditor.audit();
+        final a11y = await AccessibilityAuditor.audit(
+          onCapturedImage: canReusePreview
+              ? (image) async {
+                  final png = await image.toByteData(
+                    format: ui.ImageByteFormat.png,
+                  );
+                  if (png != null) {
+                    reusedPreviewBase64 = base64Encode(
+                      png.buffer.asUint8List(),
+                    );
+                  }
+                }
+              : null,
+        );
         final auditReport = UiHealthAuditor.audit(
           designQuality: designQuality,
           conventions: parameters['conventions'] == 'true',
@@ -2699,13 +2755,19 @@ extension _WidgetExtensions on FlutterPilot {
             if (grid != null) auditReport['grid'] = grid;
           }
         }
-        if (condition != null && parameters['conditionPreview'] == 'true') {
-          final shot = await FlutterPilot._captureScreenshotData(scale: 0.5);
-          if (shot != null) {
-            auditReport['conditionPreview'] = base64Encode(shot.bytes);
-            if (anchor != null && locate() == null) {
-              auditReport['anchorVisible'] = false;
+        if (wantPreview) {
+          if (reusedPreviewBase64 != null) {
+            auditReport['conditionPreview'] = reusedPreviewBase64;
+          } else {
+            final shot = await FlutterPilot._captureScreenshotData(scale: 0.5);
+            if (shot != null) {
+              auditReport['conditionPreview'] = base64Encode(shot.bytes);
             }
+          }
+          if (auditReport['conditionPreview'] != null &&
+              anchor != null &&
+              locate() == null) {
+            auditReport['anchorVisible'] = false;
           }
         }
         return auditReport;
@@ -2808,7 +2870,10 @@ extension _WidgetExtensions on FlutterPilot {
                 appearWithin: i == 0 ? Duration.zero : _chainStepAppearWithin,
               );
             case 'scroll_into_view' || 'scrollIntoView' when target != null:
-              final ok = await ScrollSimulator.scrollUntilVisible(target);
+              final ok = await ScrollSimulator.scrollUntilVisible(
+                target,
+                pages: true,
+              );
               r = ok
                   ? (status: 'ok', error: null)
                   : (

@@ -7,7 +7,7 @@ class _Panel {
   final Element element;
   final bool surface;
   Element? inside;
-  late final Rect? bounds = _bounds(element);
+  late final Rect? bounds = _fullyVisibleBounds(element);
 }
 
 bool _surface(Widget w) {
@@ -39,7 +39,7 @@ bool _split(Widget w) =>
 // Only suggest changes to outer insets in a single phone-width pane.
 // A sidebar, nested card or tablet's reading column is not wasted space.
 Rect? _phoneFrame(Element owner) {
-  final view = owner.findAncestorWidgetOfExactType<View>()?.view;
+  final view = HitTestUtils.viewOfRenderObject(owner.renderObject);
   if (view == null) return null;
   final ratio = view.devicePixelRatio;
   final width = view.physicalSize.width / ratio;
@@ -150,11 +150,7 @@ extension _PanelReview on CompositionAuditor {
 
       for (final panel in value) {
         final r = panel.bounds;
-        if (r == null ||
-            r.width < 144 ||
-            r.height < 40 ||
-            r.height > 280 ||
-            !_fullyVisible(panel.element, r)) {
+        if (r == null || r.width < 144 || r.height < 40 || r.height > 280) {
           flush();
           continue;
         }
@@ -170,7 +166,7 @@ extension _PanelReview on CompositionAuditor {
   }
 
   void _panelRun(Element owner, List<_Panel> panels) {
-    final rtl = Directionality.maybeOf(owner) == TextDirection.rtl;
+    final rtl = _isRtl(owner);
     double median(List<double> v) => (v..sort())[v.length ~/ 2];
     final left = median([for (final p in panels) p.bounds!.left]);
     final right = median([for (final p in panels) p.bounds!.right]);
@@ -229,10 +225,9 @@ extension _PanelReview on CompositionAuditor {
     for (final p in panels) {
       final child = p.inside;
       if (child == null) return;
-      final outer = p.bounds!, inner = _bounds(child);
+      final outer = p.bounds!, inner = _fullyVisibleBounds(child);
       if (inner == null ||
           inner.height < 40 ||
-          !_fullyVisible(child, inner) ||
           inner.width < outer.width * .7 ||
           inner.height < outer.height * .55 ||
           inner.left < outer.left ||

@@ -288,9 +288,9 @@ String listedTools(
   String what = "run in a chain",
 }) {
   final translated = translateRetiredStep(tool, arguments);
-  final listed = listedTools(allowedTools, isAvailable);
   if (!allowedTools.contains(translated.tool) ||
       !isAvailable(translated.tool)) {
+    final listed = listedTools(allowedTools, isAvailable);
     return (
       step: null,
       problem: '$path: "${translated.tool}" can\'t $what. Tools: $listed.',

@@ -178,6 +178,51 @@ void main() {
     },
   );
 
+  test('a rename that breaks a file that was not edited is found', () async {
+    project = makeProject(['a.dart']);
+    File lib(String name) => File('${project.path}/lib/$name');
+    File('${project.path}/pubspec.yaml').writeAsStringSync('name: app\n');
+    // Not edited: a caller through a barrel, a direct one, and a bystander.
+    final old = DateTime.now().subtract(const Duration(days: 1));
+    for (final (name, text) in [
+      ('barrel.dart', "export 'a.dart';"),
+      ('caller.dart', "import 'package:app/barrel.dart';"),
+      ('ui/direct.dart', "import '../a.dart';"),
+      ('other.dart', "import 'package:http/a.dart';"),
+    ]) {
+      lib(name)
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text)
+        ..setLastModifiedSync(old);
+    }
+    final argvLog = <List<String>>[];
+
+    final result = await analyzerFallbackErrors(
+      root: project.path,
+      since: DateTime.now().subtract(const Duration(minutes: 1)),
+      runner: (command, {workingDirectory}) async {
+        argvLog.add(command);
+        return ProcessResult(
+          0,
+          0,
+          argvLog.length == 2
+              ? 'ERROR|COMPILE_TIME_ERROR|UNDEFINED_METHOD|'
+                    '${project.path}/lib/caller.dart|9|3|4|No method "save".\n'
+              : '',
+          '',
+        );
+      },
+    );
+
+    expect(argvLog, hasLength(2), reason: 'the edited files come first');
+    expect(
+      {for (final f in argvLog.last.skip(3)) f.split(RegExp(r'[/\\]')).last},
+      {'barrel.dart', 'caller.dart', 'direct.dart'},
+    );
+    expect(result, 'lib/caller.dart:9:3: No method "save".');
+    expect(seen.single.outcome, 'analyzer-errors');
+  });
+
   test('at most maxFiles edited files are analyzed', () async {
     project = makeProject(['a.dart', 'b.dart', 'c.dart', 'd.dart']);
     final argvLog = <List<String>>[];
@@ -190,7 +235,7 @@ void main() {
     );
 
     // 3 fixed argv entries precede the file list.
-    expect(argvLog.single.length - 3, 2);
+    expect(argvLog.first.length - 3, 2);
     expect(seen.single.files, 2);
   });
 

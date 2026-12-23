@@ -1,3 +1,7 @@
+## Unreleased
+
+- Does nothing in release builds: it records nothing and prints nothing.
+
 ## 0.1.0
 
 - `scenario` saves and loads registered boxes that hold plain values (bool, number, String, lists and maps of them); boxes holding adapter objects are named as not saved.

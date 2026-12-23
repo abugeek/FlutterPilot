@@ -97,6 +97,24 @@ Future<bool> portAnswers(int port) async {
   }
 }
 
+/// Whether [uri]'s port takes a connection. The system answers for a live
+/// app at once, however busy the app is; Windows needs two seconds to report
+/// a closed loopback port, so don't wait for that.
+Future<bool> portOpen(String uri) async {
+  try {
+    final target = Uri.parse(uri);
+    final socket = await Socket.connect(
+      target.host,
+      target.port,
+      timeout: const Duration(seconds: 1),
+    );
+    socket.destroy();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// The findings for one Android device from its `dumpsys`/`settings` output.
 List<DoctorCheck> androidChecks(
   AdbEntry device, {
@@ -248,6 +266,52 @@ Future<String?> _run(
   }
 }
 
+Future<List<DoctorCheck>> _checkPhone(
+  String adb,
+  AdbEntry device,
+  String forwards,
+) async {
+  if (device.state != 'device') return androidChecks(device);
+  Future<String> sh(List<String> cmd) async =>
+      await _run(adb, ['-s', device.serial, 'shell', ...cmd]) ?? '';
+  final ports = <int>{
+    for (final line in const LineSplitter().convert(forwards))
+      if (line.trim().split(RegExp(r'\s+')) case [
+        final serial,
+        final local,
+        _,
+      ] when serial == device.serial)
+        ?int.tryParse(local.replaceFirst('tcp:', '')),
+  }.toList();
+  final (said, answers) = await (
+    Future.wait([
+      sh(['dumpsys', 'power']),
+      sh(['dumpsys', 'window']),
+      sh(['dumpsys', 'battery']),
+      sh(['settings', 'get', 'global', 'low_power']),
+      sh(['settings', 'get', 'system', 'screen_off_timeout']),
+    ]),
+    Future.wait(ports.map(portAnswers)),
+  ).wait;
+  return [
+    ...androidChecks(
+      device,
+      power: said[0],
+      window: said[1],
+      battery: said[2],
+      lowPower: said[3],
+      timeout: said[4],
+    ),
+    ...staleForwardChecks(
+      device.serial,
+      staleForwardPorts(forwards, device.serial, {
+        for (final (i, port) in ports.indexed)
+          if (answers[i]) port,
+      }),
+    ),
+  ];
+}
+
 /// Phones plugged in right now: Android over adb, iPhones over devicectl.
 /// Nothing is listed when there are none (or the tools are missing).
 Future<List<DoctorCheck>> checkDevices() async {
@@ -255,45 +319,18 @@ Future<List<DoctorCheck>> checkDevices() async {
   final adb = findAdb();
   if (adb != null) {
     final list = await _run(adb, ['devices', '-l']);
-    for (final device in parseAdbList(list ?? '')) {
-      if (device.serial.startsWith('emulator-')) continue;
-      Future<String> sh(List<String> cmd) async =>
-          await _run(adb, ['-s', device.serial, 'shell', ...cmd]) ?? '';
-      checks.addAll(
-        device.state != 'device'
-            ? androidChecks(device)
-            : androidChecks(
-                device,
-                power: await sh(['dumpsys', 'power']),
-                window: await sh(['dumpsys', 'window']),
-                battery: await sh(['dumpsys', 'battery']),
-                lowPower: await sh(['settings', 'get', 'global', 'low_power']),
-                timeout: await sh([
-                  'settings',
-                  'get',
-                  'system',
-                  'screen_off_timeout',
-                ]),
-              ),
-      );
-      if (device.state == 'device') {
-        final forwards = await _run(adb, ['forward', '--list']) ?? '';
-        final live = <int>{};
-        for (final line in const LineSplitter().convert(forwards)) {
-          final parts = line.trim().split(RegExp(r'\s+'));
-          final port = parts.length == 3 && parts[0] == device.serial
-              ? int.tryParse(parts[1].replaceFirst('tcp:', ''))
-              : null;
-          if (port != null && await portAnswers(port)) live.add(port);
-        }
-        checks.addAll(
-          staleForwardChecks(
-            device.serial,
-            staleForwardPorts(forwards, device.serial, live),
-          ),
-        );
-      }
-    }
+    final phones = [
+      for (final device in parseAdbList(list ?? ''))
+        if (!device.serial.startsWith('emulator-')) device,
+    ];
+    // One list for every phone.
+    final forwards = phones.any((d) => d.state == 'device')
+        ? await _run(adb, ['forward', '--list']) ?? ''
+        : '';
+    final found = await Future.wait([
+      for (final device in phones) _checkPhone(adb, device, forwards),
+    ]);
+    found.forEach(checks.addAll);
   }
   if (Platform.isMacOS) {
     final list = await _run('xcrun', [

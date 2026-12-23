@@ -155,8 +155,8 @@ extension _ScreenReview on CompositionAuditor {
       if (fields.length < 3 || fields.length > 12) continue;
       final peers = <(Element, Rect)>[];
       for (final field in fields) {
-        final box = _bounds(field);
-        if (box == null || box.width < 144 || !_fullyVisible(field, box)) {
+        final box = _fullyVisibleBounds(field);
+        if (box == null || box.width < 144) {
           continue;
         }
         peers.add((field, box));
@@ -185,7 +185,7 @@ extension _ScreenReview on CompositionAuditor {
       if (outliers.length != 1) continue;
       final outlier = outliers.single;
       final (field, r) = outlier;
-      final rtl = Directionality.maybeOf(field) == TextDirection.rtl;
+      final rtl = _isRtl(field);
       final start = rtl ? right - r.right : r.left - left;
       final end = rtl ? r.left - left : right - r.right;
       if (start.abs() > 32 ||

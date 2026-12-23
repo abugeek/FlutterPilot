@@ -294,10 +294,11 @@ class SmokeCommand extends Command<void> {
             ? host
             : null);
     if (dir == null) {
-      throw UsageException(
-        'No FlutterPilot server found beside this CLI. Pass --server '
-            '<fp_server executable> or --local <checkout>.',
-        '',
+      final launch = await McpInstallCommand.installServer();
+      return (
+        executable: launch.command,
+        args: [...launch.args, ...args],
+        workingDirectory: null,
       );
     }
     final compiled = File(

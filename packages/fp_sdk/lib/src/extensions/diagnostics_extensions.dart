@@ -161,6 +161,10 @@ extension _DiagnosticsExtensions on FlutterPilot {
 
     // -- ext.flutterpilot.ping ------------------------------------------------
     registerExtension('ext.flutterpilot.ping', (method, parameters) async {
+      // The same numbers as getAppSnapshot's, without walking the tree: the
+      // server polls this while a window resizes.
+      final view = primaryView;
+      final dpr = view?.devicePixelRatio ?? 0;
       return ServiceExtensionResponse.result(
         json.encode({
           'status': 'ok',
@@ -173,6 +177,11 @@ extension _DiagnosticsExtensions on FlutterPilot {
               .views
               .firstOrNull
               ?.devicePixelRatio,
+          if (view != null && dpr > 0)
+            'viewport': {
+              'width': (view.physicalSize.width / dpr).round(),
+              'height': (view.physicalSize.height / dpr).round(),
+            },
         }),
       );
     });

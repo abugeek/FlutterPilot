@@ -5,9 +5,16 @@ import 'package:fp_sdk/src/scroll_simulator.dart';
 import 'package:fp_sdk/src/widget_inspector.dart';
 
 /// Runs a search, pumping the frames it waits for (tests have no real ones).
-Future<bool> search(WidgetTester tester, String target) async {
+Future<bool> search(
+  WidgetTester tester,
+  String target, {
+  bool pages = false,
+}) async {
   bool? found;
-  ScrollSimulator.scrollUntilVisible(target).then((v) => found = v);
+  ScrollSimulator.scrollUntilVisible(
+    target,
+    pages: pages,
+  ).then((v) => found = v);
   while (found == null) {
     await tester.pump(const Duration(milliseconds: 16));
   }
@@ -139,6 +146,70 @@ void main() {
     expect(onScreen('Card 20-40'), isTrue);
     expect(tester.takeException(), isNull);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  testWidgets('turns the pages of a PageView only when asked to', (
+    tester,
+  ) async {
+    final turned = <int>[];
+    await tester.pumpWidget(
+      app(
+        PageView(
+          onPageChanged: turned.add,
+          children: [longList(), const Text('Second'), const Text('Third')],
+        ),
+      ),
+    );
+    expect(await search(tester, 'Third'), isFalse);
+    expect(await search(tester, 'Item 90'), isTrue, reason: 'on this page');
+    expect(turned, isEmpty);
+    expect(await search(tester, 'Third', pages: true), isTrue);
+    expect(turned, contains(2));
+  });
+
+  testWidgets('does not page through a view that is built whole', (
+    tester,
+  ) async {
+    var scrolls = 0;
+    Widget long(List<Widget> top) => app(
+      NotificationListener<ScrollUpdateNotification>(
+        onNotification: (_) {
+          scrolls++;
+          return false;
+        },
+        child: SingleChildScrollView(
+          child: Column(
+            children: [...top, for (var i = 0; i < 400; i++) tile('Row $i')],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(long(const []));
+    expect(await search(tester, 'Row 390'), isTrue);
+    expect(onScreen('Row 390'), isTrue);
+    await tester.pumpWidget(Container());
+    await tester.pumpWidget(long(const []));
+    scrolls = 0;
+    expect(await search(tester, 'Nothing'), isFalse);
+    expect(scrolls, lessThan(5));
+    expect(offsetOf(tester), 0);
+
+    // A lazy row of cards inside it is still searched.
+    await tester.pumpWidget(Container());
+    await tester.pumpWidget(
+      long([
+        SizedBox(
+          height: 60,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            itemCount: 60,
+            itemBuilder: (_, i) => SizedBox(width: 200, child: Text('Card $i')),
+          ),
+        ),
+      ]),
+    );
+    expect(await search(tester, 'Card 50'), isTrue);
+    expect(onScreen('Card 50'), isTrue);
   });
 
   testWidgets('a missing item leaves the list where it was', (tester) async {

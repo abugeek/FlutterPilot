@@ -1056,7 +1056,11 @@ void addLayoutHint(
 
 const _extraAuditCounts = [
   'crampedScrollables',
+  'layoutFailed',
   'clippedElements',
+  'coveredControls',
+  'fixedText',
+  'textSizes',
   'clippedText',
   'coveredText',
   'offGridSpacing',

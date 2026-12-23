@@ -795,11 +795,12 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
             ? rawKeys.map((k) => k.toString()).toList()
             : const <String>[];
         final maskedBoxes = <ScreenshotMask>[];
-        for (final k in ignoreKeys) {
-          final info = await _callExtensionRaw(
-            'ext.flutterpilot.inspectWidget',
-            {'key': k},
-          );
+        final masks = await Future.wait([
+          for (final k in ignoreKeys)
+            _callExtensionRaw('ext.flutterpilot.inspectWidget', {'key': k}),
+        ]);
+        for (final (i, info) in masks.indexed) {
+          final k = ignoreKeys[i];
           final b = info.data?['widget']?['bounds'] as Map?;
           if (b != null) {
             final x = (b['x'] as num).toDouble() * scale;
@@ -1365,7 +1366,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           final root = await resolveAppRoot();
           data['reference'] = root == null
               ? {'note': 'App sources unavailable.'}
-              : DesignReference(root).describe(data);
+              : DesignReference.cached(root).describe(data);
           if (p['layout'] != true) data.remove('layout');
         }
         if (p['ast'] == true) {

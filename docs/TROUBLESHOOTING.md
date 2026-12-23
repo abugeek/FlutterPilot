@@ -16,155 +16,50 @@ Comprehensive troubleshooting for common FlutterPilot issues.
 
 ## Installation Issues
 
-### "Could not find package fp_sdk"
+Run `fp doctor` in your app first: it checks the setup and prints the fix for
+each problem. [SETUP.md](./SETUP.md) has the install steps.
 
-**Problem**: `flutter pub get` fails with package not found.
+### `fp` is not found after installing
 
-**Causes**:
-- Package not published to pub.dev yet
-- Internet connection issue
-- Pubspec.yaml typo
+Pub's folder is not on your `PATH`: add `$HOME/.pub-cache/bin` (macOS, Linux)
+or `%LOCALAPPDATA%\Pub\Cache\bin` (Windows) and open a new terminal.
 
-**Solutions**:
+### "could not find package fp_cli" (or fp_server, fp_supabase) at pub.dev
 
-1. **Check internet**: Verify you have internet connectivity
-   ```bash
-   ping pub.dev
-   ```
+It is not published there yet. Install the CLI from git as in
+[SETUP.md](./SETUP.md), then run `fp setup`: it takes the app's packages from
+git as well.
 
-2. **Use local path** (during development):
-   ```yaml
-   dependencies:
-     fp_sdk:
-       path: ../path/to/fp_sdk
-   ```
+### `fp setup` left a plugin out, or `flutter pub get` fails
 
-3. **Check pubspec.yaml syntax**:
-   ```bash
-   flutter pub get --offline  # See what's wrong
-   ```
+The plugin needs a version of a package that your app does not allow; the
+message from pub names it. FlutterPilot works without the plugin. To get it,
+raise that package in `pubspec.yaml` and run `fp setup` again.
 
-4. **Clear pub cache**:
-   ```bash
-   flutter pub cache repair
-   flutter pub get
-   ```
+### The app does not compile after an update
 
----
-
-### "Failed to compile fp_sdk"
-
-**Problem**: `pub get` succeeds but `flutter build` fails.
-
-**Causes**:
-- SDK requires newer Flutter version
-- Missing platform-specific dependencies (iOS CocoaPods, Android gradle)
-- Dart SDK version mismatch
-
-**Solutions**:
-
-```bash
-# Check Flutter version
-flutter --version
-
-# SDK requires: Flutter >= 3.0.0, Dart >= 3.11.0
-# Update if needed:
-flutter upgrade
-
-# Try pub get again
-flutter pub get
-
-# Clean and rebuild
-flutter clean
-flutter pub get
-flutter run
-```
-
----
-
-### "Package has lower priority than..." or dependency conflicts
-
-**Problem**: Conflicting package versions.
-
-**Example**:
-```
-fp_bloc ^0.1.0 requires flutter_bloc ^8.0.0
-but flutter_bloc ^7.0.0 is already used
-```
-
-**Solutions**:
-
-1. **Update conflicting package**:
-   ```bash
-   flutter pub add flutter_bloc:^8.0.0
-   ```
-
-2. **Or downgrade plugin**:
-   ```bash
-   flutter pub add fp_bloc:^0.0.5
-   ```
-
-3. **Check current versions**:
-   ```bash
-   flutter pub deps
-   ```
+Run `fp upgrade` in the app, so that the SDK and all plugins come from the same
+version, then relaunch (a hot restart does not load new packages).
 
 ---
 
 ## Connection Issues
 
-### "Cannot connect to VM Service"
+### The agent has no FlutterPilot tools
 
-**Problem**: Server starts but can't reach the app.
+1. `fp doctor` says whether a client is configured and its server exists;
+   `fp mcp install` fixes both.
+2. Restart the AI client in the app's folder. Clients read the config at start.
+3. A client that never refreshes its tool list needs
+   `fp mcp install --static-tools`.
 
-**Causes**:
-- App not running
-- Wrong VM Service URI
-- Firewall blocking port
-- App exited unexpectedly
+### The server does not find the app
 
-**Diagnostic Steps**:
-
-1. **Verify app is running**:
-   ```bash
-   # In separate terminal
-   adb devices  # Android
-   # OR check Xcode console output for iOS
-   ```
-
-2. **Verify VM Service URI is correct**:
-   ```bash
-   # Copy from `flutter run` output:
-   # "The Dart VM service is listening on http://127.0.0.1:54321/xxxxx="
-   
-   # Test with curl
-   curl "http://127.0.0.1:54321/xxxxx=" -v
-   # Should return JSON response
-   ```
-
-3. **Check if port is in use**:
-   ```bash
-   lsof -i :54321  # macOS/Linux
-   netstat -ano | findstr :54321  # Windows
-   ```
-
-4. **Try different port**:
-   ```bash
-   flutter run --observatory-port 12345
-   # Then use: http://127.0.0.1:12345/xxxxx=
-   ```
-
-### Solution:
-
-```bash
-# Restart app with fresh URI
-flutter run  # Kill previous session first (Ctrl+C)
-
-# Copy new URI from output
-# Start server with new URI
-dart run packages/fp_server/bin/fp_server.dart \
-  --uri "<NEW-URI>"
-```
+The app must run in debug or profile mode: release builds have no VM service.
+It is found by itself, whether the agent, `flutter run`, `fp dev` or an IDE
+started it. `fp doctor` says what it finds, and which phones are asleep, locked
+or not connected. To name one app yourself, pass the URI that `flutter run`
+prints to the server with `--uri`.
 
 ---
 
@@ -762,88 +657,11 @@ android {
 
 ---
 
-### Windows: "Firewall blocks localhost"
+### Web
 
-**Problem**: Server can't connect, says port in use.
-
-**Fix**:
-```powershell
-# Open Windows Defender Firewall
-# Inbound Rules → New Rule
-# Allow TCP port 127.0.0.1:54321
-
-# Or temporarily disable:
-netsh advfirewall set allprofiles state off  # Disable
-# ... test ...
-netsh advfirewall set allprofiles state on   # Enable
-```
-
----
-
-### Web: "VM Service not available"
-
-**Problem**: FlutterPilot warns "Web VM Service unavailable".
-
-**Expected**: Web uses JavaScript VM, not Dart VM. Some tools won't work:
-- ❌ Widget tree inspection
-- ❌ State manager plugins (Bloc, Riverpod)
-- ✅ Screenshot (via canvas)
-- ✅ Console logs
-- ✅ Navigator state
-
-**This is not a bug**. Use integration_test for web testing instead.
-
----
-
-## Advanced Debugging
-
-### Enable Debug Logging
-
-```dart
-// In main.dart or FlutterPilot SDK:
-void main() {
-  // Set debug flag (if available)
-  debugPrintBeginLine = true;
-  debugPrintEndLine = true;
-  
-  FlutterPilot.initialize();
-  runApp(MyApp());
-}
-```
-
-### Check VM Service Directly
-
-```bash
-# Using websocat (or similar):
-# 1. Get VM Service URI
-# 2. Connect to WebSocket:
-
-curl -i -N -H "Connection: Upgrade" -H "Upgrade: websocket" \
-  "http://127.0.0.1:54321/xxxxx="
-
-# Should respond with WebSocket upgrade
-```
-
-### Inspect Server Logs
-
-```bash
-# Start server with verbose logging (if available):
-dart run packages/fp_server/bin/fp_server.dart \
-  --uri "<URI>" \
-  --verbose
-```
-
-### Profile with DevTools
-
-```bash
-# While running flutter run:
-flutter devtools  # Opens http://localhost:9100
-
-# Check:
-# - Memory tab: Look for leaks
-# - CPU tab: Check for jank
-# - Network tab: View HTTP requests
-```
+`flutter run -d chrome` works through the Dart Tooling Daemon: inspecting,
+driving, state plugins and hot restart. The `native_*` tools and the CPU, memory and
+HTTP profiles do not work there.
 
 ---
 
@@ -851,15 +669,15 @@ flutter devtools  # Opens http://localhost:9100
 
 ### Q: Will FlutterPilot slow down my production app?
 
-**A**: No. FlutterPilot is dev-only (`dev_dependencies`). It won't be included in production builds.
+**A**: No. In a release build `FlutterPilot.initialize()` and the plugins return at once and record nothing.
 
 ### Q: Can I use FlutterPilot with my iOS app on macOS?
 
-**A**: Yes, but requires running iOS simulator or physical device. Direct macOS desktop apps use different architecture.
+**A**: Yes: in the iOS simulator, on a phone, and as a macOS desktop app.
 
 ### Q: Does FlutterPilot work with Flutter Web?
 
-**A**: Partially. Some tools work (screenshot), others don't (state inspection). See [Web Setup](#web-setup).
+**A**: Yes, in debug mode. See [Web](#web).
 
 ### Q: Can I use FlutterPilot in a production app for telemetry?
 
@@ -875,7 +693,7 @@ flutter devtools  # Opens http://localhost:9100
 
 ### Q: What if my widget key is null?
 
-**A**: Keys are optional in Flutter. Widgets without keys can't be targeted by FlutterPilot UI automation tools. Add a key to target specific widgets.
+**A**: That is fine. Tools also find widgets by visible text, tooltip, or type and label, such as `ElevatedButton['Log In']`.
 
 ### Q: Will FlutterPilot work with custom State Managers I wrote?
 

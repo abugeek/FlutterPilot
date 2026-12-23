@@ -1,17 +1,27 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 
 /// Owns one compressed capture. Its encoded bytes never change.
 class ScreenshotFrame {
-  ScreenshotFrame(this._bytes);
-  final Uint8List _bytes;
-  int get length => _bytes.length;
+  ScreenshotFrame(Uint8List bytes) : _bytes = bytes;
+  ScreenshotFrame.fromBase64(String base64) : _base64 = base64;
+
+  Uint8List? _bytes;
+  String? _base64;
+  Uint8List get bytes {
+    final decoded = _bytes ??= base64Decode(_base64!);
+    _base64 = null;
+    return decoded;
+  }
+
+  int get length => bytes.length;
   bool _validated = false;
 
   img.Image? decode() {
     try {
-      final image = img.decodeImage(_bytes);
+      final image = img.decodeImage(bytes);
       if (image == null || !image.isValid) return null;
       _validated = true;
       return image;
@@ -24,9 +34,26 @@ class ScreenshotFrame {
   /// Byte equality proves identical pixels only for a decodable baseline.
   /// Different encodings of the same pixels still need normal comparison.
   bool matches(ScreenshotFrame other) {
-    if (length != other.length) return false;
-    for (var i = 0; i < length; i++) {
-      if (_bytes[i] != other._bytes[i]) return false;
+    final a = bytes;
+    final b = other.bytes;
+    final len = a.length;
+    if (len != b.length) return false;
+    final wordCount = len >> 2;
+    if (wordCount > 0 &&
+        (a.offsetInBytes & 3) == 0 &&
+        (b.offsetInBytes & 3) == 0) {
+      final wa = Uint32List.view(a.buffer, a.offsetInBytes, wordCount);
+      final wb = Uint32List.view(b.buffer, b.offsetInBytes, wordCount);
+      for (var i = 0; i < wordCount; i++) {
+        if (wa[i] != wb[i]) return false;
+      }
+      for (var i = wordCount << 2; i < len; i++) {
+        if (a[i] != b[i]) return false;
+      }
+    } else {
+      for (var i = 0; i < len; i++) {
+        if (a[i] != b[i]) return false;
+      }
     }
     return _validated || decode() != null;
   }
@@ -50,14 +77,15 @@ class BaselinePixels {
     }
     reset();
     final decoded = frame.decode();
-    if (decoded != null &&
-        decoded.numFrames == 1 &&
-        !decoded.hasPalette &&
-        decoded.lengthInBytes <= availableBytes) {
+    if (decoded == null) return null;
+    final rgba = _rgba(decoded);
+    if (rgba.numFrames == 1 &&
+        !rgba.hasPalette &&
+        rgba.lengthInBytes <= availableBytes) {
       _frame = frame;
-      _pixels = decoded;
+      _pixels = rgba;
     }
-    return decoded;
+    return rgba;
   }
 }
 
@@ -92,6 +120,11 @@ img.Image _rgba(img.Image image) =>
     ? image
     : image.convert(format: img.Format.uint8, numChannels: 4);
 
+final int _highlightRgbaWord = () {
+  final bytes = Uint8List.fromList([255, 0, 128, 255]);
+  return Uint32List.view(bytes.buffer)[0];
+}();
+
 /// Takes ownership of [current] for highlighting. The original encoded
 /// screenshot remains untouched for comparePrevious. RGBA words are compared
 /// for equality only, so the host's endianness doesn't affect the result.
@@ -112,26 +145,45 @@ ScreenshotDiff diffScreenshots(
   final start = ignoreStatusBar ? (height * 0.06).round() : 0;
   var minX = width, minY = height, maxX = 0, maxY = 0;
   var pixels = 0;
-  for (var y = start; y < height; y++) {
-    final offset = y * width;
-    pixel:
-    for (var x = 0; x < width; x++) {
-      final i = offset + x;
-      if (before[i] == after[i]) continue;
-      for (final box in masks) {
-        if (x >= box.left &&
-            x <= box.right &&
-            y >= box.top &&
-            y <= box.bottom) {
-          continue pixel;
-        }
+  final highlightWord = _highlightRgbaWord;
+  if (masks.isEmpty) {
+    for (var y = start; y < height; y++) {
+      final offset = y * width;
+      for (var x = 0; x < width; x++) {
+        final i = offset + x;
+        if (before[i] == after[i]) continue;
+        pixels++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        after[i] = highlightWord;
       }
-      pixels++;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-      frame.setPixelRgba(x, y, 255, 0, 128, 255);
+    }
+  } else {
+    final rowMasks = <ScreenshotMask>[];
+    for (var y = start; y < height; y++) {
+      rowMasks.clear();
+      for (final box in masks) {
+        if (y >= box.top && y <= box.bottom) rowMasks.add(box);
+      }
+      final offset = y * width;
+      pixel:
+      for (var x = 0; x < width; x++) {
+        final i = offset + x;
+        if (before[i] == after[i]) continue;
+        for (final box in rowMasks) {
+          if (x >= box.left && x <= box.right) {
+            continue pixel;
+          }
+        }
+        pixels++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        after[i] = highlightWord;
+      }
     }
   }
   if (pixels == 0) return const ScreenshotDiff();

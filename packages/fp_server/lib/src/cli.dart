@@ -76,6 +76,12 @@ Future<void> runFlutterPilotServer(List<String> args) async {
       help: 'Only inspect the app. Never acquire the writer lease.',
     )
     ..addFlag(
+      'reload-only',
+      negatable: false,
+      hide: true,
+      help: 'For fp check: inspect and hot reload, whoever drives the app.',
+    )
+    ..addFlag(
       'call-log',
       defaultsTo: true,
       help:
@@ -136,6 +142,7 @@ Future<void> runFlutterPilotServer(List<String> args) async {
     callLog: results['call-log'] as bool,
     traceCalls: results['trace'] as bool,
     observer: results['observer'] as bool,
+    reloadOnly: results['reload-only'] as bool,
     advertiseOutputSchemas: results['output-schemas'] as bool,
   );
 

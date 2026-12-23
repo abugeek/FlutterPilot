@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show FlutterView;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -54,7 +55,9 @@ class SoftKeyboard {
     if (!isVisible) return false;
     final box = element.renderObject;
     if (box is! RenderBox || !box.attached || !box.hasSize) return false;
-    final y = top(element.findAncestorWidgetOfExactType<View>()?.view ?? _view);
+    final rootNode = box.owner?.rootNode;
+    final view = rootNode is RenderView ? rootNode.flutterView : _view;
+    final y = top(view);
     return y != null && box.localToGlobal(Offset.zero).dy >= y;
   }
 

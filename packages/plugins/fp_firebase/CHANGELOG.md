@@ -1,3 +1,7 @@
+## Unreleased
+
+- Does nothing in release builds: it records nothing and prints nothing.
+
 ## 0.1.0
 
 - First release: `get_firebase_auth`, `query_firestore` for apps using firebase_auth / cloud_firestore.

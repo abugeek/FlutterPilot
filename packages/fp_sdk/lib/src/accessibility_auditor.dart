@@ -15,6 +15,7 @@ import 'primary_view.dart';
 import 'screen_capture.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
+import 'onstage.dart';
 
 /// Accessibility checks beyond tap-target size (ROADMAP §5.7), from what a
 /// screen reader gets (the semantics tree) and what the user sees (pixels):
@@ -37,9 +38,11 @@ class AccessibilityAuditor {
   static bool isLarge(double fontSize, bool bold) =>
       fontSize >= 18 || (bold && fontSize >= 14);
 
-  static Future<Map<String, dynamic>> audit() async {
+  static Future<Map<String, dynamic>> audit({
+    Future<void> Function(ui.Image image)? onCapturedImage,
+  }) async {
     final root = await _semanticsRoot();
-    final contrast = await _lowContrast();
+    final contrast = await _lowContrast(onCapturedImage: onCapturedImage);
     final nodes = root == null ? const <_Node>[] : _inTraversalOrder(root);
     return {
       'unlabeled': _unlabeled(nodes),
@@ -93,38 +96,9 @@ class AccessibilityAuditor {
   }
 
   /// Nodes in the order a screen reader visits them, with global logical
-  /// rects.
+  /// rects. Propagates accumulated [Matrix4] top-down in O(N).
   static List<_Node> _inTraversalOrder(SemanticsNode root) {
     final out = <_Node>[];
-    void visit(SemanticsNode node) {
-      // A node merged into its parent (an extended FAB's label, a
-      // MergeSemantics group) is read as part of it, not on its own.
-      if (node.isMergedIntoParent) return;
-      final data = node.getSemanticsData();
-      if (data.flagsCollection.isHidden) return;
-      if (node != root && !node.isInvisible) {
-        out.add(_Node(node.id, data, _globalRect(node)));
-      }
-      for (final child in node.debugListChildrenInOrder(
-        DebugSemanticsDumpOrder.traversalOrder,
-      )) {
-        visit(child);
-      }
-    }
-
-    visit(root);
-    return out;
-  }
-
-  /// Semantics rects end up in physical pixels (the device pixel ratio is
-  /// in the transforms, not always on the root): apply them all, then
-  /// divide.
-  static Rect _globalRect(SemanticsNode node) {
-    var rect = node.rect;
-    for (SemanticsNode? n = node; n != null; n = n.parent) {
-      final t = n.transform;
-      if (t != null) rect = MatrixUtils.transformRect(t, rect);
-    }
     final dpr =
         WidgetsBinding
             .instance
@@ -132,12 +106,48 @@ class AccessibilityAuditor {
             .implicitView
             ?.devicePixelRatio ??
         1.0;
-    return Rect.fromLTRB(
-      rect.left / dpr,
-      rect.top / dpr,
-      rect.right / dpr,
-      rect.bottom / dpr,
-    );
+    final invDpr = 1.0 / dpr;
+    void visit(SemanticsNode node, Matrix4? parentTransform) {
+      // A node merged into its parent (an extended FAB's label, a
+      // MergeSemantics group) is read as part of it, not on its own.
+      if (node.isMergedIntoParent) return;
+      final data = node.getSemanticsData();
+      if (data.flagsCollection.isHidden) return;
+      final own = node.transform;
+      Matrix4? current;
+      if (parentTransform == null) {
+        current = own;
+      } else if (own == null) {
+        current = parentTransform;
+      } else {
+        current = parentTransform.multiplied(own);
+      }
+      if (node != root && !node.isInvisible) {
+        final rect = current == null
+            ? node.rect
+            : MatrixUtils.transformRect(current, node.rect);
+        out.add(
+          _Node(
+            node.id,
+            data,
+            Rect.fromLTRB(
+              rect.left * invDpr,
+              rect.top * invDpr,
+              rect.right * invDpr,
+              rect.bottom * invDpr,
+            ),
+          ),
+        );
+      }
+      for (final child in node.debugListChildrenInOrder(
+        DebugSemanticsDumpOrder.traversalOrder,
+      )) {
+        visit(child, current);
+      }
+    }
+
+    visit(root, null);
+    return out;
   }
 
   /// Unlabeled tappable nodes, grouped by the code that makes them (a
@@ -145,20 +155,47 @@ class AccessibilityAuditor {
   static List<String> _unlabeled(List<_Node> nodes) {
     final groups = <String, List<_Node>>{};
     final hints = <String, String>{};
-    for (final n in nodes.where((n) => n.actionable && !n.labeled)) {
+    // Spatial bucket index over labeled nodes so twin detection is O(1) avg.
+    Map<int, List<_Node>>? labeledBuckets;
+    for (final n in nodes) {
+      if (!n.actionable || n.labeled) continue;
+      if (labeledBuckets == null) {
+        labeledBuckets = {};
+        for (final m in nodes) {
+          if (!m.labeled) continue;
+          final bx = m.rect.left.floor() >> 2;
+          final by = m.rect.top.floor() >> 2;
+          (labeledBuckets[(bx << 20) ^ by] ??= []).add(m);
+        }
+      }
       final source = _sourceOfNode(n) ?? '';
       final key = '${n.role}|$source';
       (groups[key] ??= []).add(n);
       // Over a labeled control with the same box: a wrapper (often a
       // GestureDetector for right-click or long-press) adds a silent stop.
-      final twin = nodes.where(
-        (m) => m != n && m.labeled && _sameBox(m.rect, n.rect),
-      );
-      if (twin.isNotEmpty && !hints.containsKey(key)) {
-        hints[key] =
-            'It covers ${twin.first.name} (same box): an extra silent stop '
-            'for screen readers. If the wrapper only adds a gesture, set '
-            'excludeFromSemantics: true on it; otherwise give it a label.';
+      if (!hints.containsKey(key)) {
+        final bx = n.rect.left.floor() >> 2;
+        final by = n.rect.top.floor() >> 2;
+        _Node? twin;
+        outer:
+        for (var dx = -1; dx <= 1; dx++) {
+          for (var dy = -1; dy <= 1; dy++) {
+            final bucket = labeledBuckets[((bx + dx) << 20) ^ (by + dy)];
+            if (bucket == null) continue;
+            for (final m in bucket) {
+              if (m != n && _sameBox(m.rect, n.rect)) {
+                twin = m;
+                break outer;
+              }
+            }
+          }
+        }
+        if (twin != null) {
+          hints[key] =
+              'It covers ${twin.name} (same box): an extra silent stop '
+              'for screen readers. If the wrapper only adds a gesture, set '
+              'excludeFromSemantics: true on it; otherwise give it a label.';
+        }
       }
     }
     return [
@@ -219,8 +256,8 @@ class AccessibilityAuditor {
       if (own?.id != node.id) continue;
       final creator = (contributor ?? ro).debugCreator;
       if (creator is! DebugCreator) return null;
-      final source = SourceLocator.describe(creator.element)['source'] as Map?;
-      return source == null ? null : '${source['type']} ${source['loc']}';
+      final source = SourceLocator.nearestAppSource(creator.element);
+      return source == null ? null : '${source.type} ${source.loc}';
     }
     return null;
   }
@@ -245,8 +282,10 @@ class AccessibilityAuditor {
   /// "LOCAL") is not checked: the ribbon is painted over it on purpose, and
   /// measured against the ribbon a navigation label read as 1.18:1. Those
   /// texts are counted in `underBanner` so the skip is visible.
-  static Future<({List<String> issues, int underBanner})> _lowContrast() async {
-    final shot = await _screenPixels();
+  static Future<({List<String> issues, int underBanner})> _lowContrast({
+    Future<void> Function(ui.Image image)? onCapturedImage,
+  }) async {
+    final shot = await _screenPixels(onCapturedImage: onCapturedImage);
     if (shot == null) return (issues: const <String>[], underBanner: 0);
     final ribbons = bannerCorners();
     var underBanner = 0;
@@ -254,6 +293,7 @@ class AccessibilityAuditor {
     final issues = <String, (String, int)>{};
     var checked = 0;
     void visit(Element element) {
+      if (checked >= 200) return;
       if (element.widget is AiOverlayMarker) return;
       // WCAG 1.4.3 exempts inactive components: a disabled button is
       // dimmed on purpose.
@@ -264,57 +304,59 @@ class AccessibilityAuditor {
       final ro = element.renderObject;
       if (element is RenderObjectElement &&
           ro is RenderParagraph &&
-          ro.attached &&
-          ro.hasSize &&
-          checked < 200) {
-        final text = ro.text.toPlainText().trim();
+          isLaidOut(ro)) {
         // Content can extend past a scroll viewport or under the IME.
         // Pixels outside the clip belong to other surfaces, not this label.
         final rect = HitTestUtils.visibleBounds(element);
-        if (rect != null && text.isNotEmpty && ribbons.any(rect.overlaps)) {
-          underBanner++;
-        } else if (rect != null && text.isNotEmpty) {
-          checked++;
-          final color = ro.text.style?.color;
-          final pair = dominantPair(
-            shot,
-            rect,
-            textColor: color != null && color.a == 1 ? color.toARGB32() : null,
-          );
-          if (pair != null) {
-            final style = ro.text.style;
-            final size = ro.textScaler.scale(style?.fontSize ?? 14);
-            final bold = (style?.fontWeight?.value ?? 400) >= 700;
-            // An icon is one glyph from a private-use code point: a
-            // graphic, which WCAG 1.4.11 holds to 3:1, not the 4.5:1 of text.
-            final icon = isIconGlyph(text);
-            final large = icon || isLarge(size, bold);
-            final ratio = contrastRatio(pair.$1, pair.$2);
-            if (ratio < (large ? minContrastLarge : minContrast)) {
-              final shown = text.length > 40
-                  ? '${text.substring(0, 40)}…'
-                  : text;
-              final problem =
-                  'contrast ${ratio.toStringAsFixed(2)}:1 '
-                  '(${_hex(pair.$2)} on ${_hex(pair.$1)}), needs '
-                  '${large ? '3' : '4.5'}:1 for '
-                  '${icon
-                      ? 'an icon'
-                      : large
-                      ? 'large text'
-                      : 'body text'} (${size.toStringAsFixed(0)} px'
-                  '${bold ? ' bold' : ''}). '
-                  '${_sourceOf(element) ?? ''}';
-              final seen = issues[problem];
-              issues[problem] = (seen?.$1 ?? '"$shown"', (seen?.$2 ?? 0) + 1);
+        if (rect != null) {
+          final text = ro.text.toPlainText().trim();
+          if (text.isNotEmpty && ribbons.any(rect.overlaps)) {
+            underBanner++;
+          } else if (text.isNotEmpty) {
+            checked++;
+            final color = ro.text.style?.color;
+            final pair = dominantPair(
+              shot,
+              rect,
+              textColor: color != null && color.a == 1
+                  ? color.toARGB32()
+                  : null,
+            );
+            if (pair != null) {
+              final style = ro.text.style;
+              final size = ro.textScaler.scale(style?.fontSize ?? 14);
+              final bold = (style?.fontWeight?.value ?? 400) >= 700;
+              // An icon is one glyph from a private-use code point: a
+              // graphic, which WCAG 1.4.11 holds to 3:1, not the 4.5:1 of text.
+              final icon = isIconGlyph(text);
+              final large = icon || isLarge(size, bold);
+              final ratio = contrastRatio(pair.$1, pair.$2);
+              if (ratio < (large ? minContrastLarge : minContrast)) {
+                final shown = text.length > 40
+                    ? '${text.substring(0, 40)}…'
+                    : text;
+                final problem =
+                    'contrast ${ratio.toStringAsFixed(2)}:1 '
+                    '(${_hex(pair.$2)} on ${_hex(pair.$1)}), needs '
+                    '${large ? '3' : '4.5'}:1 for '
+                    '${icon
+                        ? 'an icon'
+                        : large
+                        ? 'large text'
+                        : 'body text'} (${size.toStringAsFixed(0)} px'
+                    '${bold ? ' bold' : ''}). '
+                    '${_sourceOf(element) ?? ''}';
+                final seen = issues[problem];
+                issues[problem] = (seen?.$1 ?? '"$shown"', (seen?.$2 ?? 0) + 1);
+              }
             }
           }
         }
       }
-      element.debugVisitOnstageChildren(visit);
+      element.visitOnstageChildren(visit);
     }
 
-    WidgetsBinding.instance.rootElement?.debugVisitOnstageChildren(visit);
+    WidgetsBinding.instance.rootElement?.visitOnstageChildren(visit);
     return (
       issues: [
         for (final MapEntry(key: problem, value: (text, count))
@@ -344,7 +386,10 @@ class AccessibilityAuditor {
         if (ro is RenderBox && ro.attached && ro.hasSize) {
           final box = ro.localToGlobal(Offset.zero) & ro.size;
           final rtl =
-              (widget.textDirection ?? Directionality.maybeOf(element)) ==
+              (widget.textDirection ??
+                  element
+                      .getInheritedWidgetOfExactType<Directionality>()
+                      ?.textDirection) ==
               TextDirection.rtl;
           final location = widget.location;
           final start =
@@ -364,10 +409,10 @@ class AccessibilityAuditor {
           );
         }
       }
-      element.debugVisitOnstageChildren(visit);
+      element.visitOnstageChildren(visit);
     }
 
-    WidgetsBinding.instance.rootElement?.debugVisitOnstageChildren(visit);
+    WidgetsBinding.instance.rootElement?.visitOnstageChildren(visit);
     return corners;
   }
 
@@ -393,35 +438,50 @@ class AccessibilityAuditor {
 
   static String? _sourceOf(Element element) {
     if (!SourceLocator.available) return null;
-    final source = SourceLocator.describe(element)['source'] as Map?;
-    return source == null ? null : 'Code: ${source['type']} ${source['loc']}.';
+    final source = SourceLocator.nearestAppSource(element);
+    return source == null ? null : 'Code: ${source.type} ${source.loc}.';
   }
 
   static String _hex(int argb) =>
       '#${(argb & 0xffffff).toRadixString(16).padLeft(6, '0')}';
 
   /// The whole screen as RGBA at 1 pixel per logical pixel.
-  static Future<ScreenPixels?> _screenPixels() async {
-    AiOverlayManager.clearNow();
+  static Future<ScreenPixels?> _screenPixels({
+    Future<void> Function(ui.Image image)? onCapturedImage,
+  }) async {
+    final hadOverlay = AiOverlayManager.clearNow();
+    if (hadOverlay) {
+      // Flush one frame so cleared AI ripple controllers dispose before
+      // checking transientCallbackCount.
+      await ScreenCapture.settle();
+    }
     // Colors mid-animation are neither theme's (a theme switch fades for
     // 200 ms): let animations finish, but not a spinner that never does.
-    final deadline = DateTime.now().add(const Duration(seconds: 1));
-    while (SchedulerBinding.instance.transientCallbackCount > 0 &&
-        DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 16));
+    if (SchedulerBinding.instance.transientCallbackCount > 0) {
+      final deadline = DateTime.now().add(const Duration(seconds: 1));
+      while (SchedulerBinding.instance.transientCallbackCount > 0 &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 16));
+      }
     }
     try {
       final image = await ScreenCapture.image();
       if (image == null) return null;
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      image.dispose();
-      if (data == null) return null;
-      return ScreenPixels(
-        data.buffer.asUint8List(),
-        image.width,
-        image.height,
-        Offset.zero,
-      );
+      try {
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        if (onCapturedImage != null) {
+          await onCapturedImage(image);
+        }
+        if (data == null) return null;
+        return ScreenPixels(
+          data.buffer.asUint8List(),
+          image.width,
+          image.height,
+          Offset.zero,
+        );
+      } finally {
+        image.dispose();
+      }
     } catch (_) {
       return null;
     }
@@ -458,23 +518,40 @@ class AccessibilityAuditor {
       }
     }
     if (textColor != null) {
-      final behind = counts.entries.where(
-        (e) => contrastRatio(e.key, textColor) > 1.1,
-      );
-      if (behind.isEmpty) return null;
-      final background = behind
-          .reduce((a, b) => a.value >= b.value ? a : b)
-          .key;
+      final textLum = _luminance(textColor);
+      int? background;
+      var bestCount = -1;
+      for (final MapEntry(:key, :value) in counts.entries) {
+        if (value <= bestCount) continue;
+        final l = _luminance(key);
+        final ratio = l >= textLum
+            ? (l + 0.05) / (textLum + 0.05)
+            : (textLum + 0.05) / (l + 0.05);
+        if (ratio > 1.1) {
+          bestCount = value;
+          background = key;
+        }
+      }
+      if (background == null) return null;
       return (background, 0xff000000 | textColor);
     }
     if (counts.length < 2) return null;
-    final background = counts.entries
-        .reduce((a, b) => a.value >= b.value ? a : b)
-        .key;
+    var background = 0;
+    var maxCount = -1;
+    for (final MapEntry(:key, :value) in counts.entries) {
+      if (value > maxCount) {
+        maxCount = value;
+        background = key;
+      }
+    }
+    final bgLum = _luminance(background);
     var foreground = background;
     var best = 1.0;
     for (final c in counts.keys) {
-      final ratio = contrastRatio(background, c);
+      final l = _luminance(c);
+      final ratio = l >= bgLum
+          ? (l + 0.05) / (bgLum + 0.05)
+          : (bgLum + 0.05) / (l + 0.05);
       if (ratio > best) {
         best = ratio;
         foreground = c;
@@ -487,21 +564,20 @@ class AccessibilityAuditor {
   static double contrastRatio(int a, int b) {
     final la = _luminance(a);
     final lb = _luminance(b);
-    return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+    return la >= lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
   }
 
-  static double _luminance(int argb) {
-    double channel(int v) {
-      final c = v / 255;
-      return c <= 0.04045
-          ? c / 12.92
-          : math.pow((c + 0.055) / 1.055, 2.4).toDouble();
-    }
+  static final Float64List _srgbLut = Float64List.fromList([
+    for (var v = 0; v < 256; v++)
+      v / 255 <= 0.04045
+          ? (v / 255) / 12.92
+          : math.pow(((v / 255) + 0.055) / 1.055, 2.4).toDouble(),
+  ]);
 
-    return 0.2126 * channel((argb >> 16) & 0xff) +
-        0.7152 * channel((argb >> 8) & 0xff) +
-        0.0722 * channel(argb & 0xff);
-  }
+  static double _luminance(int argb) =>
+      0.2126 * _srgbLut[(argb >> 16) & 0xff] +
+      0.7152 * _srgbLut[(argb >> 8) & 0xff] +
+      0.0722 * _srgbLut[argb & 0xff];
 
   /// Places where the reading order moves clearly back up the screen: the
   /// next control ends above where the previous one starts.

@@ -26,10 +26,10 @@ bool _field(Element element) {
       editors++;
       return;
     }
-    child.debugVisitOnstageChildren(visit);
+    child.visitOnstageChildren(visit);
   }
 
-  element.debugVisitOnstageChildren(visit);
+  element.visitOnstageChildren(visit);
   return visited <= 256 && editors == 1;
 }
 
@@ -103,7 +103,7 @@ _Json _primaryAction(
     };
   }
   if (fullyClipped) {
-    final view = element.findAncestorWidgetOfExactType<View>()?.view;
+    final view = HitTestUtils.viewOfRenderObject(element.renderObject);
     final top = SoftKeyboard.top(view);
     return {
       'passed': false,
@@ -121,9 +121,7 @@ _Json _primaryAction(
       target.height + 0.5 < bounds.height || target.width + 0.5 < bounds.width;
   var context = '';
   if (clipped) {
-    final view =
-        element.findAncestorWidgetOfExactType<View>()?.view ??
-        WidgetsBinding.instance.platformDispatcher.implicitView;
+    final view = HitTestUtils.viewOfRenderObject(element.renderObject);
     final top = SoftKeyboard.top(view);
     final cut =
         top != null && bounds.bottom > top && (target.bottom - top).abs() < 0.5;
@@ -153,30 +151,105 @@ _Json _primaryAction(
   };
 }
 
+/// The characters `\s` matches in a RegExp.
+bool _isWhitespaceUnit(int cu) =>
+    cu == 0x20 ||
+    (cu >= 0x09 && cu <= 0x0D) ||
+    cu == 0xA0 ||
+    (cu >= 0x1680 &&
+        (cu == 0x1680 ||
+            (cu >= 0x2000 && cu <= 0x200A) ||
+            cu == 0x2028 ||
+            cu == 0x2029 ||
+            cu == 0x202F ||
+            cu == 0x205F ||
+            cu == 0x3000 ||
+            cu == 0xFEFF));
+
 // Text can fill a stretched Column while the glyphs are aligned differently.
 // Use selection geometry for each line. Never put the text in the result.
 List<Rect> _lines(Element element) {
   final paragraph = element.renderObject as RenderParagraph;
   final text = (paragraph.text as TextSpan).text!;
   if (text.length > 2048) return [];
+  // Count non-whitespace runs and locate trimmed bounds in one O(N) scan
+  // without allocating RegExpMatches.
+  var runs = 0;
+  var inWord = false;
+  var firstNonWs = -1;
+  var lastNonWs = -1;
+  for (var i = 0; i < text.length; i++) {
+    final ws = _isWhitespaceUnit(text.codeUnitAt(i));
+    if (!ws) {
+      if (firstNonWs < 0) firstNonWs = i;
+      lastNonWs = i + 1;
+      if (!inWord) {
+        if (++runs > 192) return [];
+        inWord = true;
+      }
+    } else {
+      inWord = false;
+    }
+  }
+  if (runs == 0) return [];
   final transform = paragraph.getTransformTo(null);
   final lines = <Rect>[];
-  // A full selection includes the invisible space at a soft wrap. That
-  // moves the measured center by half a space even with TextAlign.center.
-  var runs = 0;
-  for (final run in RegExp(r'\S+').allMatches(text)) {
-    if (++runs > 192) return [];
-    for (final box in paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: run.start, extentOffset: run.end),
-    )) {
-      final rect = MatrixUtils.transformRect(transform, box.toRect());
-      if (!rect.isFinite || rect.isEmpty) continue;
-      // Bidi runs on the same line may have separate boxes.
-      if (lines.isNotEmpty &&
-          (rect.center.dy - lines.last.center.dy).abs() < 1) {
-        lines.last = lines.last.expandToInclude(rect);
-      } else {
-        lines.add(rect);
+
+  // Fast path: fetch trimmed selection once; for single-line text (the common
+  // case), there is no soft-wrap trailing space, so 1 native call suffices.
+  final fullBoxes = paragraph.getBoxesForSelection(
+    TextSelection(baseOffset: firstNonWs, extentOffset: lastNonWs),
+  );
+  if (fullBoxes.isEmpty) return lines;
+  double? singleLineY;
+  var multiLine = false;
+  Rect? singleLocal;
+  for (final box in fullBoxes) {
+    final r = box.toRect();
+    if (!r.isFinite || r.isEmpty) continue;
+    final cy = r.center.dy;
+    if (singleLineY == null) {
+      singleLineY = cy;
+      singleLocal = r;
+    } else if ((cy - singleLineY).abs() < 1) {
+      singleLocal = singleLocal!.expandToInclude(r);
+    } else {
+      multiLine = true;
+      break;
+    }
+  }
+  if (!multiLine) {
+    if (singleLocal != null) {
+      final rect = MatrixUtils.transformRect(transform, singleLocal);
+      if (rect.isFinite && !rect.isEmpty) lines.add(rect);
+    }
+    return lines;
+  }
+
+  // Multi-line text: exclude invisible trailing spaces at soft wraps by
+  // querying each non-whitespace word run (zero RegExp allocations).
+  var i = firstNonWs;
+  while (i < lastNonWs) {
+    while (i < lastNonWs && _isWhitespaceUnit(text.codeUnitAt(i))) {
+      i++;
+    }
+    final wordStart = i;
+    while (i < lastNonWs && !_isWhitespaceUnit(text.codeUnitAt(i))) {
+      i++;
+    }
+    if (i > wordStart) {
+      for (final box in paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: wordStart, extentOffset: i),
+      )) {
+        final rect = MatrixUtils.transformRect(transform, box.toRect());
+        if (!rect.isFinite || rect.isEmpty) continue;
+        // Bidi runs on the same line may have separate boxes.
+        if (lines.isNotEmpty &&
+            (rect.center.dy - lines.last.center.dy).abs() < 1) {
+          lines.last = lines.last.expandToInclude(rect);
+        } else {
+          lines.add(rect);
+        }
       }
     }
   }

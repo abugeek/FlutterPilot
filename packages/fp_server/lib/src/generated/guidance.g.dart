@@ -12,7 +12,7 @@ FlutterPilot drives a running Flutter app in debug or profile mode.
 - When the steps are known, send them in one call: fill_form, execute_action_chain, tap_widget(waitFor: ...).
 - Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.
 - For UI work, match the brief and app theme. Inspect a related screen with audit_screen_health(designQuality: true, preview: true). Use hot_reload(review: true) or execute_action_chain(steps: [...], review: true) for visual feedback. Check hierarchy, spacing and usability at narrow widths and large type. Fix and retest before handoff.
-- Keep the app running. After Dart edits use hot_reload, then check errors. hot_reload(restart: true) resets state and reruns main(). Use launch_app(relaunch: true) for pubspec.yaml, assets or native changes.''';
+- Keep the app running. After Dart edits use hot_reload, then check errors; after the last one, look at the changed screen before you say it is done. hot_reload(restart: true) resets state and reruns main(). Use launch_app(relaunch: true) for pubspec.yaml, assets or native changes.''';
 
 /// The body of the `flutterpilot_guide` prompt, from guidance/guide.md.
 const guidePrompt = '''

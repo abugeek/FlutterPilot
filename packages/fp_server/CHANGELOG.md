@@ -1,5 +1,26 @@
 ## Unreleased
 
+- A web app started with `launch_app` or `fp dev -d chrome` goes on drawing
+  while another window covers the browser; taps took 1.4 s and showed nothing.
+- A wait that times out (`wait_for`, `tap_widget(waitFor:)`) answers with what
+  is on screen instead. A long `wait_for` ends 4 s after the app throws.
+- `hot_reload` names edited files that draw nothing on the current screen, so
+  "0 new errors" is not taken for a check of them.
+- A reload broken by a rename names the callers in files that were not edited.
+- Accept `timeout_ms` for `timeoutMs` and the like, and `text` for `key` in
+  `wait_for` and `scroll_into_view`, instead of refusing the call.
+- An error thrown after an action's response (a timer, a failed request) is
+  mentioned on the next response of any tool.
+- `profile_action` reads the VM's compact CPU samples: about 0.15 s on top of
+  the action, was 1 s in a small app and more in a large one.
+- The first call after the server starts waits up to 3 s for the app instead
+  of answering "still connecting".
+- A secret printed on the line after its name (`password:`) is masked in logs.
+- Compile errors from the analyzer have paths relative to the app on Windows.
+- A hot restart from the terminal or the IDE no longer leaves actions failing
+  with "Sentinel kind: Collected" until another tool is called.
+- An uncaught error in the app's SDK comes back as its message and first own
+  frames, not a whole stack (up to 144 KB).
 - Add the `build_feature` prompt and opt-in `review` on `hot_reload` and
   `execute_action_chain`. Return a screenshot, layout and design findings
   and recent frame timings. SDK reloads now check settlement and new errors.

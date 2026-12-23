@@ -28,15 +28,14 @@ String? protocolNote(int app, {int server = sdkProtocol}) {
   if (app > server) {
     return "The app's fp_sdk is newer than this server (protocol "
         '$app, server $server): the server may not know what the SDK '
-        'offers. Rebuild the server ("flutterpilot mcp install") and '
+        'offers. Update it ("fp upgrade" in the app folder) and '
         'restart the MCP client.';
   }
   final missing = [for (var v = app + 1; v <= server; v++) ?protocolAdds[v]];
   return "The app's fp_sdk is older than this server (protocol "
       '$app, server $server)'
       '${missing.isEmpty ? '' : ', so it lacks: ${missing.join('; ')}'}. '
-      'Update the fp_sdk (and plugin) versions or git ref in the '
-      "app's pubspec.yaml, then launch_app(relaunch: true).";
+      'Run "fp upgrade" in the app folder, then launch_app(relaunch: true).';
 }
 
 Map<String, String> waitLabels(Object? labels, int? version) {

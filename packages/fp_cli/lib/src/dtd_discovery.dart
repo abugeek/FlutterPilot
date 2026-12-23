@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'dart_sdk.dart';
+
 /// A running Flutter app the Dart Tooling Daemon (DTD) knows: `flutter
 /// run`, the IDEs and the official Dart MCP server's
 /// `launch_app` all register their apps with one, so apps started without
@@ -129,10 +131,13 @@ class DtdDiscovery {
     if (_cached != null && now.difference(_cachedAt) < cacheFor) {
       return _cached!;
     }
+    final instances = parseInstances(await _listInstances(timeout));
+    final lists = await Future.wait([
+      for (final instance in instances) _vmServices(instance.wsUri, timeout),
+    ]);
     final found = <DtdApp>[];
-    for (final instance in parseInstances(await _listInstances(timeout))) {
-      final services = await _vmServices(instance.wsUri, timeout);
-      for (final s in services) {
+    for (final (i, instance) in instances.indexed) {
+      for (final s in lists[i]) {
         final app = appFrom(s, instance.workspaceRoot, instance.started);
         if (app != null) found.add(app);
       }
@@ -189,26 +194,9 @@ class DtdDiscovery {
     );
   }
 
-  /// A compiled server has no Dart of its own: the one it runs on under
-  /// `dart run`, else Flutter's, else `dart` on PATH.
-  static String get _dart {
-    final self = Platform.resolvedExecutable;
-    if (p.basenameWithoutExtension(self) == 'dart') return self;
-    final flutter = Platform.environment['FLUTTER_ROOT'];
-    if (flutter != null) {
-      final dart = p.join(
-        flutter,
-        'bin',
-        Platform.isWindows ? 'dart.bat' : 'dart',
-      );
-      if (File(dart).existsSync()) return dart;
-    }
-    return 'dart';
-  }
-
   static Future<String> _listInstances(Duration timeout) async {
     try {
-      final r = await Process.run(_dart, [
+      final r = await Process.run(dartExecutable, [
         'tooling-daemon',
         '--list',
         '--machine',

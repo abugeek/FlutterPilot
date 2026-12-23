@@ -46,6 +46,7 @@ class ConnectivityPilotInspector {
   /// ConnectivityPilotInspector.register();
   /// ```
   static void register() {
+    if (kReleaseMode) return; // nothing can ask for it there
     FlutterPilot.registerCapability(
       'connectivity',
       version: '1',

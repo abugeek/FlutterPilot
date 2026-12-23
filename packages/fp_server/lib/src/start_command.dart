@@ -68,7 +68,14 @@ StartCommand startCommandFor(
     workingDirectory: workingDirectory ?? Directory.current.path,
     exists: exists ?? _fileExists,
   );
-  final executable = resolved ?? command.first;
+  var executable = resolved ?? command.first;
+  // Flutter's dart.bat takes 0.4 s to get to the dart.exe it starts.
+  if (executable.toLowerCase().endsWith(r'\bin\dart.bat')) {
+    final direct =
+        '${executable.substring(0, executable.length - 8)}'
+        r'cache\dart-sdk\bin\dart.exe';
+    if ((exists ?? _fileExists)(direct)) executable = direct;
+  }
   return StartCommand(
     executable,
     arguments,

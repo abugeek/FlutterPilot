@@ -25,6 +25,7 @@ class HivePilotInspector {
 
   /// Registers an opened Hive (or Hive CE) [box] for inspection.
   static void registerBox(Object box) {
+    if (kReleaseMode) return; // nothing can ask for it there
     final dynamic b = box;
     final String name;
     try {

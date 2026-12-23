@@ -16,6 +16,35 @@ class Redaction {
     caseSensitive: false,
   );
 
+  /// Short names that are secrets only as a word of their own: `pin`,
+  /// `user_pin`, `cardCvv`, not "spin" or "pinned".
+  static final _shortName = RegExp(
+    r'(^|[._-])(pin|otp|cvv2?|cvc|PIN|OTP|CVV2?|CVC)([._-]?[Cc]ode)?$|'
+    r'[a-z0-9](Pin|Otp|OTP|Cvv|CVV|Cvc|CVC)(Code)?$',
+  );
+
+  /// Whether the value called [name] must not be shown.
+  static bool isSecret(String name) =>
+      sensitiveName.hasMatch(name) || _shortName.hasMatch(name);
+
+  static final _opens = RegExp(r'''([A-Za-z0-9_.-]+)["']?\s*[:=]\s*$''');
+  static final _oneWord = RegExp(r'^((?:flutter:)?\s*)\S+\s*$');
+
+  /// Whether [line] ends in a secret's name, its value left to the next line.
+  static bool opensSecret(String line) {
+    final name = _opens.firstMatch(line)?[1];
+    return name != null && isSecret(name);
+  }
+
+  /// [text] for a log printed line by line: a lone word after a line that
+  /// [opensSecret] is that secret.
+  static String line(String line, {String? previous}) {
+    final value = previous != null && opensSecret(previous)
+        ? _oneWord.firstMatch(line)
+        : null;
+    return value == null ? text(line) : '${value[1]}$mask';
+  }
+
   static final _pair = RegExp(
     // Not `https://`: a scheme is not a name.
     r'''(["']?)([A-Za-z0-9_.-]*?)\1(\s*[:=]\s*)(?!//)(["']?)([^\s&,;"'}\])]+)''',
@@ -31,15 +60,48 @@ class Redaction {
   /// [text] with credential values masked: `Bearer <token>`, JWTs, and the
   /// value of every `name=value` / `name: value` whose name looks secret
   /// (query strings included).
-  static String text(String text) => text
-      .replaceAllMapped(_scheme, (m) => '${m[1]} $mask')
-      .replaceAllMapped(_jwt, (_) => mask)
-      .replaceAllMapped(_pair, (m) {
+  static String text(String text) {
+    if (text.isEmpty) return text;
+    var out = text;
+    // "Basic", one whitespace of any kind (a newline too) and 6 characters.
+    if (out.length >= 12) {
+      out = out.replaceAllMapped(_scheme, (m) => '${m[1]} $mask');
+    }
+    if (out.contains('eyJ')) {
+      out = out.replaceAllMapped(_jwt, (_) => mask);
+    }
+    if (out.contains(':') || out.contains('=')) {
+      out = out.replaceAllMapped(_pair, (m) {
         final name = m[2]!;
-        if (name.isEmpty || !sensitiveName.hasMatch(name)) return m[0]!;
+        if (name.isEmpty || !isSecret(name)) {
+          // `Error: /login?token=…`: the value holds a pair of its own.
+          final all = m[0]!, value = m[5]!;
+          return value.contains(':') || value.contains('=')
+              ? '${all.substring(0, all.length - value.length)}'
+                    '${Redaction.text(value)}'
+              : all;
+        }
         return '${m[1]}$name${m[1]}${m[3]}${m[4]}$mask';
       });
+    }
+    return out;
+  }
 }
+
+final _sqlLineComment = RegExp(r'--[^\n]*');
+final _sqlBlockComment = RegExp(r'/\*.*?\*/', dotAll: true);
+final _sqlSingleQuoted = RegExp(r"'(?:[^']|'')*'");
+final _sqlDoubleQuoted = RegExp(r'"(?:[^"]|"")*"');
+final _sqlBacktickQuoted = RegExp(r'`[^`]*`');
+final _sqlBracketQuoted = RegExp(r'\[[^\]]*\]');
+final _sqlWhitespace = RegExp(r'\s+');
+final _sqlPragmaName = RegExp(r'^PRAGMA (?:\w+\.)?(\w+)');
+final _sqlReadStart = RegExp(r'^(SELECT|WITH|EXPLAIN|VALUES)\b');
+final _sqlWriteKeyword = RegExp(
+  r'\b(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|ATTACH|DETACH|VACUUM|'
+  r'REINDEX|ANALYZE|SAVEPOINT|RELEASE|BEGIN|COMMIT|ROLLBACK|INTO)\b|'
+  r'\bREPLACE\b(?!\s*\()',
+);
 
 /// Read-only SQL for `exec_sql_query`: a statement that reads, and PRAGMAs
 /// that only report. A prefix check is not enough: `WITH x AS (SELECT 1)
@@ -47,33 +109,27 @@ class Redaction {
 /// `PRAGMA user_version=5` write.
 bool isReadOnlySqlStatement(String sql) {
   var s = sql
-      .replaceAll(RegExp(r'--[^\n]*'), ' ')
-      .replaceAll(RegExp(r'/\*.*?\*/', dotAll: true), ' ')
+      .replaceAll(_sqlLineComment, ' ')
+      .replaceAll(_sqlBlockComment, ' ')
       // String literals and quoted names may say anything.
-      .replaceAll(RegExp(r"'(?:[^']|'')*'"), "''")
-      .replaceAll(RegExp(r'"(?:[^"]|"")*"'), '""')
-      .replaceAll(RegExp(r'`[^`]*`'), '""')
-      .replaceAll(RegExp(r'\[[^\]]*\]'), '""')
+      .replaceAll(_sqlSingleQuoted, "''")
+      .replaceAll(_sqlDoubleQuoted, '""')
+      .replaceAll(_sqlBacktickQuoted, '""')
+      .replaceAll(_sqlBracketQuoted, '""')
       .trim();
   if (s.endsWith(';')) s = s.substring(0, s.length - 1).trim();
   if (s.isEmpty || s.contains(';')) return false;
-  final upper = s.toUpperCase().replaceAll(RegExp(r'\s+'), ' ');
+  final upper = s.toUpperCase().replaceAll(_sqlWhitespace, ' ');
   if (upper.startsWith('PRAGMA ')) {
     if (upper.contains('=')) return false;
-    final name = RegExp(
-      r'^PRAGMA (?:\w+\.)?(\w+)',
-    ).firstMatch(upper)?.group(1)?.toLowerCase();
+    final name = _sqlPragmaName.firstMatch(upper)?.group(1)?.toLowerCase();
     return name != null && _readPragmas.contains(name);
   }
-  if (!RegExp(r'^(SELECT|WITH|EXPLAIN|VALUES)\b').hasMatch(upper)) {
+  if (!_sqlReadStart.hasMatch(upper)) {
     return false;
   }
   // No writing statement anywhere (REPLACE( is the string function).
-  return !RegExp(
-    r'\b(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|ATTACH|DETACH|VACUUM|'
-    r'REINDEX|ANALYZE|SAVEPOINT|RELEASE|BEGIN|COMMIT|ROLLBACK|INTO)\b|'
-    r'\bREPLACE\b(?!\s*\()',
-  ).hasMatch(upper);
+  return !_sqlWriteKeyword.hasMatch(upper);
 }
 
 /// PRAGMAs that only report (in their no-argument or `(table)` form).

@@ -125,6 +125,35 @@ class CodeFreshness {
       : '${files.take(3).join(', ')}, +${files.length - 3}';
 }
 
+final _buildsWidgets = RegExp(r'\bWidget\s+build\w*\s*\(');
+
+/// The [files] whose own code draws widgets, relative to [root]: the ones a
+/// look at the screen can tell something about.
+List<String> widgetFilesIn(Iterable<String> files, String root) {
+  final prefix = '${root.replaceAll(r'\', '/')}/';
+  return [
+    for (final path in files)
+      if (_draws(path))
+        path
+            .replaceAll(r'\', '/')
+            .replaceFirst(RegExp('^${RegExp.escape(prefix)}'), ''),
+  ];
+}
+
+bool _draws(String path) {
+  try {
+    return _buildsWidgets.hasMatch(File(path).readAsStringSync());
+  } on FileSystemException {
+    return false;
+  }
+}
+
+/// What a reload that found nothing wrong did not look at.
+String notOnScreenNote(List<String> files) => files.isEmpty
+    ? ''
+    : ' Not checked, as nothing from ${files.length == 1 ? 'it' : 'them'} is '
+          'on this screen: ${CodeFreshness._list(files)}.';
+
 /// Compares [root] with a running app: Dart files newer than [codeLoaded]
 /// (the last reload, restart or launch) and [relaunchFiles] newer than
 /// [appStarted].
@@ -147,8 +176,9 @@ CodeFreshness codeFreshness(
   final relaunch = <String>[];
   for (final name in relaunchFiles) {
     try {
-      final file = File('$root/$name');
-      if (file.existsSync() && file.lastModifiedSync().isAfter(builtBy)) {
+      final stat = FileStat.statSync('$root/$name');
+      if (stat.type == FileSystemEntityType.file &&
+          stat.modified.isAfter(builtBy)) {
         relaunch.add(name);
       }
     } catch (_) {}

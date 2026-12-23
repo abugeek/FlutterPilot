@@ -207,14 +207,15 @@ extension _AgentSession on _FlutterPilotServerBase {
           'switch_device',
         }.contains(name);
     final verifies = name == 'verify_feature';
-    final writing = _needsWriter(name, args);
+    final writing =
+        _needsWriter(name, args) && !(reloadOnly && name == 'hot_reload');
     final evidence =
         _verification != null &&
         (Verification.actions.contains(name) ||
             Verification.checks.contains(name));
     final exclusive = writing || evidence || name == 'run_on_devices';
     final verifying = (verifies || _verification != null) && exclusive;
-    if (observer && writing) return _sessionError(_readOnly);
+    if ((observer || reloadOnly) && writing) return _sessionError(_readOnly);
     if (launching && _verification != null) {
       return _sessionError(
         'Finish verification before launching a different app.',

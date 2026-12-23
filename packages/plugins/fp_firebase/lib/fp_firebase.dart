@@ -32,6 +32,7 @@ class FirebasePilotInspector {
 
   /// Registers the Firebase services the app uses with FlutterPilot.
   static void register({FirebaseAuth? auth, FirebaseFirestore? firestore}) {
+    if (kReleaseMode) return; // nothing can ask for it there
     FlutterPilot.registerCapability(
       'firebase',
       version: '2',

@@ -46,6 +46,7 @@ class SupabasePilotInspector {
   /// SupabasePilotInspector.register(Supabase.instance.client);
   /// ```
   static void register(SupabaseClient client) {
+    if (kReleaseMode) return; // nothing can ask for it there
     FlutterPilot.registerCapability(
       'supabase',
       version: '1',

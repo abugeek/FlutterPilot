@@ -5,9 +5,11 @@ import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
+import '../dart_sdk.dart';
+import '../app_wiring.dart';
+import '../install_source.dart';
+import '../start_command.dart';
 import '../version.dart';
-
-const _repoUrl = 'https://github.com/abugeek/FlutterPilot.git';
 
 /// App dependency -> (FlutterPilot plugin, wiring line the user must add).
 /// Shared by `init` (adds the plugin) and `doctor` (checks it is wired).
@@ -120,6 +122,26 @@ Map<String, String> pluginConflicts(Map pubspec) {
   return conflicts;
 }
 
+/// Whether an edit of the app's main file brought compile errors.
+typedef MainCheck =
+    Future<bool> Function(
+      String project,
+      File main,
+      String original,
+      String edited,
+    );
+
+/// `register()` lists the Dio tools; only requests through a hooked `Dio` show
+/// up in them, and which ones to hook is the app's to say.
+const dioHook =
+    'dio.interceptors.add(DioPilotInterceptor());  // on every Dio you '
+    'create, or its requests are not seen';
+
+/// Whether [sources] register the Dio plugin but hook it into no `Dio`.
+bool dioUnhooked(String sources) =>
+    sources.contains('DioPilotInterceptor') &&
+    !RegExp(r'DioPilotInterceptor\s*\(').hasMatch(sources);
+
 /// The class a plugin's wiring line uses (`DioPilotInterceptor`): once it
 /// appears in the app's code, the plugin is wired.
 String? wiringSymbol(String wiring) =>
@@ -151,9 +173,21 @@ class InitCommand extends Command<void> {
 
   @override
   final String description =
-      'Initializes FlutterPilot SDK and detected plugins in the current Flutter app.';
+      'Adds the FlutterPilot SDK and the plugins for the packages this Flutter '
+      'app uses, and wires what it can. "setup" does this and connects your '
+      'AI client.';
 
-  InitCommand() {
+  /// [guided]: run by `setup`, which says what comes next itself.
+  InitCommand({
+    this.guided = false,
+    FlutterRunner? flutter,
+    Future<CliInstall> Function()? install,
+    Future<Set<String>?> Function(Iterable<String>)? missing,
+    MainCheck? breaks,
+  }) : _flutter = flutter ?? runFlutter,
+       _install = install ?? CliInstall.detect,
+       _missing = missing ?? missingOnPubDev,
+       _breaks = breaks ?? _breaksMain {
     argParser
       ..addOption(
         'project-root',
@@ -177,11 +211,25 @@ class InitCommand extends Command<void> {
         allowed: ['auto', 'hosted', 'git'],
         defaultsTo: 'auto',
         help:
-            'Where the packages come from. auto: pub.dev once FlutterPilot '
-            'is published there (this release, ^$flutterpilotVersion), else '
-            'git. --ref implies git, --local a path.',
+            'Where the packages come from. auto: what the app uses already, '
+            'else pub.dev (^$flutterpilotVersion), or git when this CLI came '
+            'from git or pub.dev lacks a package. --ref implies git, --local '
+            'a path.',
+      )
+      ..addFlag(
+        'pub',
+        defaultsTo: true,
+        help:
+            'Run "flutter pub get". A plugin that cannot be resolved is left '
+            'out; if the SDK itself cannot, nothing is changed.',
       );
   }
+
+  final bool guided;
+  final FlutterRunner _flutter;
+  final Future<CliInstall> Function() _install;
+  final Future<Set<String>?> Function(Iterable<String>) _missing;
+  final MainCheck _breaks;
 
   @override
   Future<void> run() async {
@@ -206,41 +254,6 @@ class InitCommand extends Command<void> {
       );
     }
 
-    final hosted =
-        local == null &&
-        switch (argResults?['source'] as String? ?? 'auto') {
-          'hosted' => true,
-          'git' => false,
-          _ => !(argResults?.wasParsed('ref') ?? false) && await onPubDev(),
-        };
-    stdout.writeln(
-      local != null
-          ? '📦 Using the FlutterPilot checkout at $local.'
-          : hosted
-          ? '📦 Using pub.dev (FlutterPilot ^$flutterpilotVersion).'
-          : '📦 Using git ($ref): FlutterPilot is not on pub.dev yet '
-                '(--source hosted to force it).',
-    );
-
-    // A local checkout, this release from pub.dev, or git.
-    Object source(String package) {
-      final subdir = package == 'fp_sdk'
-          ? 'packages/$package'
-          : 'packages/plugins/$package';
-      if (local != null) {
-        return {
-          'path': InitCommand.relativePosix(
-            p.absolute(local, subdir),
-            from: p.absolute(rootPath),
-          ),
-        };
-      }
-      if (hosted) return '^$flutterpilotVersion';
-      return {
-        'git': {'url': _repoUrl, 'path': subdir, 'ref': ref},
-      };
-    }
-
     final pubspecContent = await pubspecFile.readAsString();
     final yaml = loadYaml(pubspecContent) as YamlMap;
     final dependencies = (yaml['dependencies'] as Map?) ?? const {};
@@ -259,21 +272,260 @@ class InitCommand extends Command<void> {
       );
     }
 
+    final from = await _source(
+      rootPath,
+      local: local,
+      ref: argResults?.wasParsed('ref') ?? false ? ref : null,
+      asked: argResults?['source'] as String? ?? 'auto',
+      current: dependencies['fp_sdk'],
+      packages: ['fp_sdk', ...detected.keys],
+    );
+    stdout.writeln('📦 ${from.say}');
     stdout.writeln(
       '📦 Detected: ${detected.isEmpty ? "no supported packages" : detected.keys.join(", ")}',
     );
 
-    // Regular dependencies (not dev_dependencies): lib/main.dart imports them.
-    // FlutterPilot.initialize() is a no-op in release builds.
-    final editor = YamlEditor(pubspecContent);
-    for (final package in ['fp_sdk', ...detected.keys]) {
-      editor.update(['dependencies', package], source(package));
+    // Resolve before touching any code: an app that no longer gets its
+    // packages is a worse first impression than one without a plugin.
+    String wanted() =>
+        _withPackages(pubspecContent, yaml, ['fp_sdk', ...detected.keys], from);
+    if (wanted() == pubspecContent) {
+      stdout.writeln('ℹ️ pubspec.yaml already has FlutterPilot.');
+    } else {
+      await pubspecFile.writeAsString(wanted());
+      stdout.writeln('✅ Updated pubspec.yaml.');
+    }
+    final pub = argResults?['pub'] as bool? ?? true;
+    if (pub) {
+      stdout.writeln('⏳ flutter pub get…');
+      while (true) {
+        final got = await _flutter(rootPath, const ['pub', 'get']);
+        if (got.ok) break;
+        // Offline: no choice of plugins helps.
+        final offline = RegExp(
+          'socket error|Failed host lookup|SocketException|Git error',
+          caseSensitive: false,
+        ).hasMatch(got.output);
+        // Only what this run added: what the app had is not init's to drop.
+        final added = [
+          for (final plugin in detected.keys)
+            if (!dependencies.containsKey(plugin)) plugin,
+        ];
+        if (offline ||
+            added.isEmpty ||
+            got.output.startsWith('Could not run')) {
+          await pubspecFile.writeAsString(pubspecContent);
+          stderr.writeln(
+            '❌ flutter pub get failed, so pubspec.yaml is back as it was and '
+            'nothing else was changed. It said:\n\n'
+            '${_lastLines(got.output, 15)}\n\n'
+            '${offline ? 'Check the connection and run this again.' : 'Fix that and run this again.'}',
+          );
+          exitCode = 1;
+          return;
+        }
+        final blamed = [
+          for (final plugin in added)
+            if (RegExp('\\b$plugin\\b').hasMatch(got.output)) plugin,
+        ];
+        final dropped = blamed.isEmpty ? added : blamed;
+        dropped.forEach(detected.remove);
+        stdout.writeln(
+          '⚠️ Left out ${dropped.join(', ')}: this app cannot resolve '
+          '${dropped.length == 1 ? 'it' : 'them'}. The rest works without. '
+          'pub said:\n   ${_lastLines(got.output, 4).replaceAll('\n', '\n   ')}',
+        );
+        await pubspecFile.writeAsString(wanted());
+      }
+      stdout.writeln('✅ Packages resolved.');
+    }
+
+    final mainFile = File(p.join(rootPath, 'lib', 'main.dart'));
+    final original = mainFile.existsSync() ? mainFile.readAsStringSync() : '';
+    final trackedBefore = original.contains('NavigationTracker');
+    var main = original;
+    var wired = const <String>[];
+    final done = <String>[];
+    if (mainFile.existsSync()) {
+      final initialized = withInitialize(original);
+      if (initialized == null) {
+        stdout.writeln(
+          '⚠️ Could not find main() in lib/main.dart. Add `FlutterPilot.initialize();` at its start manually.',
+        );
+      } else if (initialized == original) {
+        stdout.writeln(
+          'ℹ️ lib/main.dart already calls FlutterPilot.initialize().',
+        );
+      } else {
+        done.add('✅ Added FlutterPilot.initialize() to lib/main.dart.');
+      }
+      main = initialized ?? original;
+      final tracked = withNavigationTracker(main);
+      if (tracked != main) {
+        main = tracked;
+        done.add('✅ Added NavigationTracker() to the navigatorObservers.');
+      }
+      if (initialized != null) {
+        final result = wirePlugins(
+          main,
+          plugins: detected.keys.toSet(),
+          sources: appSources(rootPath),
+          blocPackage: dependencies.containsKey('flutter_bloc')
+              ? 'flutter_bloc'
+              : 'bloc',
+        );
+        main = result.main;
+        wired = result.wired;
+        if (wired.isNotEmpty) {
+          done.add('✅ Wired ${wired.join(', ')} in lib/main.dart.');
+        }
+      }
+      if (main != original) {
+        main = withImports(main, const ['package:fp_sdk/fp_sdk.dart']);
+        await mainFile.writeAsString(main);
+        if (pub && await _breaks(rootPath, mainFile, original, main)) {
+          await mainFile.writeAsString(original);
+          stdout.writeln(
+            '⚠️ The usual lines do not compile in this lib/main.dart, so it is '
+            'back as it was. Add them yourself: FlutterPilot.initialize(); '
+            'first in main(), with import \'package:fp_sdk/fp_sdk.dart\';',
+          );
+          main = original;
+        } else {
+          done.forEach(stdout.writeln);
+        }
+      }
+    }
+
+    for (final line in addMacosNetworkClient(rootPath)) {
+      stdout.writeln(line);
+    }
+
+    // Only the plugins the app doesn't use yet (a re-run lists none).
+    final sources = appSources(rootPath);
+    final unwired = {
+      for (final MapEntry(key: plugin, value: (_, line)) in detected.entries)
+        if (!sources.contains(wiringSymbol(line) ?? line)) plugin: line,
+      if (detected.containsKey('fp_dio') && dioUnhooked(sources))
+        'fp_dio': dioHook,
+    };
+    if (guided) return; // setup ends with what doctor finds
+
+    var step = 0;
+    stdout.writeln('\nNext steps:');
+    if (!pub) stdout.writeln('  ${++step}. flutter pub get');
+    stdout.writeln(
+      '  ${++step}. ${routeTrackingStep(main, trackerAdded: main.contains('NavigationTracker') && !trackedBefore, trackedBefore: trackedBefore, goRouter: detected.containsKey('fp_gorouter'))}',
+    );
+    if (unwired.isNotEmpty) {
+      stdout.writeln(
+        '  ${++step}. Wire each plugin (import package:<plugin>/<plugin>.dart) — they do nothing until you do:',
+      );
+      for (final MapEntry(key: plugin, value: line) in unwired.entries) {
+        stdout.writeln('       $plugin:  $line');
+      }
+    } else if (detected.isNotEmpty) {
+      stdout.writeln(
+        '  ${++step}. Plugins: wired (${detected.keys.join(', ')}).',
+      );
+    }
+    stdout.writeln(
+      '  ${++step}. fp mcp install (connects Claude Code, Cursor, VS Code, '
+      'Codex, Gemini CLI and more), then run the app: the server finds it.',
+    );
+  }
+
+  /// Where the packages come from: [entry] is what the pubspec gets for one.
+  Future<({Object Function(String package) entry, bool hosted, String say})>
+  _source(
+    String rootPath, {
+    required String? local,
+    required String? ref,
+    required String asked,
+    required Object? current,
+    required List<String> packages,
+  }) async {
+    ({Object Function(String) entry, bool hosted, String say}) checkout(
+      String root,
+    ) => (
+      entry: (package) => {
+        'path': relativePosix(
+          p.absolute(root, packageFolder(package)),
+          from: p.absolute(rootPath),
+        ),
+      },
+      hosted: false,
+      say: 'Using the FlutterPilot checkout at $root.',
+    );
+    ({Object Function(String) entry, bool hosted, String say}) git(
+      String url,
+      String ref,
+      String why,
+    ) => (
+      entry: (package) => gitDependency(package, url, ref),
+      hosted: false,
+      say: 'Using git ($ref)$why.',
+    );
+    final hosted = (
+      entry: (String _) => '^$flutterpilotVersion' as Object,
+      hosted: true,
+      say: 'Using pub.dev (FlutterPilot ^$flutterpilotVersion).',
+    );
+
+    if (local != null) return checkout(local);
+    if (asked == 'hosted') return hosted;
+    if (asked == 'auto' && ref == null && current is Map) {
+      // Set up already: a new plugin joins the SDK where that comes from.
+      if (current['path'] case final String path) {
+        return checkout(
+          p.normalize(p.join(p.absolute(rootPath), path, '..', '..')),
+        );
+      }
+      if (current['git'] case final Map from when from['ref'] is String) {
+        return git('${from['url']}', '${from['ref']}', ', as this app does');
+      }
+    }
+    final install = await _install();
+    if (asked == 'git' || ref != null) {
+      return git(install.url, ref ?? install.ref ?? 'main', '');
+    }
+    if (install.origin == CliOrigin.git) {
+      return git(
+        install.url,
+        install.ref ?? 'main',
+        ', where this CLI came from',
+      );
+    }
+    final missing = await _missing(packages);
+    if (missing != null && missing.isEmpty) return hosted;
+    return git(
+      install.url,
+      'main',
+      missing == null
+          ? ': pub.dev did not answer (--source hosted to use it anyway)'
+          : ': pub.dev has no ${missing.join(', ')} for this release',
+    );
+  }
+
+  /// The app's [pubspec] with [packages] coming [from] one place.
+  ///
+  /// Regular dependencies (not dev_dependencies): lib/main.dart imports them.
+  /// FlutterPilot.initialize() is a no-op in release builds.
+  static String _withPackages(
+    String pubspec,
+    YamlMap yaml,
+    List<String> packages,
+    ({Object Function(String package) entry, bool hosted, String say}) from,
+  ) {
+    final editor = YamlEditor(pubspec);
+    for (final package in packages) {
+      editor.update(['dependencies', package], from.entry(package));
     }
     // Plugins depend on hosted fp_sdk; from git or a checkout,
     // force them onto the same source. From pub.dev they already are: drop
     // an override an earlier git init left.
     final overrides = yaml['dependency_overrides'];
-    if (hosted) {
+    if (from.hosted) {
       if (overrides is Map && overrides.containsKey('fp_sdk')) {
         if (overrides.length == 1) {
           editor.remove(['dependency_overrides']);
@@ -281,96 +533,66 @@ class InitCommand extends Command<void> {
           editor.remove(['dependency_overrides', 'fp_sdk']);
         }
       }
-    } else if (detected.isNotEmpty) {
-      if (yaml['dependency_overrides'] == null) {
-        editor.update(['dependency_overrides'], {'fp_sdk': source('fp_sdk')});
-      } else {
-        editor.update(['dependency_overrides', 'fp_sdk'], source('fp_sdk'));
-      }
-    }
-    if (editor.toString() == pubspecContent) {
-      stdout.writeln('ℹ️ pubspec.yaml already has FlutterPilot.');
-    } else {
-      await pubspecFile.writeAsString(editor.toString());
-      stdout.writeln('✅ Updated pubspec.yaml.');
-    }
-
-    final mainFile = File(p.join(rootPath, 'lib', 'main.dart'));
-    var trackerAdded = false;
-    final trackedBefore =
-        mainFile.existsSync() &&
-        mainFile.readAsStringSync().contains('NavigationTracker');
-    if (mainFile.existsSync()) {
-      final content = await mainFile.readAsString();
-      final patched = patchMain(content);
-      if (patched == content) {
-        stdout.writeln(
-          'ℹ️ lib/main.dart already calls FlutterPilot.initialize().',
-        );
-      } else if (patched == null) {
-        stdout.writeln(
-          '⚠️ Could not find main() in lib/main.dart. Add `FlutterPilot.initialize();` at its start manually.',
+    } else if (packages.length > 1) {
+      if (overrides == null) {
+        editor.update(
+          ['dependency_overrides'],
+          {'fp_sdk': from.entry('fp_sdk')},
         );
       } else {
-        await mainFile.writeAsString(patched);
-        stdout.writeln('✅ Added FlutterPilot.initialize() to lib/main.dart.');
+        editor.update(['dependency_overrides', 'fp_sdk'], from.entry('fp_sdk'));
+      }
+    }
+    return editor.toString();
+  }
+
+  /// Whether [edited] has compile errors [original] did not have.
+  static Future<bool> _breaksMain(
+    String project,
+    File main,
+    String original,
+    String edited,
+  ) async {
+    Future<int?> errors() async {
+      try {
+        final flutter = flutterFor(project);
+        final dart = flutter == 'flutter'
+            ? dartExecutable
+            : p.join(
+                p.dirname(flutter),
+                Platform.isWindows ? 'dart.bat' : 'dart',
+              );
+        final result = await runProgram([
+          dart,
+          'analyze',
+          '--format=machine',
+          p.absolute(main.path),
+        ], workingDirectory: project);
+        return RegExp(
+          r'^ERROR\|',
+          multiLine: true,
+        ).allMatches('${result.stdout}${result.stderr}').length;
+      } on ProcessException {
+        return null;
       }
     }
 
-    if (mainFile.existsSync()) {
-      final content = await mainFile.readAsString();
-      final withTracker = addNavigationTracker(content);
-      if (withTracker != content) {
-        await mainFile.writeAsString(withTracker);
-        trackerAdded = true;
-        stdout.writeln(
-          '✅ Added NavigationTracker() to MaterialApp navigatorObservers.',
-        );
-      }
-    }
+    final after = await errors();
+    if (after == null || after == 0) return false;
+    await main.writeAsString(original);
+    final before = await errors();
+    await main.writeAsString(edited);
+    return before != null && after > before;
+  }
 
-    if (mainFile.existsSync()) {
-      final content = await mainFile.readAsString();
-      final withImport = ensureImport(content);
-      if (withImport != content) await mainFile.writeAsString(withImport);
-    }
-
-    for (final line in addMacosNetworkClient(rootPath)) {
-      stdout.writeln(line);
-    }
-
-    stdout.writeln('\nNext steps:');
-    stdout.writeln('  1. flutter pub get');
-    stdout.writeln(
-      routeTrackingStep(
-        mainFile.existsSync() ? mainFile.readAsStringSync() : '',
-        trackerAdded: trackerAdded,
-        trackedBefore: trackedBefore,
-        goRouter: detected.containsKey('fp_gorouter'),
-      ),
-    );
-    // Only the plugins the app doesn't use yet (a re-run lists none).
-    final sources = appSources(rootPath);
-    final unwired = {
-      for (final MapEntry(key: plugin, value: (_, line)) in detected.entries)
-        if (!sources.contains(wiringSymbol(line) ?? line)) plugin: line,
-    };
-    if (unwired.isNotEmpty) {
-      stdout.writeln(
-        '  3. Wire each plugin (import package:<plugin>/<plugin>.dart) — they do nothing until you do:',
-      );
-      for (final MapEntry(key: plugin, value: line) in unwired.entries) {
-        stdout.writeln('       $plugin:  $line');
-      }
-    } else if (detected.isNotEmpty) {
-      stdout.writeln(
-        '  3. Plugins: already wired (${detected.keys.join(', ')}).',
-      );
-    }
-    stdout.writeln(
-      '  ${detected.isEmpty ? 3 : 4}. flutterpilot mcp install (connects Claude Code, '
-      'Cursor, VS Code, Codex, Gemini CLI and more), then flutterpilot dev (runs the app so the server finds it).',
-    );
+  static String _lastLines(String text, int count) {
+    final lines = [
+      for (final line in text.split(RegExp(r'\r?\n')))
+        if (line.trim().isNotEmpty) line.trimRight(),
+    ];
+    return lines
+        .skip(lines.length > count ? lines.length - count : 0)
+        .join('\n');
   }
 
   /// [to] relative to [from], with forward slashes. The path is written into
@@ -381,24 +603,6 @@ class InitCommand extends Command<void> {
   /// the separator is enough.
   static String relativePosix(String to, {required String from}) =>
       p.relative(p.absolute(to), from: p.absolute(from)).replaceAll(r'\', '/');
-
-  /// Whether fp_sdk is published on pub.dev (so `init` can use
-  /// hosted versions). Offline or slow: false, and git is used.
-  static Future<bool> onPubDev() async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
-    try {
-      final req = await client.getUrl(
-        Uri.parse('https://pub.dev/api/packages/fp_sdk'),
-      );
-      final res = await req.close().timeout(const Duration(seconds: 3));
-      await res.drain<void>();
-      return res.statusCode == 200;
-    } catch (_) {
-      return false;
-    } finally {
-      client.close(force: true);
-    }
-  }
 
   /// macOS apps run sandboxed: without `com.apple.security.network.client`
   /// every HTTP request fails with errno = 1. Adds it to both entitlement
@@ -482,93 +686,23 @@ class InitCommand extends Command<void> {
     required bool goRouter,
   }) {
     if (goRouter) {
-      return '  2. Route tracking (go_router): wire fp_gorouter '
-          '(step 3) for full locations like /story/42; until then routes are '
+      return 'Route tracking (go_router): wire fp_gorouter '
+          '(below) for full locations like /story/42; until then routes are '
           "named after the on-screen page's path pattern.";
     }
     if (trackerAdded) {
-      return '  2. Route tracking: added NavigationTracker() to MaterialApp.';
+      return 'Route tracking: added NavigationTracker() to MaterialApp.';
     }
     if (trackedBefore) {
-      return '  2. Route tracking: already wired (NavigationTracker).';
+      return 'Route tracking: already wired (NavigationTracker).';
     }
     if (RegExp(r'App\.router\s*\(').hasMatch(main)) {
-      return "  2. Route tracking: MaterialApp.router can't take "
+      return "Route tracking: MaterialApp.router can't take "
           "NavigationTracker; routes are named after the on-screen page's "
           "name. Your router's FlutterPilot plugin gives full locations.";
     }
-    return '  2. Add `navigatorObservers: [NavigationTracker()]` to your '
+    return 'Add `navigatorObservers: [NavigationTracker()]` to your '
         'MaterialApp (not found in lib/main.dart). Until then routes are '
         "named after the on-screen page's name.";
-  }
-
-  /// Adds `NavigationTracker()` to a plain `MaterialApp(` (not `.router`),
-  /// dropping a leading `const`, which the non-const observer would break.
-  static String addNavigationTracker(String content) {
-    if (content.contains('NavigationTracker')) return content;
-    final app = RegExp(r'(?:const\s+)?MaterialApp\s*\(');
-    final match = app.firstMatch(content);
-    if (match == null) return content;
-    final observers = RegExp(r'navigatorObservers:\s*\[');
-    final obs = observers.firstMatch(content.substring(match.end));
-    if (obs != null) {
-      final at = match.end + obs.end;
-      return content.replaceRange(
-        match.start,
-        at,
-        '${content.substring(match.start, at).replaceFirst(RegExp(r'^const\s+'), '')}NavigationTracker(), ',
-      );
-    }
-    return content.replaceRange(
-      match.start,
-      match.end,
-      'MaterialApp(\n      navigatorObservers: [NavigationTracker()],',
-    );
-  }
-
-  /// Returns [content] with the import and `FlutterPilot.initialize()` added,
-  /// the unchanged [content] if already initialized, or null if no main() found.
-  static String? patchMain(String content) {
-    if (content.contains('FlutterPilot.initialize')) return content;
-    // Reuse the app's own binding call instead of adding a second one.
-    // FlutterPilot goes first: the binding it creates (debug and profile
-    // builds) is what lets mock_platform_channel answer plugin calls.
-    const binding = 'WidgetsFlutterBinding.ensureInitialized();';
-    if (content.contains(binding)) {
-      return content.replaceFirst(
-        binding,
-        'FlutterPilot.initialize();\n  $binding',
-      );
-    }
-    const init =
-        '\n  FlutterPilot.initialize();\n  WidgetsFlutterBinding.ensureInitialized();';
-    final blockMain = RegExp(
-      r'((?:Future<void>|void)\s+main\s*\([^)]*\)\s*(?:async\s*)?\{)',
-    );
-    if (blockMain.hasMatch(content)) {
-      return content.replaceFirstMapped(blockMain, (m) => '${m[1]}$init');
-    }
-    // `void main() => runApp(...);`
-    final arrowMain = RegExp(
-      r'((?:Future<void>|void)\s+main\s*\([^)]*\)\s*(?:async\s*)?)=>\s*([^;]+);',
-    );
-    if (arrowMain.hasMatch(content)) {
-      return content.replaceFirstMapped(
-        arrowMain,
-        (m) => '${m[1]}{$init\n  ${m[2]!.trim()};\n}',
-      );
-    }
-    return null;
-  }
-
-  /// Every injected snippet references the SDK; make sure it's imported.
-  static String ensureImport(String content) {
-    const import = "import 'package:fp_sdk/fp_sdk.dart';";
-    if (content.contains(import)) return content;
-    if (!content.contains('FlutterPilot') &&
-        !content.contains('NavigationTracker')) {
-      return content;
-    }
-    return '$import\n$content';
   }
 }

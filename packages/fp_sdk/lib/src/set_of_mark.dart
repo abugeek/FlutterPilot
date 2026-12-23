@@ -94,6 +94,18 @@ class SetOfMark {
     markedRoute = NavigationTracker.currentRoute;
     var markIndex = 1;
 
+    // Crimson background with crisp white border for maximum contrast
+    final bgPaint = Paint()
+      ..color = const Color(0xFFD32F2F)
+      ..style = PaintingStyle.fill;
+    final borderPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0 * pixelRatio;
+    final padH = 4.0 * pixelRatio;
+    final padV = 2.0 * pixelRatio;
+    final badgeRadius = Radius.circular(4.0 * pixelRatio);
+
     for (final el in interactiveElements) {
       final bounds = el['bounds'] as Map<String, dynamic>?;
       if (bounds == null) continue;
@@ -132,8 +144,6 @@ class SetOfMark {
         textDirection: TextDirection.ltr,
       )..layout();
 
-      final padH = 4.0 * pixelRatio;
-      final padV = 2.0 * pixelRatio;
       final pillWidth = textPainter.width + padH * 2;
       final pillHeight = textPainter.height + padV * 2;
 
@@ -148,25 +158,21 @@ class SetOfMark {
 
       final rrect = RRect.fromRectAndRadius(
         Rect.fromLTWH(badgeX, badgeY, pillWidth, pillHeight),
-        Radius.circular(4.0 * pixelRatio),
+        badgeRadius,
       );
-
-      // Crimson background with crisp white border for maximum contrast
-      final bgPaint = Paint()
-        ..color = const Color(0xFFD32F2F)
-        ..style = PaintingStyle.fill;
-      final borderPaint = Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0 * pixelRatio;
 
       canvas.drawRRect(rrect, bgPaint);
       canvas.drawRRect(rrect, borderPaint);
 
       textPainter.paint(canvas, Offset(badgeX + padH, badgeY + padV));
+      textPainter.dispose();
     }
 
     final picture = recorder.endRecording();
-    return picture.toImage(baseImage.width, baseImage.height);
+    try {
+      return await picture.toImage(baseImage.width, baseImage.height);
+    } finally {
+      picture.dispose();
+    }
   }
 }

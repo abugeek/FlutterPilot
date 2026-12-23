@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fp_server/src/app_launcher.dart' show browserFlagsFor;
 import 'package:fp_server/src/dtd_discovery.dart';
 import 'package:fp_server/src/web_limits.dart';
 import 'package:fp_server/src/zero_code.dart';
@@ -159,6 +160,7 @@ Future<void> main(List<String> args) async {
         '--vmservice-out-file=.dart_tool/flutterpilot_vm_uri',
         '-d',
         device,
+        ...browserFlagsFor(device),
       ],
       workingDirectory: app,
       runInShell: Platform.isWindows,
@@ -312,6 +314,22 @@ Future<void> main(List<String> args) async {
       );
       if (!ok) explain(from);
       return text;
+    }
+
+    Future<void> fpCheck(String label, int code, String says) async {
+      final r = await Process.run(Platform.resolvedExecutable, [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'check',
+        '-p',
+        app,
+      ], stdoutEncoding: utf8);
+      final ok = r.exitCode == code && '${r.stdout}'.contains(says);
+      if (!ok) failed++;
+      print(
+        '${ok ? '✅' : '❌'} $label'
+        '${ok && !verbose ? '' : '\n   exit ${r.exitCode} ${r.stdout}${r.stderr}'}',
+      );
     }
 
     // A hardware keyboard need not take any screen space. When a soft
@@ -1048,6 +1066,13 @@ Future<void> main(List<String> args) async {
         'wait_for',
         {'key': 'Send'},
         ['on screen'],
+      );
+      await check(
+        'a wait that times out says what is on screen; guessed names work',
+        'wait_for',
+        {'text': 'No such thing', 'timeout_ms': 300},
+        ['did not appear within 300ms', 'Tappable now'],
+        true,
       );
       await check('wait_for needs a condition', 'wait_for', {}, [
         'Say what to wait for',
@@ -1884,9 +1909,18 @@ Future<void> main(List<String> args) async {
             ['LAYOUT OVERFLOW DETECTED'],
             true,
           );
+          // This server holds the app's writer lease; `fp check` works
+          // beside it, as the Stop hook of the same agent would.
+          main.writeAsStringSync('$working\nint broken = "text";\n');
+          await fpCheck(
+            'fp check names a compile error',
+            1,
+            'does not compile',
+          );
         } finally {
           main.writeAsStringSync(working);
         }
+        await fpCheck('fp check passes the fixed code', 0, 'No compile errors');
         await check(
           'fix clears the new overflow',
           'hot_reload',

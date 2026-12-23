@@ -177,19 +177,18 @@ Widget tapped "Retry"; then appeared "todo_1". Route unchanged (/).
 <section id="setup">
   <h2>Set up</h2>
   <p>In your Flutter project:</p>
-  <pre># the CLI (from a checkout until the packages are on pub.dev)
-dart pub global activate --source path ./packages/fp_cli
-# or once published on pub.dev:
-# dart pub global activate fp_cli
+  <pre># the CLI
+dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
 
-# adds the SDK and the plugins your app uses (Riverpod, Bloc, Dio, Drift, …)
-fp init
-
-# writes the MCP config for Claude Code, Cursor, VS Code, Codex, Gemini CLI and more
-fp mcp install
+# adds the SDK and the plugins your app uses (Riverpod, Bloc, Dio, Drift, …),
+# wires them and connects Claude Code, Cursor, VS Code, Codex, Gemini CLI and more
+fp setup
 
 # run the app however you like; the server finds it (or use: fp dev)
 fp dev
+
+# later: update the CLI, the server and the app's packages
+fp upgrade
 
 # something not working? it checks everything and prints the fix
 fp doctor</pre>

@@ -59,6 +59,68 @@ void main() {
     expect(jsonDecode(value.result!)['timingsUs']['lookup'], isA<int>());
   });
 
+  testWidgets('a key on a wrapper is as actionable as its control', (t) async {
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Padding(
+                key: const ValueKey('enabled'),
+                padding: const EdgeInsets.all(4),
+                child: FilledButton(onPressed: () {}, child: const Text('Go')),
+              ),
+              const Padding(
+                key: ValueKey('disabled'),
+                padding: EdgeInsets.all(4),
+                child: FilledButton(onPressed: null, child: Text('Off')),
+              ),
+              const Padding(
+                key: ValueKey('label'),
+                padding: EdgeInsets.all(4),
+                child: Text('Just text'),
+              ),
+              SizedBox(
+                key: const ValueKey('card'),
+                height: 200,
+                width: 400,
+                child: Align(
+                  alignment: Alignment.bottomRight,
+                  child: TextButton(
+                    onPressed: () {},
+                    child: const Text('More'),
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 200,
+                child: NavigationDrawer(
+                  onDestinationSelected: (_) {},
+                  children: const [
+                    NavigationDrawerDestination(
+                      key: ValueKey('destination'),
+                      icon: Icon(Icons.settings),
+                      label: Text('Settings'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    Future<bool> actionable(String key) async => !(await call(
+      'assertWidgetVisible',
+      {'key': key, 'visibility': 'actionable'},
+    )).isError();
+    expect(await actionable('enabled'), isTrue);
+    expect(await actionable('destination'), isTrue);
+    expect(await actionable('disabled'), isFalse);
+    expect(await actionable('label'), isFalse);
+    expect(await actionable('card'), isFalse, reason: 'its center is empty');
+  });
+
   testWidgets('present, visible, actionable and duplicate labels', (t) async {
     await t.pumpWidget(
       MaterialApp(

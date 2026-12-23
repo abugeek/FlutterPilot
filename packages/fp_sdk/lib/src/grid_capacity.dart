@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'hit_test_utils.dart';
+import 'onstage.dart';
 
 /// How many complete slots fit at the start of the checkpoint's own grid.
 /// Uses the existing layout. Never scroll, build a cell or count cached
@@ -34,17 +35,14 @@ Map<String, int>? gridCapacity(Element anchor) {
   if (total == null || total < 2) return null;
   var visible = 0;
   var seen = 0;
-  element.debugVisitOnstageChildren((child) {
+  element.visitOnstageChildren((child) {
     if (++seen > 128) return;
     final box = child.renderObject;
     if (box is! RenderBox || !box.hasSize || box.parent != grid) return;
-    final part = HitTestUtils.visibleBounds(child);
-    if (part == null) return;
-    final full = MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Offset.zero & box.size,
-    );
-    if (part.width >= full.width - .5 && part.height >= full.height - .5) {
+    final pair = HitTestUtils.boundsAndVisible(child);
+    if (pair == null) return;
+    if (pair.visible.width >= pair.full.width - .5 &&
+        pair.visible.height >= pair.full.height - .5) {
       visible++;
     }
   });

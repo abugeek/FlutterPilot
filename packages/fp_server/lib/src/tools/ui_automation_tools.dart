@@ -376,6 +376,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     return buffer.toString().trim();
   }
 
+  /// How the app says that a wait ended without what it waited for, as
+  /// against a call it did not answer.
+  static final _waitEnded = RegExp('^(Timeout|Aborted|Stopped waiting)');
+
   Future<CallToolResult?> _awaitPostActionCondition({
     required Map<String, dynamic> params,
     required String verb,
@@ -401,13 +405,18 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         });
     if (waitRes.isError) {
       final targetDesc = waitFor ?? anyOfStr ?? 'target';
+      // The action's own answer is from before the wait.
+      final now = _waitEnded.hasMatch(waitRes.errorMessage ?? '')
+          ? await _screenAfter()
+          : '';
       return CallToolResult(
         isError: true,
         content: [
           TextContent(
             text:
-                '${_formatActionFeedback(verb, params, actionResult)}\n'
-                'But "$targetDesc" did not appear: ${waitRes.errorMessage}',
+                '${_formatActionFeedback(verb, const {}, actionResult)}\n'
+                'But "$targetDesc" did not appear: ${waitRes.errorMessage}'
+                '${now.isEmpty ? '' : '\nAfter the wait:$now'}',
           ),
         ],
       );
@@ -561,7 +570,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         }
 
         if (retry != null &&
-            retry.watching &&
+            retry.mayBlockFor(args) &&
             retry.blocked(await signature())) {
           SessionTrace.noteRepeat();
           return CallToolResult(
@@ -580,7 +589,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           if (retry != null &&
               (error.contains('Widget not found') ||
                   error.contains('is disabled and cannot be tapped'))) {
-            if (retry.failed(await signature())) SessionTrace.noteRepeat();
+            if (retry.failed(await signature(), args: args)) {
+              SessionTrace.noteRepeat();
+            }
           } else {
             retry?.reset();
           }
@@ -1330,22 +1341,42 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
         // A wait that errored never met its condition; its structured result
         // says so instead of leaving that to the error alone. `status` is
-        // "unavailable": the app did not answer, so `met`/`timedOut` are
-        // defaults, not a verdict.
-        CallToolResult unmet(
+        // "unavailable" when the app did not answer, so `met`/`timedOut` are
+        // defaults, not a verdict. When it did answer, what is on screen
+        // instead is what the agent asks for next, so it comes along.
+        Future<CallToolResult> unmet(
           String condition,
           int timeoutMs,
           _ExtensionResult res,
-        ) => withVerdict(
-          res.toCallToolResult(),
-          waitForVerdict(
+        ) async {
+          final answered = _waitEnded.hasMatch(res.errorMessage ?? '');
+          final verdict = waitForVerdict(
             condition: condition,
             met: false,
             waitedMs: watch.elapsedMilliseconds,
             timeoutMs: timeoutMs,
-            status: 'unavailable',
-          ),
-        );
+            // Looking for the app can take longer than the wait asked for.
+            timedOut: answered ? null : false,
+            status: answered ? null : 'unavailable',
+          );
+          final result = res.toCallToolResult();
+          if (!answered) return withVerdict(result, verdict);
+          final after = await _screenAfterData();
+          return withVerdict(
+            CallToolResult(
+              isError: true,
+              content: [
+                ...result.content,
+                if (after.text.isNotEmpty) TextContent(text: after.text.trim()),
+              ],
+            ),
+            {
+              ...verdict,
+              if (after.route != null) 'route': Redaction.text(after.route!),
+            },
+          );
+        }
+
         final timeout = p['timeoutMs']?.toString();
         // The defaults the extensions use when `timeoutMs` is absent — 3000 for
         // the widget condition (widget_extensions.dart) and animations, 5000
@@ -1368,6 +1399,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 ...waitLabels(rawAnyOf, _activeContext?.sdkProtocol),
                 'failureKey': ?failureKey,
                 'timeoutMs': ?timeout,
+                'stopOnError': 'true',
                 if (p['gone'] == true) 'gone': 'true',
                 'visibility': ?p['visibility']?.toString(),
               });
@@ -1388,6 +1420,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final res = await _callExtensionRaw('ext.flutterpilot.waitForRoute', {
             'route': p['route'].toString(),
             'timeoutMs': ?timeout,
+            'stopOnError': 'true',
           });
           if (res.isError) return unmet('route', t, res);
           return waited(
@@ -1405,6 +1438,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             'name': p['state'].toString(),
             'expectedValue': p['expectedValue']?.toString() ?? '',
             'timeoutMs': ?timeout,
+            'stopOnError': 'true',
           });
           if (res.isError) return unmet('state', t, res);
           final value = '${res.data?['value']}';
@@ -1668,7 +1702,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               final root = isolate == null
                   ? null
                   : (await _appEntrypoint(vm!, isolate))?.root;
-              if (root != null) reference = DesignReference(root);
+              if (root != null) reference = DesignReference.cached(root);
               if (keys.isNotEmpty && options['inset'] == null) {
                 final inspect = await _callExtensionRaw(
                   'ext.flutterpilot.inspectWidget',
@@ -1822,14 +1856,20 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           if (colors.isNotEmpty &&
               (filterType == 'all' || filterType == 'colors')) {
             buf.write('\nOutside the ColorScheme (review) ($colorCount):');
-            for (final c in colors.cast<Map>()) {
+            // One line per color; an older SDK sends no count.
+            final rows = colors.cast<Map>();
+            final grouped = rows.where((c) => c['count'] is int).toList();
+            var shown = 0;
+            for (final c in grouped.isEmpty ? rows : grouped) {
+              final n = c['count'] as int? ?? 1;
+              shown += n;
               buf.write(
-                '\n  ${c['color']} in ${c['widget']}${at(c)} '
-                '(closest: ${c['closestToken']})',
+                '\n  ${c['color']}${n > 1 ? ' ×$n, first' : ''} in '
+                '${c['widget']}${at(c)} (closest: ${c['closestToken']})',
               );
             }
-            if (colorCount is int && colorCount > colors.length) {
-              buf.write('\n  … ${colorCount - colors.length} more');
+            if (colorCount is int && colorCount > shown) {
+              buf.write('\n  … ${colorCount - shown} more');
             }
           }
           if (radii.isNotEmpty &&
@@ -1885,6 +1925,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
           final category = p['category']?.toString() ?? 'all';
           if (category == 'all' || category == 'overflow') {
+            section(
+              'Layout failed: part of this screen is not shown or checked',
+              list('layoutFailed'),
+              (l) =>
+                  '${l['type']} ${l['source'] ?? ''} got no size. get_errors '
+                  'shows the cause.',
+            );
             section('Layout overflows', overflows, (o) {
               final src = o['source'] != null ? ' at ${o['source']}' : '';
               final px = o['pixels'] != null ? ' by ${o['pixels']}px' : '';
@@ -1903,6 +1950,14 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               (c) => "${c['type']} ${c['source'] ?? ''} ${c['details']}",
             );
             final clippedList = list('clippedElements');
+            section(
+              'Controls partly under another control',
+              list('coveredControls'),
+              (c) =>
+                  '"${c['target']}" ${c['source'] ?? ''}: ${c['percent']}% is '
+                  'under "${c['coveredBy']}" ${c['coveredBySource'] ?? ''}, '
+                  'which takes the taps there.',
+            );
             section('Clipped interactive elements', clippedList, (c) {
               final target = c['target'] ?? c['type'] ?? 'Element';
               final issue = c['issue'] ?? 'partially clipped';
@@ -1947,6 +2002,20 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               if (unlabeled.length > max) {
                 buffer.writeln('- … ${unlabeled.length - max} more');
               }
+            }
+          }
+          if (category == 'all' || category == 'a11y') {
+            section(
+              'Text that ignores the text size setting (review)',
+              list('fixedText'),
+              (t) => '"${t['text']}" ${t['source'] ?? ''}',
+            );
+            if (designQuality) {
+              section(
+                'Text sizes (review)',
+                list('textSizes'),
+                (t) => '"${t['text']}" ${t['source'] ?? ''}: ${t['issue']}',
+              );
             }
           }
           if (category == 'all' || category == 'contrast') {
@@ -2143,7 +2212,11 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             'readingOrderJumps': n('readingOrderJumps'),
             for (final key in [
               'crampedScrollables',
+              'layoutFailed',
               'clippedElements',
+              'coveredControls',
+              'fixedText',
+              if (designQuality) 'textSizes',
               'clippedText',
               'coveredText',
               'unevenGaps',
@@ -2579,11 +2652,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 }
                 if (plan != null) {
                   final fields = <String, Map<String, num?>>{};
-                  for (final key in plan.keys) {
-                    final found = await _callExtensionRaw(
-                      'ext.flutterpilot.getWidgetProperties',
-                      {'key': key},
-                    );
+                  final located = await Future.wait([
+                    for (final key in plan.keys)
+                      _callExtensionRaw(
+                        'ext.flutterpilot.getWidgetProperties',
+                        {'key': key},
+                      ),
+                  ]);
+                  for (final (i, key) in plan.keys.indexed) {
+                    final found = located[i];
                     final bounds = found.data?['bounds'];
                     if (found.isError || bounds is! Map) {
                       gaps.add('$label: no bounds for $key.');

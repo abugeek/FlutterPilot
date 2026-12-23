@@ -252,6 +252,46 @@ void main() {
     },
   );
 
+  test('a cached reference index follows every edit on disk', () {
+    final dir = Directory.systemTemp.createTempSync('fp_design_cache_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final lib = Directory('${dir.path}/lib')..createSync();
+    final main = File('${lib.path}/main.dart');
+    final tile = File('${lib.path}/tile.dart');
+    Object? lookup() => jsonEncode(
+      DesignReference.cached(dir.path).describe({
+        'source': {'type': 'ActionTile', 'loc': 'lib/main.dart:1:22'},
+      }),
+    );
+    String fresh() => jsonEncode(
+      DesignReference(dir.path).describe({
+        'source': {'type': 'ActionTile', 'loc': 'lib/main.dart:1:22'},
+      }),
+    );
+
+    main.writeAsStringSync('Widget example() =>  ActionTile(height: 16);');
+    tile.writeAsStringSync('class ActionTile {}');
+    final old = DateTime.now().subtract(const Duration(minutes: 1));
+    main.setLastModifiedSync(old);
+    tile.setLastModifiedSync(old);
+    expect(lookup(), fresh());
+    expect(lookup(), contains('height'));
+
+    // The same length: only the time tells.
+    main.writeAsStringSync('Widget example() =>  ActionTile(margin: 16);');
+    expect(lookup(), fresh());
+    expect(lookup(), contains('margin'));
+
+    // Again at once, with the time the file system gave the edit before.
+    final tick = main.lastModifiedSync();
+    main.writeAsStringSync('Widget example() =>  ActionTile(border: 16);');
+    main.setLastModifiedSync(tick);
+    expect(lookup(), contains('border'));
+
+    tile.deleteSync();
+    expect(lookup(), fresh());
+  });
+
   test(
     'references tie actual constructor parameters to a call and nearby styles',
     () {

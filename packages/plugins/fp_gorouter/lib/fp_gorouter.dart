@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:developer';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fp_sdk/fp_sdk.dart';
 import 'package:go_router/go_router.dart';
@@ -53,6 +54,7 @@ class GoRouterPilotInspector {
   /// GoRouterPilotInspector.register(router);
   /// ```
   static void register(GoRouter router) {
+    if (kReleaseMode) return; // nothing can ask for it there
     FlutterPilot.registerCapability(
       'gorouter',
       version: '1',

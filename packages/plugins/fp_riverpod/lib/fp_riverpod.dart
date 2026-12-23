@@ -33,6 +33,7 @@ base class RiverpodPilotObserver extends ProviderObserver {
 
   /// Explicitly registers Riverpod capabilities with FlutterPilot.
   static void register() {
+    if (kReleaseMode) return; // nothing can ask for it there
     if (!_initialized) {
       _initialized = true;
       _registerExtension();
@@ -208,6 +209,7 @@ base class RiverpodPilotObserver extends ProviderObserver {
     Object? previousValue,
     Object? newValue,
   ) {
+    if (kReleaseMode) return;
     final name = _providerKey(context);
     final typeName = context.provider.runtimeType.toString();
     _providers[name] = context.provider;
@@ -224,6 +226,7 @@ base class RiverpodPilotObserver extends ProviderObserver {
 
   @override
   void didAddProvider(ProviderObserverContext context, Object? value) {
+    if (kReleaseMode) return;
     final name = _providerKey(context);
     final typeName = context.provider.runtimeType.toString();
     _providers[name] = context.provider;
@@ -239,6 +242,7 @@ base class RiverpodPilotObserver extends ProviderObserver {
 
   @override
   void didDisposeProvider(ProviderObserverContext context) {
+    if (kReleaseMode) return;
     final name = _providerKey(context);
     final typeName = context.provider.runtimeType.toString();
     _states.remove(name);

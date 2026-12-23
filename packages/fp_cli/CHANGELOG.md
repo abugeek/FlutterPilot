@@ -1,3 +1,27 @@
+## Unreleased
+
+- `fp check` hot reloads the running app and reports what the edits broke.
+  `fp check --install` has Claude Code or Codex run it before it finishes.
+- Two `fp mcp install` runs at once no longer leave a project without a
+  server.
+- A compiled `fp` runs commands with Flutter's Dart instead of itself.
+- `fp setup`: one command that adds and wires the packages, connects your AI
+  client and lists what is left to do by hand.
+- `fp upgrade` updates the CLI, the MCP server and the app's packages
+  (`--check` only looks), and points client configs at the new server.
+- `fp init` runs `flutter pub get` (`--no-pub` skips it). A plugin that cannot
+  be resolved is left out; if the SDK cannot be, the app stays as it was.
+- `fp init` wires Riverpod, Bloc, Dio and connectivity in `lib/main.dart` when
+  that takes only a line, and takes an edit back if it does not compile. It
+  now edits code, not text, so comments and unusual `main()`s are safe.
+- `fp init` uses pub.dev only when it has every package the app needs, and git
+  when the CLI came from git.
+- `fp mcp install` works from a CLI installed from git. The server lives in
+  `~/.flutterpilot` for every project and is rebuilt only when it changed
+  (`--rebuild` forces it), also while an AI client is running it.
+- `fp doctor` reports a newer version, a server or app SDK from another version
+  than the CLI, and a Dio plugin no `Dio` uses. `fp --version` is new.
+
 ## 0.1.0
 
 - `flutterpilot smoke` launches the app (`-d <device>`, `--relaunch` to build

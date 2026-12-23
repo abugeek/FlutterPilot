@@ -737,20 +737,41 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
       final limit = rawLimit.clamp(1, _Constants.debugLogBufferMax);
 
       if (waitFor != null && waitFor.isNotEmpty) {
+        bool mentions(Map<String, dynamic> e) =>
+            '${e['message'] ?? ''}'.toLowerCase().contains(waitFor) ||
+            '${e['logger'] ?? ''}'.toLowerCase().contains(waitFor);
+        // Lines are pushed here as the app prints them, so wake on those.
+        // The app's own buffer (a whole snapshot) is only for what was
+        // printed before we connected and for a platform that streams no
+        // stdout: asking for it every 50 ms kept the app busy instead.
+        const askApp = 250;
         final stopwatch = Stopwatch()..start();
-        while (stopwatch.elapsedMilliseconds < timeoutMs) {
+        var asked = -askApp;
+        while (true) {
+          final arrival = _nextDebugLog;
           final serverEntries = _activeDebugLogs;
-          final preConnection = await preConnectionLogsFromApp(serverEntries);
-          final allEntries = [...preConnection, ...serverEntries];
-          final found = allEntries.any(
-            (e) =>
-                (e['message']?.toString().toLowerCase().contains(waitFor) ??
-                    false) ||
-                (e['logger']?.toString().toLowerCase().contains(waitFor) ??
-                    false),
-          );
-          if (found) break;
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          if (serverEntries.any(mentions)) break;
+          if (stopwatch.elapsedMilliseconds - asked >= askApp) {
+            asked = stopwatch.elapsedMilliseconds;
+            final earlier = await preConnectionLogsFromApp(serverEntries);
+            if (earlier.any(mentions)) break;
+          }
+          final now = stopwatch.elapsedMilliseconds;
+          if (now >= timeoutMs) break;
+          await Future.any([
+            // Lines come in bursts: look once per burst.
+            arrival.then(
+              (_) => Future<void>.delayed(const Duration(milliseconds: 5)),
+            ),
+            Future<void>.delayed(
+              Duration(
+                milliseconds: min(
+                  timeoutMs - now,
+                  max(1, asked + askApp - now),
+                ),
+              ),
+            ),
+          ]);
         }
       }
 

@@ -142,6 +142,9 @@ extension _StateExtensions on FlutterPilot {
 
       final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
       String? lastValue;
+      final errors = WaitErrorWatch(
+        enabled: parameters['stopOnError'] == 'true',
+      );
       while (DateTime.now().isBefore(deadline)) {
         lastValue = reader(name);
         if (lastValue != null && lastValue.contains(expectedValue)) {
@@ -152,6 +155,12 @@ extension _StateExtensions on FlutterPilot {
               'name': name,
               'value': lastValue,
             }),
+          );
+        }
+        if (errors.reason() case final why?) {
+          return ServiceExtensionResponse.error(
+            ServiceExtensionResponse.extensionError,
+            why,
           );
         }
         await Future.delayed(const Duration(milliseconds: 100));

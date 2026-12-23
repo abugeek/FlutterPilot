@@ -59,6 +59,23 @@ class _User32 {
       .lookupFunction<Int32 Function(IntPtr, Int32), int Function(int, int)>(
         'GetWindowLongW',
       );
+  final sendMessageTimeout = _dll
+      .lookupFunction<
+        IntPtr Function(
+          IntPtr,
+          Uint32,
+          IntPtr,
+          IntPtr,
+          Uint32,
+          Uint32,
+          Pointer<IntPtr>,
+        ),
+        int Function(int, int, int, int, int, int, Pointer<IntPtr>)
+      >('SendMessageTimeoutW');
+  final showWindow = _dll
+      .lookupFunction<Int32 Function(IntPtr, Int32), int Function(int, int)>(
+        'ShowWindow',
+      );
   final dpi = _dll.lookupFunction<Uint32 Function(IntPtr), int Function(int)>(
     'GetDpiForWindow',
   );
@@ -74,47 +91,79 @@ class _User32 {
         int Function(int, int, int, int, int, int, int)
       >('SetWindowPos');
 
-  bool resize(int pid, int width, int height) => using((arena) {
-    final process = arena<Uint32>();
+  final _hwndByPid = <int, int>{};
+
+  static const _requiredStyle = 0x10000000 | 0x00040000; // visible, thick frame
+  static const _minOrMaxStyle = 0x01000000 | 0x20000000; // maximize | minimize
+  static const _swRestore = 9;
+
+  int _findWindow(int pid, Pointer<Uint32> process) {
+    final cached = _hwndByPid[pid];
+    if (cached != null &&
+        owner(cached, process) != 0 &&
+        process.value == pid &&
+        (style(cached, -16) & _requiredStyle) == _requiredStyle) {
+      return cached;
+    }
     int window = 0;
-    // Match the same visible resizable top-level window as the fallback.
-    // Restoring minimized or maximized windows stays on the shell path.
     for (var i = 0; i < 2048; i++) {
       window = find(0, window, 0, 0);
-      if (window == 0) return false;
+      if (window == 0) {
+        _hwndByPid.remove(pid);
+        return 0;
+      }
       if (owner(window, process) == 0 || process.value != pid) continue;
       final flags = style(window, -16); // GWL_STYLE
-      const requiredStyle = 0x10000000 | 0x00040000; // visible, thick frame
-      if (flags & requiredStyle != requiredStyle) continue;
-      if (flags & (0x01000000 | 0x20000000) != 0) return false;
-      final outer = arena<Int32>(4);
-      final client = arena<Int32>(4);
-      // GetWindowRect is DPI-virtualized. Use per-monitor awareness for
-      // this synchronous section only. Never yield with a changed context.
-      final previous = awareness(-4);
-      if (previous == 0) return false;
-      try {
-        if (windowRect(window, outer) == 0 || clientRect(window, client) == 0) {
-          return false;
-        }
-        final size = outerSize(
-          width: width,
-          height: height,
-          dpi: dpi(window),
-          borderWidth: outer[2] - outer[0] - client[2],
-          borderHeight: outer[3] - outer[1] - client[3],
-        );
-        if (size == null ||
-            owner(window, process) == 0 ||
-            process.value != pid) {
-          return false;
-        }
-        // ASYNCWINDOWPOS | NOACTIVATE | NOZORDER | NOMOVE
-        return position(window, 0, 0, 0, size.width, size.height, 0x4016) != 0;
-      } finally {
-        awareness(previous);
-      }
+      if (flags & _requiredStyle != _requiredStyle) continue;
+      if (_hwndByPid.length >= 64) _hwndByPid.clear();
+      _hwndByPid[pid] = window;
+      return window;
     }
-    return false;
+    return 0;
+  }
+
+  bool resize(int pid, int width, int height) => using((arena) {
+    final process = arena<Uint32>();
+    final window = _findWindow(pid, process);
+    if (window == 0) return false;
+    // Restore a minimized or maximized window here, not through a 2-4 s
+    // PowerShell Add-Type. ShowWindow waits for the window's own thread: when
+    // that doesn't answer (the app sits at a breakpoint) leave it to the
+    // shell path, which cannot block this server. A window minimized while
+    // maximized comes back maximized, so it takes two.
+    for (var i = 0; style(window, -16) & _minOrMaxStyle != 0; i++) {
+      // WM_NULL, SMTO_ABORTIFHUNG
+      if (i == 2 ||
+          sendMessageTimeout(window, 0, 0, 0, 2, 200, arena<IntPtr>()) == 0) {
+        return false;
+      }
+      showWindow(window, _swRestore);
+    }
+    final outer = arena<Int32>(4);
+    final client = arena<Int32>(4);
+    // GetWindowRect is DPI-virtualized. Use per-monitor awareness for
+    // this synchronous section only. Never yield with a changed context.
+    final previous = awareness(-4);
+    if (previous == 0) return false;
+    try {
+      if (windowRect(window, outer) == 0 || clientRect(window, client) == 0) {
+        return false;
+      }
+      final size = outerSize(
+        width: width,
+        height: height,
+        dpi: dpi(window),
+        borderWidth: outer[2] - outer[0] - client[2],
+        borderHeight: outer[3] - outer[1] - client[3],
+      );
+      if (size == null || owner(window, process) == 0 || process.value != pid) {
+        _hwndByPid.remove(pid);
+        return false;
+      }
+      // ASYNCWINDOWPOS | NOACTIVATE | NOZORDER | NOMOVE
+      return position(window, 0, 0, 0, size.width, size.height, 0x4016) != 0;
+    } finally {
+      awareness(previous);
+    }
   });
 }

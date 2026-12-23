@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' show Theme, ThemeData;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
@@ -7,7 +9,10 @@ import 'error_inspector.dart';
 import 'hit_test_utils.dart';
 import 'navigation_tracker.dart';
 import 'source_locator.dart';
+import 'text_sizes.dart';
+import 'type_names.dart';
 import 'widget_inspector.dart';
+import 'onstage.dart';
 
 /// Audits the visible screen for layout defects and undersized tap targets.
 ///
@@ -34,6 +39,102 @@ class UiHealthAuditor {
     }
   }
 
+  static bool _isFlexOverflowing(RenderFlex ro) {
+    if (!ro.hasSize || ro.firstChild == null) return false;
+    // When clipping is enabled, Flutter's RenderFlex returns a non-null clip
+    // rect iff `_hasOverflow` is true — an O(1) check with zero allocations.
+    if (ro.clipBehavior != Clip.none) {
+      return ro.describeApproximatePaintClip(ro) != null;
+    }
+    // For Clip.none, pre-check numerically whether children exceed mainSize
+    // before falling back to toStringShort().
+    final isVertical = ro.direction == Axis.vertical;
+    final mainSize = isVertical ? ro.size.height : ro.size.width;
+    var total = 0.0;
+    var count = 0;
+    RenderBox? child = ro.firstChild;
+    while (child != null) {
+      count++;
+      if (child.hasSize) {
+        total += isVertical ? child.size.height : child.size.width;
+      }
+      child = (child.parentData as FlexParentData?)?.nextSibling;
+    }
+    if (count > 1) total += ro.spacing * (count - 1);
+    if (total <= mainSize + precisionErrorTolerance) return false;
+    return ro.toStringShort().contains('OVERFLOWING');
+  }
+
+  static bool _isIndeterminateProgress(Widget widget) {
+    final type = typeNameOf(widget);
+    if (type == 'CupertinoActivityIndicator' ||
+        type == 'RefreshProgressIndicator') {
+      return true;
+    }
+    if (!type.endsWith('ProgressIndicator')) return false;
+    try {
+      return (widget as dynamic).value == null;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Lightweight post-action check: scans only flex overflows, clipped
+  /// controls, and whether an indeterminate progress indicator is showing, in
+  /// one single pass without cramped/clippedText/accessibility/route overhead.
+  static ({
+    List<Map<String, dynamic>> overflows,
+    List<Map<String, dynamic>> clippedElements,
+    bool loading,
+  })
+  postActionHealth({required List<Map<String, dynamic>> interactiveElements}) {
+    final root = WidgetsBinding.instance.rootElement;
+    final overflows = <Map<String, dynamic>>[];
+    final seenFlexes = <RenderFlex>{};
+    var loading = false;
+
+    void visit(Element element) {
+      final widget = element.widget;
+      if (HitTestUtils.isRouteBelowTop(widget)) return;
+      if (!loading && _isIndeterminateProgress(widget)) {
+        loading = true;
+      }
+      final ro = element.renderObject;
+      if (widget is Flex &&
+          ro is RenderFlex &&
+          ro.attached &&
+          seenFlexes.add(ro) &&
+          _isFlexOverflowing(ro)) {
+        final pos = ro.localToGlobal(Offset.zero);
+        final flexOverflow = _computeFlexOverflow(ro);
+        final px = flexOverflow['pixels'];
+        final side = flexOverflow['side'];
+        final src = _source(element);
+        final pxStr = px != null ? 'by ${px}px on the $side' : 'on the $side';
+        overflows.add({
+          'type': typeNameOf(widget),
+          'pixels': ?px,
+          'side': side,
+          'axis': flexOverflow['axis'],
+          'details':
+              'overflowed $pxStr at (${pos.dx.round()}, ${pos.dy.round()}), '
+              'size: ${ro.size.width.round()}x${ro.size.height.round()}',
+          'source': src,
+        });
+      }
+      element.visitOnstageChildren(visit);
+    }
+
+    if (root != null) visit(root);
+    return (
+      overflows: overflows,
+      clippedElements: detectClippedElements(
+        interactiveElements: interactiveElements,
+      ),
+      loading: loading,
+    );
+  }
+
   /// A caller building a snapshot can share its controls with both checks.
   /// The list must come from this frame, before yielding to the event loop.
   static Map<String, dynamic> audit({
@@ -52,17 +153,27 @@ class UiHealthAuditor {
     final seenFlexes = <RenderFlex>{};
     final seenViewports = <RenderViewportBase>{};
     final seenParagraphs = <RenderParagraph>{};
+    final fixedText = <Map<String, dynamic>>[];
+    final textSizes = TextSizes();
+    // The innermost of the first chain of boxes without a size: layout goes
+    // down it to the one that failed, and never reaches what comes after.
+    Element? unlaid;
+    var unlaidFound = false;
 
-    void visit(Element element) {
-      if (HitTestUtils.isRouteBelowTop(element.widget)) return;
+    void visit(Element element, ThemeData? theme) {
+      final widget = element.widget;
+      if (HitTestUtils.isRouteBelowTop(widget)) return;
+      final currentTheme = design != null && widget is Theme
+          ? widget.data
+          : theme;
       final ro = element.renderObject;
       // Row, DefaultTextStyle, etc. can share one RenderFlex; report it once,
       // named after the Flex widget that owns it.
-      if (element.widget is Flex &&
+      if (widget is Flex &&
           ro is RenderFlex &&
           ro.attached &&
-          ro.toString().contains('OVERFLOWING') &&
-          seenFlexes.add(ro)) {
+          seenFlexes.add(ro) &&
+          _isFlexOverflowing(ro)) {
         final pos = ro.localToGlobal(Offset.zero);
         final flexOverflow = _computeFlexOverflow(ro);
         final px = flexOverflow['pixels'];
@@ -70,7 +181,7 @@ class UiHealthAuditor {
         final src = _source(element);
         final pxStr = px != null ? 'by ${px}px on the $side' : 'on the $side';
         overflows.add({
-          'type': element.widget.runtimeType.toString(),
+          'type': typeNameOf(widget),
           'pixels': ?px,
           'side': side,
           'axis': flexOverflow['axis'],
@@ -95,7 +206,7 @@ class UiHealthAuditor {
             ro.size.height < minUsableViewport) {
           final pos = ro.localToGlobal(Offset.zero);
           cramped.add({
-            'type': element.widget.runtimeType.toString(),
+            'type': typeNameOf(widget),
             'details':
                 'at (${pos.dx.round()}, ${pos.dy.round()}): shows '
                 '${ro.size.height.round()} dp of '
@@ -105,10 +216,32 @@ class UiHealthAuditor {
           });
         }
       }
+      if (!unlaidFound &&
+          ro is RenderBox &&
+          ro.attached &&
+          !ro.hasSize &&
+          debugIsWidgetLocalCreation(widget)) {
+        unlaid = element;
+      }
+      if (widget is Text && ro is RenderParagraph) {
+        textSizes.observe(element, ro);
+      }
+      if (widget is Text &&
+          ro is RenderParagraph &&
+          fixedText.length < 20 &&
+          _ignoresTextScale(element, ro)) {
+        final text = ro.text.toPlainText().trim();
+        if (text.isNotEmpty) {
+          fixedText.add({
+            'text': text.length > 40 ? '${text.substring(0, 40)}…' : text,
+            'source': _source(element),
+          });
+        }
+      }
       // Text the layout cut (an ellipsis or a clip) although the widget's own
       // parent had room to lay it out differently.
       if (ro is RenderParagraph &&
-          ro.attached &&
+          isLaidOut(ro) &&
           seenParagraphs.add(ro) &&
           ro.didExceedMaxLines) {
         final text = ro.text.toPlainText().trim();
@@ -123,11 +256,12 @@ class UiHealthAuditor {
           });
         }
       }
-      design?.observe(element);
-      element.debugVisitOnstageChildren(visit);
+      design?.observe(element, theme: currentTheme);
+      element.visitOnstageChildren((c) => visit(c, currentTheme));
+      if (identical(element, unlaid)) unlaidFound = true;
     }
 
-    if (root != null) visit(root);
+    if (root != null) visit(root, null);
 
     final min = minTouchTargetSize;
     final controls =
@@ -156,6 +290,7 @@ class UiHealthAuditor {
     // severe usability defects that compromise screen interaction.
     final result = <String, dynamic>{
       'isHealthy':
+          unlaid == null &&
           overflows.isEmpty &&
           cramped.isEmpty &&
           accessibilityIssues.isEmpty &&
@@ -172,9 +307,28 @@ class UiHealthAuditor {
       'crampedScrollables': cramped,
       'clippedText': clipped,
       'clippedElements': clippedElements,
+      'layoutFailed': [
+        if (unlaid case final e?)
+          {'type': typeNameOf(e.widget), 'source': _source(e)},
+      ],
+      'coveredControls': PilotWidgetInspector.coveredControls(),
+      'fixedText': fixedText,
+      'textSizes': textSizes.findings(_source),
     };
     if (design != null) result.addAll(design.result());
     return result;
+  }
+
+  /// Text laid out at its own size while the user has asked for larger text.
+  /// Only known while the text scale is raised.
+  static bool _ignoresTextScale(Element element, RenderParagraph paragraph) {
+    if (paragraph.textScaler.scale(20) > 20.5) return false;
+    final wanted = element
+        .getInheritedWidgetOfExactType<MediaQuery>()
+        ?.data
+        .textScaler
+        .scale(20);
+    return wanted != null && wanted > 21;
   }
 
   /// Detects interactive elements that are partially cut off by screen boundaries.
@@ -269,12 +423,7 @@ class UiHealthAuditor {
             if (crossEnd > maxCrossEnd) maxCrossEnd = crossEnd;
           }
         }
-        final dynamic p = child.parentData;
-        try {
-          child = p.nextSibling as RenderBox?;
-        } catch (_) {
-          child = null;
-        }
+        child = (child.parentData as FlexParentData?)?.nextSibling;
       }
       final mainSize = isVertical ? ro.size.height : ro.size.width;
       final crossSize = isVertical ? ro.size.width : ro.size.height;

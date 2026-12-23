@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:fp_server/src/cpu_profile.dart';
 import 'package:test/test.dart';
 import 'package:vm_service/vm_service.dart';
@@ -41,7 +43,94 @@ CpuSamples _samples(List<Map<String, dynamic>> fns, List<List<int>> stacks) =>
       ],
     })!;
 
+/// Protobuf fields: ints as varints, lists as nested messages.
+List<int> _proto(List<(int, Object)> fields) {
+  List<int> varint(int v) => [for (; v > 0x7f; v >>= 7) v & 0x7f | 0x80, v];
+  return [
+    for (final (n, v) in fields)
+      if (v is int) ...[
+        ...varint(n << 3),
+        ...varint(v),
+      ] else ...[
+        ...varint(n << 3 | 2),
+        ...varint((v as List<int>).length),
+        ...v,
+      ],
+  ];
+}
+
 void main() {
+  group('a Perfetto trace of the VM', () {
+    final trace = Uint8List.fromList(
+      _proto([
+        (
+          1,
+          _proto([
+            (
+              12,
+              _proto([
+                (5, _proto([(1, 1), (2, 'new Tile'.codeUnits)])),
+                (5, _proto([(1, 300), (2, '[Native] x.dll'.codeUnits)])),
+                (
+                  17,
+                  _proto([
+                    (1, 1),
+                    (2, 'file:///C:/a/lib/tile.dart:12:3'.codeUnits),
+                  ]),
+                ),
+                (19, _proto([(1, 1), (4, 0), (7, 1)])),
+                (6, _proto([(1, 1), (2, 1), (3, 1)])),
+                (6, _proto([(1, 2), (2, 300)])),
+              ]),
+            ),
+          ]),
+        ),
+        (
+          1,
+          _proto([
+            (8, 425043471350000),
+            (66, _proto([(2, 7), (4, 9)])),
+            (
+              12,
+              _proto([
+                (7, _proto([(1, 9), (2, 1), (2, 2)])),
+              ]),
+            ),
+          ]),
+        ),
+      ]),
+    );
+
+    test('gives names, lines and stacks with the running function first', () {
+      final cpu = CpuCapture.fromPerfetto(trace, samplePeriod: 250);
+      final [native, tile] = [
+        for (final i in cpu.stacks.single) cpu.functions[i],
+      ];
+      expect(native, (
+        name: '[Native] x.dll',
+        url: null,
+        line: null,
+        isDart: false,
+      ));
+      expect(tile, (
+        name: 'Tile',
+        url: 'file:///C:/a/lib/tile.dart',
+        line: 12,
+        isDart: true,
+      ));
+    });
+
+    test('that is cut short is an error, not half a profile', () {
+      expect(
+        () => CpuCapture.fromPerfetto(
+          Uint8List.sublistView(trace, 0, trace.length - 3),
+          samplePeriod: 250,
+        ),
+        throwsFormatException,
+      );
+    });
+  });
+
   final classifier = CodeClassifier(
     appPackages: {'hn_reader'},
     appRoot: '/Users/me/hn_reader',
@@ -90,7 +179,10 @@ void main() {
       [2, 3], // FlutterPilot's tree walk inside framework code: left out
       [5, 4], // app tap handler reached through FlutterPilot's tap: app
     ]);
-    final profile = ActionProfile.analyze(cpu, classifier);
+    final profile = ActionProfile.analyze(
+      CpuCapture.fromSamples(cpu),
+      classifier,
+    );
 
     expect(profile.flutterpilotSamples, 1);
     expect(profile.dartSamples, 5);
@@ -124,7 +216,10 @@ void main() {
         [0],
       ],
     );
-    final profile = ActionProfile.analyze(cpu, classifier);
+    final profile = ActionProfile.analyze(
+      CpuCapture.fromSamples(cpu),
+      classifier,
+    );
     expect(profile.nativeSamples, 1);
     expect(profile.dartSamples, 0);
   });

@@ -30,11 +30,11 @@ Element? _cellPart(Element part) {
         if (identical(child.widget, widget.child)) {
           found = child;
         } else {
-          child.debugVisitOnstageChildren(find);
+          child.visitOnstageChildren(find);
         }
       }
 
-      part.debugVisitOnstageChildren(find);
+      part.visitOnstageChildren(find);
       if (found == null) return null;
       part = found!;
       continue;
@@ -49,7 +49,7 @@ Element? _cellPart(Element part) {
     }
     Element? next;
     var count = 0;
-    part.debugVisitOnstageChildren((child) {
+    part.visitOnstageChildren((child) {
       next = child;
       count++;
     });
@@ -61,7 +61,7 @@ Element? _cellPart(Element part) {
 
 _GridCell? _measureCell(Element column) {
   final parts = <Element>[];
-  column.debugVisitOnstageChildren(parts.add);
+  column.visitOnstageChildren(parts.add);
   if (parts.length != 2) return null;
   final icon = _cellPart(parts.first);
   final caption = _cellPart(parts.last);
@@ -76,15 +76,12 @@ _GridCell? _measureCell(Element column) {
   if (text == null || text.length > 128 || paragraph.didExceedMaxLines) {
     return null;
   }
-  final slot = _bounds(column);
-  final image = _bounds(icon);
-  final label = _bounds(caption);
+  final slot = _fullyVisibleBounds(column);
+  final image = _fullyVisibleBounds(icon);
+  final label = _fullyVisibleBounds(caption);
   if (slot == null ||
       image == null ||
       label == null ||
-      !_fullyVisible(column, slot) ||
-      !_fullyVisible(icon, image) ||
-      !_fullyVisible(caption, label) ||
       image.height < 16 ||
       image.bottom > label.top + 0.5 ||
       image.top < slot.top - .5 ||

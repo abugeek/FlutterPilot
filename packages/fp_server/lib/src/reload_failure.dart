@@ -50,9 +50,11 @@ void reportCompileFallback(CompileFallbackEvent event) {
 }
 
 /// The analyzer half of the reload-error fallback: the Dart files changed under
-/// [root] since [since], analyzed once with `dart analyze --format=machine`,
-/// reduced to actionable errors. Returns `''` when nothing changed, when the
-/// analyzer found nothing actionable, or when it failed or timed out.
+/// [root] since [since], analyzed with `dart analyze --format=machine` and
+/// reduced to actionable errors; then the files that import them when they
+/// have none.
+/// Returns `''` when nothing changed, when the analyzer found nothing
+/// actionable, or when it failed or timed out.
 ///
 /// [runner] is injected so a test can prove every branch — including the
 /// timeout and process-failure cleanup — without a live app or a real analyzer.
@@ -80,14 +82,24 @@ Future<String> analyzerFallbackErrors({
     return '';
   }
   final clock = Stopwatch()..start();
-  try {
+  Future<String> analyze(List<String> targets) async {
     final result = await runner([
       'dart',
       'analyze',
       '--format=machine',
-      ...files,
-    ], workingDirectory: root).timeout(timeout);
-    final text = analyzerErrorsIn('${result.stdout}\n${result.stderr}', root);
+      ...targets,
+    ], workingDirectory: root).timeout(timeout - clock.elapsed);
+    return analyzerErrorsIn('${result.stdout}\n${result.stderr}', root);
+  }
+
+  try {
+    var text = await analyze(files);
+    // Nothing wrong in the edited files: a rename breaks the callers, in
+    // files that were not touched.
+    if (text.isEmpty) {
+      final callers = importersOf(root, files);
+      if (callers.isNotEmpty) text = await analyze(callers);
+    }
     reportCompileFallback(
       CompileFallbackEvent(
         outcome: text.isEmpty ? 'analyzer-clean' : 'analyzer-errors',
@@ -107,6 +119,68 @@ Future<String> analyzerFallbackErrors({
     );
     return '';
   }
+}
+
+final _directive = RegExp(
+  r'''^\s*(import|export|part)\s+(?:of\s+)?['"]([^'"]+\.dart)['"]''',
+  multiLine: true,
+);
+
+/// The files under [root]'s `lib/` that import one of [files], also through
+/// a file that exports it, at most [max]. Analyzing all of `lib/` instead
+/// took 11 s for 375 files, and an app can have thousands.
+List<String> importersOf(String root, List<String> files, {int max = 100}) {
+  String plain(String path) => path.replaceAll(r'\', '/');
+  final lib = Directory('$root/lib');
+  if (!lib.existsSync()) return const [];
+  final libUri = lib.absolute.uri;
+  String? package;
+  try {
+    package = RegExp(
+      r'^name:\s*(\w+)',
+      multiLine: true,
+    ).firstMatch(File('$root/pubspec.yaml').readAsStringSync())?.group(1);
+  } on FileSystemException {
+    // Relative imports still resolve.
+  }
+
+  // Who takes a file in, and whether it passes it on to its own importers.
+  final uses = <String, List<({String path, bool passesOn})>>{};
+  try {
+    for (final file in lib.listSync(recursive: true, followLinks: false)) {
+      if (file is! File || !file.path.endsWith('.dart')) continue;
+      final text = file.readAsStringSync();
+      for (final match in _directive.allMatches(text)) {
+        final uri = match[2]!;
+        final own = 'package:$package/';
+        final target = uri.startsWith(own)
+            ? libUri.resolve(uri.substring(own.length))
+            : uri.contains(':')
+            ? null
+            : file.absolute.uri.resolve(uri);
+        if (target == null) continue;
+        (uses[plain(target.toFilePath())] ??= []).add((
+          path: file.path,
+          passesOn: match[1] != 'import',
+        ));
+      }
+    }
+  } on FileSystemException {
+    // A file deleted during the scan: what was read still counts.
+  }
+
+  final edited = {for (final f in files) plain(File(f).absolute.path)};
+  final reached = {...edited};
+  final queue = [...edited];
+  final found = <String>{};
+  while (queue.isNotEmpty) {
+    for (final user in uses[queue.removeLast()] ?? const []) {
+      final path = plain(File(user.path).absolute.path);
+      if (!edited.contains(path)) found.add(user.path);
+      if (user.passesOn && reached.add(path)) queue.add(path);
+    }
+  }
+  return found.take(max).toList();
 }
 
 /// What hot_reload / hot restart tells the agent when flutter_tools fails:
@@ -168,7 +242,8 @@ String analyzerErrorsIn(String output, String root, {int max = 8}) {
   for (final line in output.split('\n')) {
     final parts = line.split('|');
     if (parts.length < 8 || parts[0] != 'ERROR') continue;
-    var path = parts[3].replaceAll(r'\', '/');
+    // The machine format escapes a backslash with another.
+    var path = parts[3].replaceAll(r'\\', '/').replaceAll(r'\', '/');
     final prefix = '${root.replaceAll(r'\', '/')}/';
     if (path.startsWith(prefix)) path = path.substring(prefix.length);
     errors.add('$path:${parts[4]}:${parts[5]}: ${parts.sublist(7).join('|')}');

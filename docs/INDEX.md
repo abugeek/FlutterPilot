@@ -8,7 +8,7 @@ FlutterPilot documentation is organized into focused guides:
 
 ### **Getting Started**
 - **[README.md](../README.md)** — Overview, features, quick start
-- **[SETUP.md](./SETUP.md)** — Platform-specific installation and configuration
+- **[SETUP.md](./SETUP.md)** — Install, set up and update
 - **[GETTING_STARTED.md](#getting-started-guide)** ← Start here for first-time users
 
 ### **Using FlutterPilot**
@@ -35,9 +35,8 @@ FlutterPilot documentation is organized into focused guides:
 
 #### Get FlutterPilot working in my app
 → Go to [SETUP.md](./SETUP.md)
-- Platform-specific setup (iOS, Android, Web, macOS, Windows)
-- Plugin configuration
-- Verification steps
+- Install, set up and update with one command each
+- What each plugin needs
 
 #### Use FlutterPilot with Claude AI
 → Go to [AI_AGENTS.md](./AI_AGENTS.md)
@@ -295,7 +294,7 @@ Documentation is kept up-to-date with each release:
 - [TOOLS.generated.md](../TOOLS.generated.md) — Regenerated from the running
   server whenever a tool changes (`dart run
   packages/fp_server/tool/generate_tools_doc.dart`); never hand-edited
-- [SETUP.md](./SETUP.md) — Updated for new platforms
+- [SETUP.md](./SETUP.md) — Updated when the setup changes
 - [TROUBLESHOOTING.md](./TROUBLESHOOTING.md) — Updated for new issues
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Updated for major refactors
 

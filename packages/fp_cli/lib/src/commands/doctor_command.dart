@@ -9,8 +9,10 @@ import 'package:yaml/yaml.dart';
 
 import '../devices_check.dart';
 import '../dtd_discovery.dart';
+import '../install_source.dart';
 import 'init_command.dart';
 import 'mcp_command.dart';
+import 'upgrade_command.dart';
 
 /// One finding: [ok] false with a [fix] is a problem; [warn] is advice.
 class DoctorCheck {
@@ -86,11 +88,13 @@ class DoctorCommand extends Command<void> {
       p.absolute(argResults!['project-root'] as String),
     );
     stdout.writeln('FlutterPilot doctor — $project\n');
-    final checks = [
-      ...checkProject(project),
-      ...await checkRunningApp(project),
-      ...await checkDevices(),
-    ];
+    // None needs another, and all wait on something outside.
+    final (versions, app, devices) = await (
+      checkVersions(project),
+      checkRunningApp(project),
+      checkDevices(),
+    ).wait;
+    final checks = [...versions, ...checkProject(project), ...app, ...devices];
     for (final c in checks) {
       stdout.writeln(c);
     }
@@ -101,6 +105,59 @@ class DoctorCommand extends Command<void> {
           : '\n$problems problem${problems == 1 ? '' : 's'} found.',
     );
     if (problems > 0) exitCode = 1;
+  }
+
+  /// Whether FlutterPilot is current, and its three copies (this CLI, the
+  /// server it built, the app's SDK) are the same one.
+  static Future<List<DoctorCheck>> checkVersions(
+    String project, {
+    CliInstall? install,
+    Future<Newer> Function(CliInstall)? newer,
+  }) async {
+    install ??= await CliInstall.detect();
+    final latest = install.origin == CliOrigin.checkout
+        ? Newer.none
+        : await (newer ?? (i) => i.newer())(install);
+    final checks = [
+      if (latest.name case final name?)
+        DoctorCheck.warn(
+          'FlutterPilot ${install.label}: $name is available',
+          'fp upgrade',
+        )
+      else
+        DoctorCheck.ok(
+          'FlutterPilot ${install.label}'
+          '${latest.known ? '' : ' (could not check for a newer one)'}',
+        ),
+    ];
+    if (install.origin == CliOrigin.checkout) return checks;
+    final built = McpInstallCommand.builtServer();
+    if (built != null && built.id != install.id) {
+      checks.add(
+        const DoctorCheck.warn(
+          'The MCP server was built by another version of this CLI',
+          'fp mcp install  (rebuilds it), then restart the MCP client',
+        ),
+      );
+    }
+    final lock = File(p.join(project, 'pubspec.lock'));
+    final sdk = lock.existsSync()
+        ? UpgradeCommand.lockedPackages(lock.readAsStringSync())['fp_sdk']
+        : null;
+    // A newer one is known already, and the fix is the same.
+    if (sdk != null &&
+        latest.name == null &&
+        // From git, the app may be ahead of a CLI from pub.dev.
+        (install.origin == CliOrigin.git || !sdk.contains('git')) &&
+        sdk != install.label) {
+      checks.add(
+        DoctorCheck.warn(
+          "The app's fp_sdk is $sdk, this CLI ${install.label}",
+          'fp upgrade',
+        ),
+      );
+    }
+    return checks;
   }
 
   /// What can be checked from the files alone.
@@ -184,6 +241,14 @@ class DoctorCommand extends Command<void> {
             '$plugin is added but not wired ($symbol is never used): its '
             'tools stay hidden',
             wiring,
+          ),
+        );
+      } else if (plugin == 'fp_dio' && dioUnhooked(source)) {
+        checks.add(
+          const DoctorCheck.warn(
+            'fp_dio is registered but hooked into no Dio: its tools see no '
+            'requests',
+            dioHook,
           ),
         );
       } else {
@@ -421,13 +486,17 @@ class DoctorCommand extends Command<void> {
   }) async {
     final file = File(p.join(project, '.dart_tool', 'flutterpilot_vm_uri'));
     const start = 'flutter run, flutterpilot dev or your IDE';
+    final saved = file.existsSync()
+        ? _wsUri(file.readAsStringSync().trim())
+        : null;
+    final savedAnswers = saved == null ? null : portOpen(saved);
     final fromDtd =
         (await (dtdApps ?? DtdDiscovery.apps)())
             .where((a) => a.isUnder([Directory(project)], maxDepth: 0))
             .toList()
           ..sort((a, b) => b.started.compareTo(a.started));
     final uris = [
-      if (file.existsSync()) _wsUri(file.readAsStringSync().trim()),
+      if (saved != null && await savedAnswers!) saved,
       for (final app in fromDtd) app.uri,
     ];
     for (final uri in uris) {

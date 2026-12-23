@@ -10,6 +10,17 @@ import 'dart:io';
 /// text, end exclusive.
 typedef ConstructorSpan = ({int offset, int end, List<String> namedArgs});
 
+final _prefixRe = RegExp(
+  r'(?:(?:return|yield)\s+|(?:(?:final|const|var)\s+)?[A-Za-z_$][\w$]*\s*[:=]\s*)',
+);
+final _headRe = RegExp(
+  r'(?:const\s+|new\s+)?(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*(?:<[^()]*?>)?(?:\.[A-Za-z_$][\w$]*)?(?:<[^()]*?>)?\s*\(',
+);
+final _namedArgRe = RegExp(r'([A-Za-z_$][\w$]*)\s*:(?!:)');
+final _typeHeadRe = RegExp(
+  r'(?:const\s+|new\s+)?([A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)?\s*\(',
+);
+
 /// The call starting at 1-based [line]:[column] of [source], or null when no
 /// `Name(` / `Name.named(` / `Name<T>(` starts there or its parentheses
 /// never close.
@@ -20,21 +31,31 @@ ConstructorSpan? constructorSpanAt(String source, int line, int column) {
     if (next < 0) return null;
     offset = next + 1;
   }
-  final lineStart = offset;
-  offset += column - 1;
+  return _constructorSpanAtOffset(
+    source,
+    offset,
+    offset + column - 1,
+    column == 1,
+  );
+}
+
+ConstructorSpan? _constructorSpanAtOffset(
+  String source,
+  int lineStart,
+  int offset,
+  bool atColOne,
+) {
   if (offset < 0 || offset >= source.length) return null;
 
   // If column == 1, skip leading whitespace on the line
-  if (column == 1) {
+  if (atColOne) {
     while (offset < source.length &&
-        (source[offset] == ' ' || source[offset] == '\t')) {
+        (source.codeUnitAt(offset) == 32 || source.codeUnitAt(offset) == 9)) {
       offset++;
     }
     // If the line starts with 'return ', 'yield ', a declaration, or a named argument,
     // advance past it to the constructor call.
-    final prefixMatch = RegExp(
-      r'(?:(?:return|yield)\s+|(?:(?:final|const|var)\s+)?[A-Za-z_$][\w$]*\s*[:=]\s*)',
-    ).matchAsPrefix(source, offset);
+    final prefixMatch = _prefixRe.matchAsPrefix(source, offset);
     if (prefixMatch != null) {
       offset = prefixMatch.end;
     }
@@ -48,23 +69,24 @@ ConstructorSpan? constructorSpanAt(String source, int line, int column) {
   // If offset is preceded by a dot (e.g. named constructor or library prefix),
   // rewind across the dot and the preceding identifier / type arguments.
   while (offset > lineStart &&
-      (source[offset - 1] == '.' ||
-          (offset >= lineStart + 1 && source[offset] == '.'))) {
-    if (source[offset] == '.') {
+      (source.codeUnitAt(offset - 1) == 46 ||
+          (offset >= lineStart + 1 && source.codeUnitAt(offset) == 46))) {
+    if (source.codeUnitAt(offset) == 46) {
       offset--;
     }
     var prev = offset;
-    if (prev > lineStart && source[prev - 1] == '.') prev--;
-    while (prev > lineStart && _isSpace(source[prev - 1])) {
+    if (prev > lineStart && source.codeUnitAt(prev - 1) == 46) prev--;
+    while (prev > lineStart && _isSpaceUnit(source.codeUnitAt(prev - 1))) {
       prev--;
     }
     // Skip type arguments: e.g. List<T>.filled
-    if (prev > lineStart && source[prev - 1] == '>') {
+    if (prev > lineStart && source.codeUnitAt(prev - 1) == 62) {
       var depth = 1;
       prev--;
       while (prev > lineStart && depth > 0) {
-        if (source[prev - 1] == '>') depth++;
-        if (source[prev - 1] == '<') depth--;
+        final cu = source.codeUnitAt(prev - 1);
+        if (cu == 62) depth++;
+        if (cu == 60) depth--;
         prev--;
       }
     }
@@ -79,66 +101,64 @@ ConstructorSpan? constructorSpanAt(String source, int line, int column) {
   }
 
   // If preceded by 'const ' or 'new ', include it
-  final before = source.substring(lineStart, offset);
-  if (before.endsWith('const ')) {
+  if (offset - lineStart >= 6 && source.startsWith('const ', offset - 6)) {
     offset -= 6;
-  } else if (before.endsWith('new ')) {
+  } else if (offset - lineStart >= 4 && source.startsWith('new ', offset - 4)) {
     offset -= 4;
   }
 
-  final head = RegExp(
-    r'(?:const\s+|new\s+)?(?:[A-Za-z_$][\w$]*\.)*[A-Za-z_$][\w$]*(?:<[^()]*?>)?(?:\.[A-Za-z_$][\w$]*)?(?:<[^()]*?>)?\s*\(',
-  ).matchAsPrefix(source, offset);
+  final head = _headRe.matchAsPrefix(source, offset);
   if (head == null) return null;
 
   final named = <String>[];
   var depth = 0; // parentheses, brackets and braces of the call
   var i = head.end - 1;
   var argStart = true; // at the start of a top-level argument
-  while (i < source.length) {
-    final c = source[i];
-    final next = i + 1 < source.length ? source[i + 1] : '';
-    if (c == '/' && next == '/') {
+  final len = source.length;
+  while (i < len) {
+    final cu = source.codeUnitAt(i);
+    final nextCu = i + 1 < len ? source.codeUnitAt(i + 1) : -1;
+    if (cu == 47 && nextCu == 47) {
       final eol = source.indexOf('\n', i);
-      i = eol < 0 ? source.length : eol;
+      i = eol < 0 ? len : eol;
       continue;
     }
-    if (c == '/' && next == '*') {
+    if (cu == 47 && nextCu == 42) {
       final close = source.indexOf('*/', i + 2);
       if (close < 0) return null;
       i = close + 2;
       continue;
     }
-    if (c == '"' || c == "'") {
+    if (cu == 34 || cu == 39) {
       final after = _skipString(source, i);
       if (after == null) return null;
       i = after;
       argStart = false;
       continue;
     }
-    if (c == 'r' &&
-        (next == '"' || next == "'") &&
+    if (cu == 114 &&
+        (nextCu == 34 || nextCu == 39) &&
         !_identChar(source, i - 1)) {
       final after = _skipString(source, i + 1, raw: true);
       if (after == null) return null;
       i = after;
       continue;
     }
-    if (c == '(' || c == '[' || c == '{') {
+    if (cu == 40 || cu == 91 || cu == 123) {
       depth++;
       if (depth == 1) argStart = true;
-    } else if (c == ')' || c == ']' || c == '}') {
+    } else if (cu == 41 || cu == 93 || cu == 125) {
       depth--;
       if (depth == 0) {
         return (offset: offset, end: i + 1, namedArgs: named);
       }
-    } else if (depth == 1 && c == ',') {
+    } else if (depth == 1 && cu == 44) {
       argStart = true;
-    } else if (depth == 1 && argStart && _identStart(c)) {
-      final m = RegExp(r'([A-Za-z_$][\w$]*)\s*:(?!:)').matchAsPrefix(source, i);
+    } else if (depth == 1 && argStart && _identStartUnit(cu)) {
+      final m = _namedArgRe.matchAsPrefix(source, i);
       if (m != null) named.add(m.group(1)!);
       argStart = false;
-    } else if (!_isSpace(c)) {
+    } else if (!_isSpaceUnit(cu)) {
       argStart = false;
     }
     i++;
@@ -153,23 +173,18 @@ ConstructorSpan? enclosingConstructorSpan(
   int targetEnd, {
   int? hintLine,
 }) {
-  var currentLine = hintLine ?? 1;
-  if (hintLine == null) {
-    for (var j = 0; j < targetOffset && j < source.length; j++) {
-      if (source[j] == '\n') currentLine++;
-    }
-  }
-
   // Walk backwards from targetOffset to find the closest constructor call
-  // that encloses targetOffset..targetEnd.
+  // that encloses targetOffset..targetEnd, entering in O(1) via offset.
   var i = targetOffset - 1;
   while (i >= 0) {
-    if (source[i] == '\n') {
-      currentLine--;
-    } else if (source[i] == '(') {
+    if (source.codeUnitAt(i) == 40) {
       final lineStart = source.lastIndexOf('\n', i) + 1;
-      final col = (i - lineStart) + 1;
-      final span = constructorSpanAt(source, currentLine, col);
+      final span = _constructorSpanAtOffset(
+        source,
+        lineStart,
+        i,
+        i == lineStart,
+      );
       if (span != null && span.offset < targetOffset && span.end >= targetEnd) {
         return span;
       }
@@ -216,9 +231,11 @@ int? _skipString(String s, int start, {bool raw = false}) {
   return null;
 }
 
-bool _identStart(String c) => RegExp(r'[A-Za-z_$]').hasMatch(c);
-bool _identChar(String s, int i) => i >= 0 && RegExp(r'[\w$]').hasMatch(s[i]);
-bool _isSpace(String c) => c == ' ' || c == '\n' || c == '\t' || c == '\r';
+bool _identStartUnit(int cu) =>
+    (cu >= 65 && cu <= 90) || (cu >= 97 && cu <= 122) || cu == 95 || cu == 36;
+bool _identCharUnit(int cu) => _identStartUnit(cu) || (cu >= 48 && cu <= 57);
+bool _identChar(String s, int i) => i >= 0 && _identCharUnit(s.codeUnitAt(i));
+bool _isSpaceUnit(int cu) => cu == 32 || cu == 10 || cu == 9 || cu == 13;
 
 /// Result of finding a widget constructor call statically in Dart source files.
 typedef AstMatchResult = ({
@@ -272,7 +289,7 @@ AstMatchResult? findWidgetConstructorInSource(
   var matchLine = 1;
   var lastLineStart = 0;
   for (var i = 0; i < targetOffset; i++) {
-    if (source[i] == '\n') {
+    if (source.codeUnitAt(i) == 10) {
       matchLine++;
       lastLineStart = i + 1;
     }
@@ -289,11 +306,12 @@ AstMatchResult? findWidgetConstructorInSource(
 
   final span =
       enclosing ??
-      (source.substring(targetOffset).startsWith('Text')
-          ? constructorSpanAt(
+      (source.startsWith('Text', targetOffset)
+          ? _constructorSpanAtOffset(
               source,
-              matchLine,
-              (targetOffset - lastLineStart) + 1,
+              lastLineStart,
+              targetOffset,
+              targetOffset == lastLineStart,
             )
           : null);
   if (span == null) return null;
@@ -301,16 +319,14 @@ AstMatchResult? findWidgetConstructorInSource(
   var spanLine = 1;
   var spanLineStart = 0;
   for (var i = 0; i < span.offset; i++) {
-    if (source[i] == '\n') {
+    if (source.codeUnitAt(i) == 10) {
       spanLine++;
       spanLineStart = i + 1;
     }
   }
   final spanCol = (span.offset - spanLineStart) + 1;
 
-  final headMatch = RegExp(
-    r'(?:const\s+|new\s+)?([A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)?\s*\(',
-  ).matchAsPrefix(source, span.offset);
+  final headMatch = _typeHeadRe.matchAsPrefix(source, span.offset);
   final type = headMatch?.group(1);
 
   return (

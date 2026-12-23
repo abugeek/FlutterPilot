@@ -29,8 +29,9 @@ class AppCrawler {
   );
 
   static Map<String, dynamic> inspectScreenForCrawl() {
+    final interactive = PilotWidgetInspector.getInteractiveElements();
     final candidates = <Map<String, dynamic>>[];
-    for (final el in PilotWidgetInspector.getInteractiveElements()) {
+    for (final el in interactive) {
       final type = (el['type'] ?? '').toString();
       final label = (el['text'] ?? el['label'] ?? el['key'] ?? '').toString();
       if (!_navigationTypes.contains(type) || label.isEmpty) continue;
@@ -42,7 +43,7 @@ class AppCrawler {
         'bounds': el['bounds'],
       });
     }
-    final health = UiHealthAuditor.audit();
+    final health = UiHealthAuditor.audit(interactiveElements: interactive);
     return {
       'currentRoute': NavigationTracker.currentRoute.isEmpty
           ? '/'
