@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
+import '../checkout.dart';
 import '../dart_sdk.dart';
 import '../install_source.dart';
 import '../version.dart';
@@ -29,7 +30,9 @@ class UpgradeCommand extends Command<void> {
     DartRunner? dart,
     FlutterRunner? flutter,
     Future<ServerLaunch> Function(CliInstall)? server,
-  }) : _install = install ?? CliInstall.detect,
+    Checkout? checkout,
+  }) : _checkout = checkout,
+       _install = install ?? CliInstall.detect,
        _newer = newer ?? ((install) => install.newer()),
        _dart = dart ?? _runDart,
        _flutter = flutter ?? runFlutter,
@@ -57,6 +60,7 @@ class UpgradeCommand extends Command<void> {
   final DartRunner _dart;
   final FlutterRunner _flutter;
   final Future<ServerLaunch> Function(CliInstall) _server;
+  final Checkout? _checkout;
 
   @override
   final String name = 'upgrade';
@@ -178,6 +182,9 @@ class UpgradeCommand extends Command<void> {
     final packages = <String>{};
     final pinned = <String>{};
     var movedToGit = false;
+    final commit = install.origin == CliOrigin.checkout
+        ? await _checkoutCommit(lockBefore)
+        : install.commit;
     for (final section in [
       'dependencies',
       'dev_dependencies',
@@ -203,7 +210,7 @@ class UpgradeCommand extends Command<void> {
           final ref = from['git'] is Map ? '${from['git']['ref']}' : '';
           if (!RegExp(r'^[0-9a-f]{7,40}$').hasMatch(ref)) continue;
           // One commit: pub would stay on it forever.
-          if (install.commit case final commit?) {
+          if (commit != null) {
             editor.update([section, name, 'git', 'ref'], commit);
           } else {
             pinned.add('$name');
@@ -227,6 +234,7 @@ class UpgradeCommand extends Command<void> {
         'left there. Change its ref to update.',
       );
     }
+    if (pinned.length == packages.length) return false;
     if (movedToGit) {
       stdout.writeln('📦 Taking them from git, where this CLI came from.');
       // The plugins ask for pub.dev's fp_sdk: this makes it one for all.
@@ -264,6 +272,45 @@ class UpgradeCommand extends Command<void> {
           : "✅ Updated the app's packages:\n${moved.join('\n')}",
     );
     return moved.isNotEmpty;
+  }
+
+  /// The commit of this checkout, when the app can take it: a remote has it,
+  /// and it is ahead of what the app is at now.
+  Future<String?> _checkoutCommit(String? lock) async {
+    final at = lockedCommit(lock ?? '', 'fp_sdk');
+    final server = await McpInstallCommand.serverPackage(null);
+    final checkout = _checkout ?? (server == null ? null : Checkout(server));
+    if (at == null || checkout == null) return null;
+    final head = await checkout.head();
+    if (head == null || (await checkout.changesSince(at) ?? 0) == 0) {
+      return null;
+    }
+    if (!head.pushed) {
+      stdout.writeln(
+        'ℹ️ This checkout is ahead of the app, but its commit '
+        '${head.commit.substring(0, 7)} is not pushed, so pub cannot take it. '
+        'Push it and run this again.',
+      );
+      return null;
+    }
+    return head.commit;
+  }
+
+  /// The git commit a `pubspec.lock` has [package] at; null for one from
+  /// elsewhere.
+  static String? lockedCommit(String lock, String package) {
+    final yaml = loadYaml(lock);
+    return switch (yaml) {
+      {'packages': final Map packages} => switch (packages[package]) {
+        {
+          'source': 'git',
+          'description': {'resolved-ref': final String commit},
+        } =>
+          commit,
+        _ => null,
+      },
+      _ => null,
+    };
   }
 
   /// What each package in a `pubspec.lock` is at: a version, or a version

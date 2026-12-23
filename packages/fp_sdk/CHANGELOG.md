@@ -1,5 +1,8 @@
 ## Unreleased
 
+- Design audits recognize a 4dp grid that the app scales to the screen (×0.96)
+  and no longer list every gap of it.
+- An action does not call errors new that `get_errors` has shown.
 - Design audits name a heading (an AppBar or dialog title, a `Semantics`
   header) smaller than the body text, and text under 10 sp.
 - Health audits say when part of a screen has no layout after an error,

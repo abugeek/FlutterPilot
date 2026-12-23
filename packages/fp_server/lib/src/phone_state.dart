@@ -27,6 +27,15 @@ class PhoneState {
       'Unlock it and keep it unlocked while the app installs and runs: iOS '
       'suspends a locked app, and system dialogs need the screen.';
 
+  /// Connected, but its shell does not even run `echo`.
+  factory PhoneState.frozen(String serial) => PhoneState(
+    problem: '$serial is frozen: adb lists it, but nothing runs on it',
+    summary: 'frozen',
+    fix:
+        '${serial.startsWith('emulator-') ? 'Close the emulator and start it again (it freezes when this computer runs out of memory)' : 'Restart the phone or plug it in again'}, '
+        'then launch_app(relaunch: true).',
+  );
+
   factory PhoneState.android(AndroidDeviceState s) =>
       PhoneState(problem: s.problem, summary: s.describe());
 }

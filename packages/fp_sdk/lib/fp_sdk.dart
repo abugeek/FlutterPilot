@@ -500,6 +500,9 @@ class FlutterPilot {
   /// Extracts instant post-action state for telemetry and feedback.
   static int _errorsReported = 0;
 
+  /// The errors so far were shown in another answer than an action's.
+  static void errorsRead() => _errorsReported = ErrorInspector.capturedCount;
+
   static Future<Map<String, dynamic>> getPostActionState({
     String? previousRoute,
     Duration? settleTimeout,

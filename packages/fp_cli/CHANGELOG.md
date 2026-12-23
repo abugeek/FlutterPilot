@@ -2,6 +2,15 @@
 
 - `fp check` hot reloads the running app and reports what the edits broke.
   `fp check --install` has Claude Code or Codex run it before it finishes.
+- The `fp check` hook starts the CLI by a name the shell can find (`fp.bat` in
+  Git Bash, or `flutterpilot`), reports a reload that failed for a reason it
+  could not find, and is not written into a hooks file that is in git.
+- `fp upgrade` replaces the server a shared config starts by name
+  (`fp_server`) instead of writing one machine's path into the config, and
+  from a checkout moves the app to the checkout's commit once it is pushed.
+  `fp doctor` says when either is behind the checkout.
+- A Codex config with its `args` over several lines is read.
+- A compiled `fp` finds the server of its checkout.
 - Two `fp mcp install` runs at once no longer leave a project without a
   server.
 - A compiled `fp` runs commands with Flutter's Dart instead of itself.

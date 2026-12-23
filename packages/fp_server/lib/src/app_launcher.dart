@@ -426,6 +426,30 @@ int? runningLaunchPid(Directory root, {String? device}) {
   return _isRunning(pid) ? pid : null;
 }
 
+/// The logs of the launches in [root] that still run: the one on [device],
+/// else all of them. A server that did not launch the app (a new agent
+/// session, `fp check`) knows its device only as `default`.
+List<File> runningLaunchLogs(Directory root, {String? device}) {
+  File log(String? slot) =>
+      File(p.join(root.path, launchFileFor(launchLogFile, slot)));
+  if (runningLaunchPid(root, device: device) != null) {
+    if (log(device) case final own when own.existsSync()) return [own];
+  }
+  final pidFile = RegExp(r'^flutterpilot_run(?:\.(.+))?\.pid$');
+  try {
+    return [
+      for (final file in Directory(
+        p.join(root.path, '.dart_tool'),
+      ).listSync().whereType<File>())
+        if (pidFile.firstMatch(p.basename(file.path)) case final match?)
+          if (runningLaunchPid(root, device: match[1]) != null)
+            if (log(match[1]) case final own when own.existsSync()) own,
+    ];
+  } on FileSystemException {
+    return const [];
+  }
+}
+
 final _winKernel32 = Platform.isWindows ? _WinKernel32() : null;
 
 class _WinKernel32 {
@@ -654,6 +678,12 @@ Future<int> superviseLaunch(List<String> args) async {
     code = await process.exitCode;
   } on ProcessException catch (e) {
     sink.writeln('Could not start "${args[1]}": ${e.message}');
+    if (Platform.isWindows && args[1].endsWith('.sh')) {
+      sink.writeln(
+        'It is a shell script: install Git for Windows (its bash runs it), '
+        'or name a .bat in flutterpilot/launch.json.',
+      );
+    }
     code = 127;
   }
   sink.writeln('\n$_exitMarker$code');

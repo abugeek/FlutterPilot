@@ -528,21 +528,41 @@ class McpInstallCommand extends Command<void> {
       final name = table.substring(key.length + 1);
       if (name.contains('.')) continue; // [mcp_servers.x.env]
       final entry = <String, dynamic>{};
-      for (final line in lines.skip(1)) {
-        final eq = line.indexOf('=');
+      for (var i = 1; i < lines.length; i++) {
+        final eq = lines[i].indexOf('=');
         if (eq < 0) continue;
-        try {
-          entry[line.substring(0, eq).trim()] = jsonDecode(
-            line.substring(eq + 1).trim(),
-          );
-        } on FormatException {
-          // A value JSON can't read (a 'literal' string, an inline table).
-          entry[line.substring(0, eq).trim()] = line.substring(eq + 1).trim();
+        final name = lines[i].substring(0, eq).trim();
+        final value = lines[i].substring(eq + 1).trim();
+        // A value JSON can't read (a 'literal' string, an inline table) is
+        // kept as text.
+        entry[name] = _tomlValue(value) ?? value;
+        if (entry[name] is String && value.startsWith('[')) {
+          // A list over several lines, as Codex writes long ones.
+          var list = value;
+          for (var end = i + 1; end < lines.length; end++) {
+            final line = lines[end].trim();
+            if (!line.startsWith('#')) list += line;
+            if (_tomlValue(list) case final List<dynamic> whole) {
+              entry[name] = whole;
+              i = end;
+              break;
+            }
+          }
         }
       }
       servers[name] = entry;
     }
     return servers;
+  }
+
+  /// [text] as JSON reads it, but for the comma TOML allows after a list's
+  /// last item; null when it can't.
+  static Object? _tomlValue(String text) {
+    try {
+      return jsonDecode(text.replaceFirst(RegExp(r',\s*\]$'), ']'));
+    } on FormatException {
+      return null;
+    }
   }
 
   /// [_editServers] for Codex's TOML: the `[mcp_servers.<name>]` table is
@@ -582,22 +602,111 @@ class McpInstallCommand extends Command<void> {
     return result;
   }
 
+  /// The server commands without a path in [project]'s client configs, each
+  /// with the compiled server it starts on this machine.
+  static Map<String, String> serversByName(String project, {String? path}) {
+    final found = <String, String>{};
+    for (final client in McpClient.values) {
+      final ServerLaunch? launch;
+      try {
+        launch = installedLaunch(project, client);
+      } catch (_) {
+        continue;
+      }
+      final name = launch?.command;
+      if (name == null || !_serverNames.contains(name)) continue;
+      final file = DoctorCommand.findOnPath(name, path: path);
+      if (file != null && !_isScript(file)) found[name] = file;
+    }
+    return found;
+  }
+
+  /// One that starts the server (pub's own, or the user's) is not a server.
+  static bool _isScript(String file) {
+    if (const {'.bat', '.cmd'}.contains(p.extension(file).toLowerCase())) {
+      return true;
+    }
+    final start = File(file).openSync();
+    try {
+      return String.fromCharCodes(start.readSync(2)) == '#!';
+    } finally {
+      start.closeSync();
+    }
+  }
+
+  static const _serverNames = {
+    'fp_server',
+    'fp_server.exe',
+    'flutterpilot_server',
+    'flutterpilot_server.exe',
+  };
+
+  /// Puts a copy of the server [built] at [file], also while a client is
+  /// running the old one. False when it is there already, or [file] is a link
+  /// to it.
+  static bool replaceServer(String file, String built) {
+    final to = File(file);
+    final from = File(built);
+    if (!from.existsSync() ||
+        p.equals(
+          to.resolveSymbolicLinksSync(),
+          from.resolveSymbolicLinksSync(),
+        ) ||
+        to.lengthSync() == from.lengthSync() &&
+            _sameBytes(to.readAsBytesSync(), from.readAsBytesSync())) {
+      return false;
+    }
+    final fresh = from.copySync('$file.$pid.new');
+    final old = '$file.${DateTime.now().millisecondsSinceEpoch}.old';
+    to.renameSync(old);
+    try {
+      fresh.renameSync(file);
+    } on FileSystemException {
+      File(old).renameSync(file);
+      rethrow;
+    }
+    try {
+      File(old).deleteSync();
+    } on FileSystemException {
+      // Windows keeps a program that is running.
+    }
+    return true;
+  }
+
+  static bool _sameBytes(List<int> a, List<int> b) {
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   /// Points the `flutterpilot` server [client]'s config already has at
   /// [launch], keeping its options (`--tools core`, `-p`, …). Null when the
   /// config has none, or starts [launch] already.
   static String? updateLaunch(
     String project,
     McpClient client,
-    ServerLaunch launch,
-  ) {
+    ServerLaunch launch, {
+    String? path,
+  }) {
     final ServerLaunch? before;
     try {
       before = installedLaunch(project, client);
     } catch (_) {
-      return 'ℹ️ ${client.label}: ${client.configPath} is not plain JSON: check '
+      return 'ℹ️ ${client.label}: ${client.configPath} could not be read: check '
           'that it starts ${launch.command}';
     }
     if (before == null) return null;
+    // A shared config names the server without a path, for every machine that
+    // has it: that stays, and the file it starts here is replaced.
+    if (p.basename(before.command) == before.command &&
+        !before.command.startsWith('dart') &&
+        DoctorCommand.onPath(before.command, path: path)) {
+      final file = serversByName(project, path: path)[before.command];
+      return file != null && replaceServer(file, launch.command)
+          ? '✅ Updated $file, which ${client.configPath} starts by name.'
+          : null;
+    }
     // `dart run <script> <options>`: the options start after the script.
     final script = p.basename(before.command).startsWith('dart')
         ? before.args.indexWhere((a) => a.endsWith('.dart')) + 1
@@ -655,10 +764,9 @@ class McpInstallCommand extends Command<void> {
       final lib = await Isolate.resolvePackageUri(
         Uri.parse('package:fp_cli/fp_cli.dart'),
       );
-      if (lib == null) return null;
-      dir = p.normalize(
-        p.join(p.dirname(lib.toFilePath()), '..', '..', 'fp_server'),
-      );
+      // A compiled CLI has no package URIs: it is in fp_cli's build folder.
+      final inPackage = lib?.toFilePath() ?? Platform.resolvedExecutable;
+      dir = p.normalize(p.join(p.dirname(inPackage), '..', '..', 'fp_server'));
       if (!File(p.join(dir, 'bin', 'fp_server.dart')).existsSync()) {
         return null;
       }

@@ -79,6 +79,9 @@ AI client and relaunch the app. In your other apps, run it again: only their
 packages are left to move. `fp upgrade --check` only looks, and `fp doctor`
 also tells you when something newer is out.
 
+A config that starts the server by name (`fp_server`, so a team can share the
+file) stays as it is: the program of that name on your `PATH` is replaced.
+
 From before `fp upgrade` existed: repeat step 1, then `fp upgrade`.
 
 ## Without changing the app

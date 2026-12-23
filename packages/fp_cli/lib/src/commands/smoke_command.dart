@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
+import '../dart_sdk.dart';
 import '../smoke.dart';
 import 'mcp_command.dart';
 
@@ -308,7 +309,7 @@ class SmokeCommand extends Command<void> {
       return (executable: compiled.path, args: args, workingDirectory: null);
     }
     return (
-      executable: 'dart',
+      executable: dartExecutable,
       args: ['run', p.join(dir, 'bin', 'fp_server.dart'), ...args],
       workingDirectory: dir,
     );

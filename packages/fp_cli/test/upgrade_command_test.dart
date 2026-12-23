@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:args/command_runner.dart';
 import 'package:fp_cli/fp_cli.dart';
+import 'package:fp_cli/src/checkout.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
@@ -38,6 +39,7 @@ void main() {
     CliInstall install, {
     Newer newer = Newer.none,
     List<String> args = const [],
+    Checkout? checkout,
   }) =>
       (CommandRunner<void>('fp', '')..addCommand(
             UpgradeCommand(
@@ -54,6 +56,7 @@ void main() {
               },
               server: (_) async =>
                   (command: '/new/fp_server', args: <String>[]),
+              checkout: checkout,
             ),
           ))
           .run(['upgrade', '-p', app.path, ...args]);
@@ -168,6 +171,140 @@ void main() {
     });
     // Only the clients that had it.
     expect(file('.cursor/mcp.json').existsSync(), isFalse);
+  });
+
+  // Field case: a team's configs start "fp_server" by name. An update wrote
+  // one machine's path into all of them, or left the old server running.
+  group('a config that names the server without a path', () {
+    late Directory bin;
+    late File server;
+    late File built;
+    const config = '{"mcpServers":{"flutterpilot":{"command":"fp_server"}}}';
+
+    String? update() => McpInstallCommand.updateLaunch(
+      app.path,
+      McpClient.claude,
+      (command: built.path, args: const []),
+      path: bin.path,
+    );
+
+    setUp(() {
+      file('.mcp.json').writeAsStringSync(config);
+      bin = Directory(p.join(app.path, 'bin'))..createSync();
+      server = File(p.join(bin.path, 'fp_server'))..writeAsStringSync('old');
+      built = File(p.join(app.path, 'built'))..writeAsStringSync('new');
+    });
+    tearDown(() => expect(file('.mcp.json').readAsStringSync(), config));
+
+    test('keeps it, and the server there is replaced once', () {
+      expect(update(), contains('starts by name'));
+      expect(server.readAsStringSync(), 'new');
+      expect(bin.listSync(), hasLength(1));
+      expect(update(), isNull);
+    });
+
+    // Field case: Codex splits a long list over lines; its server, under the
+    // older name, was then neither checked nor updated.
+    test('in a Codex config with its args over several lines', () {
+      const toml =
+          '[mcp_servers.dart]\ncommand = "dart"\nargs = [\n    "mcp-server",\n]'
+          '\n\n[mcp_servers.flutterpilot]\ncommand = "flutterpilot_server"\n'
+          'args = [\n    # this folder\n    "-p",\n    ".",\n]\n';
+      file('.codex/config.toml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(toml);
+      final old = File(p.join(bin.path, 'flutterpilot_server'))
+        ..writeAsStringSync('older');
+      expect(
+        McpInstallCommand.installedLaunch(app.path, McpClient.codex)?.args,
+        ['-p', '.'],
+      );
+      expect(McpInstallCommand.serversByName(app.path, path: bin.path), {
+        'fp_server': server.path,
+        'flutterpilot_server': old.path,
+      });
+      McpInstallCommand.updateLaunch(app.path, McpClient.codex, (
+        command: built.path,
+        args: const [],
+      ), path: bin.path);
+      expect(old.readAsStringSync(), 'new');
+      expect(file('.codex/config.toml').readAsStringSync(), toml);
+    });
+
+    test('a script of that name is left alone', () {
+      server.writeAsStringSync('#!/bin/sh\nexec dart run x');
+      expect(update(), isNull);
+      expect(server.readAsStringSync(), startsWith('#!'));
+    });
+
+    test('a link to the built server stays a link', () {
+      server.deleteSync();
+      Link(server.path).createSync(built.path);
+      expect(update(), isNull);
+      expect(FileSystemEntity.isLinkSync(server.path), isTrue);
+    }, testOn: '!windows');
+  });
+
+  group('a CLI from a checkout', () {
+    late Directory repo;
+    late String first;
+
+    String run(List<String> args) {
+      final result = Process.runSync('git', [
+        '-C',
+        repo.path,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'commit.gpgsign=false',
+        ...args,
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      return '${result.stdout}'.trim();
+    }
+
+    String commit(String path, String text) {
+      File(p.join(repo.path, path))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(text);
+      run(['add', '-A']);
+      run(['commit', '-qm', text]);
+      return run(['rev-parse', 'HEAD']);
+    }
+
+    setUp(() {
+      repo = Directory.systemTemp.createTempSync('fp_checkout_');
+      run(['init', '-q']);
+      first = commit('packages/fp_sdk/lib/a.dart', 'one');
+      file('pubspec.yaml').writeAsStringSync(gitPubspec(first));
+      file('pubspec.lock').writeAsStringSync(lock(first));
+    });
+    tearDown(() => repo.deleteSync(recursive: true));
+
+    test('counts only what changes the app', () async {
+      final checkout = Checkout(repo.path);
+      commit('docs/a.md', 'docs');
+      expect(await checkout.changesSince(first), 0);
+      commit('packages/fp_sdk/lib/a.dart', 'two');
+      expect(await checkout.changesSince(first), 1);
+      expect(await checkout.changesSince(oldCommit), isNull);
+    });
+
+    test('moves the app to its commit once that is pushed', () async {
+      final second = commit('packages/fp_sdk/lib/a.dart', 'two');
+      final checkout = Checkout(repo.path);
+      const install = CliInstall.checkout();
+      await upgrade(install, checkout: checkout);
+      expect(file('pubspec.yaml').readAsStringSync(), gitPubspec(first));
+      expect(flutter, isEmpty);
+
+      run(['update-ref', 'refs/remotes/origin/main', second]);
+      await upgrade(install, checkout: checkout);
+      expect(file('pubspec.yaml').readAsStringSync(), contains(second));
+      expect(flutter, hasLength(1));
+    });
   });
 
   group('where the CLI came from', () {

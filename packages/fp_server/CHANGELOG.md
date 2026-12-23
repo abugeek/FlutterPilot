@@ -1,5 +1,11 @@
 ## Unreleased
 
+- A frozen phone or emulator no longer hangs a call for good: the answer comes
+  within about 20 s and says that the device is frozen.
+- `launch_app` runs a shell script named in `launch.json` on Windows, with the
+  bash of Git for Windows.
+- `hot_reload` finds the compiler's error in the log of an app that another
+  session launched on a named device; it ran the analyzer, up to 30 s, before.
 - A web app started with `launch_app` or `fp dev -d chrome` goes on drawing
   while another window covers the browser; taps took 1.4 s and showed nothing.
 - A wait that times out (`wait_for`, `tap_widget(waitFor:)`) answers with what

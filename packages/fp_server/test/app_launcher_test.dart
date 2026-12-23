@@ -232,6 +232,20 @@ void main() {
       expect(runningLaunchPid(tmp, device: 'ios'), pid);
       expect(runningLaunchPid(tmp, device: 'macos'), isNull);
       expect(runningLaunchPid(tmp), isNull);
+      // Field case: another session than the one that launched the app knows
+      // its device as `default`, and took 30 s to miss what this log says.
+      List<String> logs(String? device) => [
+        for (final f in runningLaunchLogs(tmp, device: device))
+          f.path.replaceAll(r'\', '/').split('/').last,
+      ];
+      expect(logs('default'), isEmpty);
+      for (final slot in ['ios', 'macos']) {
+        File(
+          '${tmp.path}/.dart_tool/flutterpilot_run.$slot.log',
+        ).writeAsStringSync('');
+      }
+      expect(logs('default'), ['flutterpilot_run.ios.log']);
+      expect(logs('ios'), ['flutterpilot_run.ios.log']);
     });
 
     test('a new log keeps the previous one per device', () {

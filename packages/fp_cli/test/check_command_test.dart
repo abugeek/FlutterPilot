@@ -73,6 +73,27 @@ void main() {
     });
   });
 
+  // Field case: only a script named `flutterpilot` was on the PATH, and the
+  // hook ran `fp`.
+  test('the hook starts the CLI by a name that is there', () {
+    final root = Directory.systemTemp.createTempSync('fp_path_');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final bin = Directory('${root.path}/bin')..createSync();
+    String command() => CheckCommand.shellCommand(
+      path: root.path,
+      environment: {'PUB_CACHE': root.path},
+      isWindows: Platform.isWindows,
+    );
+    expect(command(), 'fp');
+    final pub = Platform.isWindows ? 'fp.bat' : 'fp';
+    File('${bin.path}/$pub').createSync();
+    expect(command(), endsWith('/bin/$pub'));
+    File('${root.path}/flutterpilot').createSync();
+    expect(command(), 'flutterpilot');
+    File('${root.path}/$pub').createSync();
+    expect(command(), pub);
+  });
+
   test('Codex gets one command line that names the project', () {
     final codex = CheckCommand.codexHandler('/x/fp', '/my app');
     expect(codex['command'], '"/x/fp" check --hook -p "/my app"');
@@ -100,6 +121,7 @@ void main() {
     for (final answer in [
       failed('Applied hot reload — ERRORS DETECTED', {'status': 'error'}),
       failed('reloadSources failed: the code does not compile.\nlib/a.dart'),
+      failed('reloadSources failed: \nHINT: usually a compile error — run it'),
     ]) {
       expect(CheckCommand.verdict(answer).ran, isTrue);
       expect(CheckCommand.verdict(answer).problem, answer.text);

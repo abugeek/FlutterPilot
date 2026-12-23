@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../change_check.dart';
 import '../smoke.dart';
+import 'doctor_command.dart';
 import 'mcp_command.dart';
 import 'smoke_command.dart';
 
@@ -74,6 +75,14 @@ class CheckCommand extends Command<void> {
         if (chosen.isNotEmpty
             ? chosen.contains(host.name)
             : !install || HookHost.usedBy(project).contains(host)) {
+          if (install && chosen.isEmpty && _tracked(project, host.file)) {
+            stdout.writeln(
+              'ℹ️ ${host.label}: skipped, as ${host.file} is in git and the '
+              'hook names a path of this computer. Add it anyway with '
+              '"fp check --install -c ${host.name}", and do not commit it.',
+            );
+            continue;
+          }
           _setHook(project, host, install: install);
         }
       }
@@ -160,7 +169,9 @@ class CheckCommand extends Command<void> {
     if (!reload.isError) return (ran: true, problem: null);
     final found =
         const {'error', 'overflow'}.contains(reload.structured?['status']) ||
-        text.contains('the code does not compile');
+        text.contains('the code does not compile') ||
+        // It failed, and finding out where took too long.
+        text.contains('HINT: usually a compile error');
     if (!found) {
       return _notRun(
         text == 'Not connected'
@@ -216,13 +227,52 @@ class CheckCommand extends Command<void> {
     );
   }
 
-  /// A compiled CLI by its path, else `fp` as a shell finds it.
+  static bool _tracked(String project, String file) {
+    try {
+      return Process.runSync('git', [
+            '-C',
+            project,
+            'ls-files',
+            '--error-unmatch',
+            file,
+          ]).exitCode ==
+          0;
+    } on ProcessException {
+      return false;
+    }
+  }
+
+  /// What starts this CLI in a shell. Git Bash, where Claude Code runs hooks
+  /// on Windows, finds `fp.bat` only by its whole name; and pub's folder of
+  /// programs may be on no PATH, with a script of the older name used instead.
+  static String shellCommand({
+    String? path,
+    Map<String, String>? environment,
+    bool? isWindows,
+  }) {
+    for (final name in const ['fp', 'flutterpilot']) {
+      final found = DoctorCommand.findOnPath(name, path: path);
+      if (found != null) return p.basename(found);
+    }
+    final env = environment ?? Platform.environment;
+    final windows = isWindows ?? Platform.isWindows;
+    final cache =
+        env['PUB_CACHE'] ??
+        (windows
+            ? p.join(env['LOCALAPPDATA'] ?? '', 'Pub', 'Cache')
+            : p.join(env['HOME'] ?? '', '.pub-cache'));
+    final file = File(p.join(cache, 'bin', windows ? 'fp.bat' : 'fp'));
+    return file.existsSync() ? file.path.replaceAll(r'\', '/') : 'fp';
+  }
+
+  /// A compiled CLI by its path, else as [shellCommand] finds it.
   static Map<String, dynamic> _handler(HookHost host, String project) {
     final self = Platform.resolvedExecutable;
     final compiled = !p.basenameWithoutExtension(self).startsWith('dart');
+    final named = shellCommand();
     // Codex takes one command line, and its folder may be another.
     if (host == HookHost.codex) {
-      return codexHandler(compiled ? self : 'fp', project);
+      return codexHandler(compiled ? self : named, project);
     }
     return {
       'type': 'command',
@@ -230,7 +280,9 @@ class CheckCommand extends Command<void> {
         'command': self,
         'args': ['check', '--hook'],
       } else
-        'command': 'fp check --hook',
+        'command': named.contains(' ')
+            ? '"$named" check --hook'
+            : '$named check --hook',
       'timeout': 60,
     };
   }

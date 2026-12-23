@@ -207,6 +207,8 @@ extension _DiagnosticsExtensions on FlutterPilot {
           json.encode({'errors': const [], 'cleared': true}),
         );
       }
+      // An agent has read them: the next action must not call them new.
+      if (parameters['read'] == 'true') FlutterPilot.errorsRead();
       return ServiceExtensionResponse.result(
         json.encode({'errors': ErrorInspector.errors}),
       );

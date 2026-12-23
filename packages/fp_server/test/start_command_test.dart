@@ -126,6 +126,38 @@ void main() {
       expect(start.runInShell, isFalse);
     });
 
+    // Field case: a team's launch.json names ./scripts/run_device.sh.
+    test('a shell script runs with the bash of Git for Windows', () {
+      for (final onPath in [r'C:\Git\cmd', r'C:\Git\mingw64\bin\']) {
+        final files = {
+          r'C:\Windows\System32\bash.exe',
+          r'C:\Git\cmd\git.exe',
+          r'C:\Git\mingw64\bin\git.exe',
+          r'C:\Git\bin\bash.exe',
+          r'C:\app\.\scripts\run.sh',
+        };
+        StartCommand start(String path) => startCommandFor(
+          ['./scripts/run.sh', 'windows', '-t', 'a b.dart'],
+          workingDirectory: r'C:\app',
+          path: path,
+          pathExt: '.EXE;.BAT',
+          isWindows: true,
+          exists: files.contains,
+        );
+        final found = start('C:\\Windows\\System32;$onPath');
+        expect(found.executable, r'C:\Git\bin\bash.exe');
+        expect(found.arguments, [
+          'C:/app/./scripts/run.sh',
+          'windows',
+          '-t',
+          'a b.dart',
+        ]);
+        expect(found.runInShell, isFalse);
+        // WSL's bash has another file system: not that one.
+        expect(start(r'C:\Windows\System32').executable, endsWith('run.sh'));
+      }
+    });
+
     test('another OS leaves the command alone', () {
       final start = startCommandFor([
         './scripts/run.sh',

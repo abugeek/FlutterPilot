@@ -72,6 +72,7 @@ import 'src/tool_profiles.dart';
 import 'src/verification.dart';
 import 'src/verification_checkpoint.dart';
 import 'src/vm_discovery.dart';
+import 'src/vm_watch.dart';
 import 'src/web_limits.dart';
 import 'src/window_size.dart';
 import 'src/writer_lease.dart';
@@ -526,6 +527,20 @@ abstract class _FlutterPilotServerBase {
     );
   }
 
+  /// The connection is open, but nothing comes back over it.
+  static CallToolResult _vmSilent(String tool) => CallToolResult(
+    isError: true,
+    content: [
+      TextContent(
+        text:
+            'No answer from the app within the time limit: its VM service is '
+            'connected but silent, which a busy or paused app is not. The '
+            'device is frozen or cut off, or this computer is out of memory. '
+            'Whether $tool reached the app is not known.',
+      ),
+    ],
+  );
+
   /// A tool that got no answer from the app says what the app's UI isolate
   /// is doing instead (spinning in Dart code and where, paused in the
   /// debugger, blocked outside Dart, or idle).
@@ -536,7 +551,12 @@ abstract class _FlutterPilotServerBase {
         .join('\n');
     final context = _activeContext;
     final vm = context?.service;
-    if (!isNoAnswer(text) || vm == null || context!.isWeb) return result;
+    if (!isNoAnswer(text) ||
+        vm == null ||
+        context!.isWeb ||
+        text.contains('connected but silent')) {
+      return result;
+    }
     try {
       final why = await () async {
         final isolates = (await vm.getVM()).isolates ?? const <IsolateRef>[];
@@ -668,7 +688,15 @@ abstract class _FlutterPilotServerBase {
             return refusal;
           }
         }
-        var result = await _runSessionTool(name, args, extra, callback);
+        var result =
+            await whileVmAnswers(
+              name,
+              _runSessionTool(name, args, extra, callback),
+              ping: () => _activeContext?.isWeb == true
+                  ? null
+                  : _activeContext?.service?.getVM(),
+            ) ??
+            _vmSilent(name);
         var text = resultText(result);
         if (result.isError) {
           final isSilentOrDropped =
@@ -718,6 +746,10 @@ abstract class _FlutterPilotServerBase {
             TextContent(text: '(Image scaled down to fit the size limit.)'),
           ],
         );
+      } on TimeoutException {
+        final result = await _withPhoneState(_vmSilent(name));
+        log(result);
+        return result;
       } catch (e) {
         log(
           CallToolResult(

@@ -633,7 +633,11 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
             ],
           );
         }
-        final res = await _callExtensionRaw('ext.flutterpilot.getErrors', p);
+        final res = await _callExtensionRaw('ext.flutterpilot.getErrors', {
+          ...p,
+          // An observer reads beside the agent that has yet to hear of them.
+          if (!observer) 'read': 'true',
+        });
         if (res.isError) {
           // The list could not be read: say so, rather than let an empty
           // default list read as a clean app (task 07).

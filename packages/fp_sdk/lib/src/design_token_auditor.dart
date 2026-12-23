@@ -154,6 +154,7 @@ class DesignTokenAuditor {
           'widget': type,
           'source': location,
           'count': 0,
+          'dp': v,
           'details':
               '$property $label is off the 4dp grid (nearest ${(v / 4).round() * 4})',
         },
@@ -451,6 +452,14 @@ class DesignTokenAuditor {
       return Map.fromEntries(entries.take(10));
     }
 
+    final scale = spacingScale({
+      for (final row in _spacing.values) row['dp'] as double,
+    });
+    final offGrid = [
+      for (final row in _spacing.values)
+        if (scale == null || !_onScale(row['dp'] as double, scale)) row,
+    ];
+
     return {
       ..._composition.result(),
       ..._conventions.result(includeSamples: includeSamples),
@@ -460,8 +469,9 @@ class DesignTokenAuditor {
       'unthemedColorCount': _colorCount,
       'offGridRadii': _radii,
       'offGridRadiusCount': _radiusCount,
-      'spacingGridIssues': _spacing.values.take(15).toList(),
-      'spacingGridIssueCount': _spacing.length,
+      'spacingGridIssues': offGrid.take(15).toList(),
+      'spacingGridIssueCount': offGrid.length,
+      'spacingScale': ?scale,
       'typographyHierarchy': [
         for (final s in sizes.take(20)) '${_number(s)}sp',
       ],
@@ -475,6 +485,40 @@ class DesignTokenAuditor {
         'mismatchCount': _mismatches.length,
       },
     };
+  }
+
+  static bool _onScale(double value, double scale) {
+    final steps = (value / (4 * scale)).round();
+    return steps > 0 && (value - steps * 4 * scale).abs() < 0.02;
+  }
+
+  /// The factor an app that sizes its spacing to the screen multiplied the
+  /// 4dp grid by (15.36, 19.2 and 3.84 are 16, 20 and 4 × 0.96); null when
+  /// [offGrid] values share none. Whole numbers off the grid are typed in.
+  @visibleForTesting
+  static double? spacingScale(Set<double> offGrid) {
+    final scaled = [
+      for (final v in offGrid)
+        if (v != v.roundToDouble()) v,
+    ];
+    if (scaled.length < 4 || scaled.length * 2 < offGrid.length) return null;
+    // The largest value tells close factors apart best.
+    final largest = scaled.reduce((a, b) => a > b ? a : b);
+    double? best;
+    var most = 3;
+    for (
+      var steps = (largest / 5).ceil();
+      steps <= (largest / 3.2).floor();
+      steps++
+    ) {
+      final scale = largest / (4 * steps);
+      final fits = scaled.where((v) => _onScale(v, scale)).length;
+      if (fits > most && fits * 3 >= scaled.length * 2) {
+        most = fits;
+        best = double.parse(scale.toStringAsFixed(4));
+      }
+    }
+    return best;
   }
 
   /// The scheme's colors by name. A token used with an opacity

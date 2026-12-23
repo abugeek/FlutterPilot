@@ -2135,6 +2135,12 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 data['spacingGridIssues'] as List? ?? const [],
                 data['spacingGridIssueCount'] as int? ?? 0,
               );
+              if (data['spacingScale'] case final num scale) {
+                buffer.writeln(
+                  'Spacing is on the 4dp grid × $scale, a scale '
+                  'the app applies: not listed.',
+                );
+              }
               if ((data['unthemedColorCount'] ?? 0) > 0 ||
                   (data['offGridRadiusCount'] ?? 0) > 0) {
                 buffer.writeln(formatTokenAudit(data));

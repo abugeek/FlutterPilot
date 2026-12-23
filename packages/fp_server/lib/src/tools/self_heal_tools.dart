@@ -95,7 +95,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
         isError: true,
       );
     }
-    ({String root, String logFile, int? logOffset, DateTime since})? before;
+    ({String root, Map<String, int> logs, DateTime since})? before;
     try {
       // These reads do not depend on each other: started together, and the
       // ping below decides whether the others matter.
@@ -294,7 +294,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   /// The edited files that draw widgets, none of them on this screen. A
   /// reload without errors says nothing about those.
   Future<List<String>> _editedButNotOnScreen(
-    ({String root, String logFile, int? logOffset, DateTime since})? before,
+    ({String root, Map<String, int> logs, DateTime since})? before,
     DeviceRuntimeContext context,
   ) async {
     // `fp check` starts a server per run, which cannot know what was looked
@@ -313,11 +313,13 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   }
 
   /// Where to look for compiler errors if the reload about to run fails:
-  /// the app's folder, how long launch_app's log of `flutter run` is now,
+  /// the app's folder, how long launch_app's logs of `flutter run` are now,
   /// and since when an edited file is news. Null when the app's folder
   /// can't be told.
-  Future<({String root, String logFile, int? logOffset, DateTime since})?>
-  _beforeReload(VmService vm, DeviceRuntimeContext context) async {
+  Future<({String root, Map<String, int> logs, DateTime since})?> _beforeReload(
+    VmService vm,
+    DeviceRuntimeContext context,
+  ) async {
     try {
       for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
         final isolate = await vm.getIsolate(ref.id!);
@@ -330,19 +332,16 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
         if (uri == null || !uri.startsWith('file:')) continue;
         final root = projectRootOfFile(Uri.parse(uri).toFilePath());
         if (root == null) continue;
-        // Each device's launch has its own log: the active device's.
-        final device = _fleetManager.activeDeviceId;
-        final logFile = launchFileFor(launchLogFile, device);
-        final log = File('$root/$logFile');
         final started = isolate.startTime;
         return (
           root: root,
-          logFile: logFile,
-          logOffset:
-              runningLaunchPid(Directory(root), device: device) != null &&
-                  log.existsSync()
-              ? log.lengthSync()
-              : null,
+          logs: {
+            for (final log in runningLaunchLogs(
+              Directory(root),
+              device: _fleetManager.activeDeviceId,
+            ))
+              log.path: log.lengthSync(),
+          },
           since:
               context.lastReload ??
               (started == null
@@ -358,42 +357,42 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   /// `flutter run` output when launch_app started the app, else from
   /// `dart analyze` on the Dart files edited since the last good reload.
   Future<String> _compileErrors(
-    ({String root, String logFile, int? logOffset, DateTime since}) before,
+    ({String root, Map<String, int> logs, DateTime since}) before,
   ) async {
-    final offset = before.logOffset;
-    if (offset != null) {
-      final log = File('${before.root}/${before.logFile}');
+    if (before.logs.isNotEmpty) {
       final clock = Stopwatch()..start();
       // The supervisor copies flutter run's output a moment after it prints.
       for (var i = 0; i < 6; i++) {
-        try {
-          // Only what was printed since: the build's own output before it
-          // can be megabytes.
-          final file = log.openSync();
-          final List<int> printed;
+        for (final MapEntry(key: path, value: offset) in before.logs.entries) {
           try {
-            final length = file.lengthSync();
-            final from = offset.clamp(0, length);
-            file.setPositionSync(from);
-            printed = file.readSync(length - from);
-          } finally {
-            file.closeSync();
-          }
-          final errors = compileErrorsIn(
-            utf8.decode(printed, allowMalformed: true),
-          );
-          if (errors.isNotEmpty) {
-            reportCompileFallback(
-              CompileFallbackEvent(
-                outcome: 'log-errors',
-                durationMs: clock.elapsedMilliseconds,
-                files: 0,
-                fromLog: true,
-              ),
+            // Only what was printed since: the build's own output before it
+            // can be megabytes.
+            final file = File(path).openSync();
+            final List<int> printed;
+            try {
+              final length = file.lengthSync();
+              final from = offset.clamp(0, length);
+              file.setPositionSync(from);
+              printed = file.readSync(length - from);
+            } finally {
+              file.closeSync();
+            }
+            final errors = compileErrorsIn(
+              utf8.decode(printed, allowMalformed: true),
             );
-            return errors;
-          }
-        } catch (_) {}
+            if (errors.isNotEmpty) {
+              reportCompileFallback(
+                CompileFallbackEvent(
+                  outcome: 'log-errors',
+                  durationMs: clock.elapsedMilliseconds,
+                  files: 0,
+                  fromLog: true,
+                ),
+              );
+              return errors;
+            }
+          } catch (_) {}
+        }
         await Future<void>.delayed(const Duration(milliseconds: 150));
       }
     }

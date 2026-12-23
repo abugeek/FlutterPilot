@@ -71,11 +71,45 @@ StartCommand startCommandFor(
     exists: exists ?? _fileExists,
   );
   final executable = resolved ?? command.first;
+  // Windows runs no shell script itself; a team's launch.json names one.
+  if (_extension(executable) == '.sh') {
+    final bash = gitBash(
+      path: path ?? Platform.environment['PATH'] ?? '',
+      exists: exists ?? _fileExists,
+    );
+    if (bash != null) {
+      return StartCommand(bash, [
+        executable.replaceAll(r'\', '/'),
+        ...arguments,
+      ], runInShell: false);
+    }
+  }
   return StartCommand(
     executable,
     arguments,
     runInShell: isBatchFile(executable),
   );
+}
+
+/// The bash of Git for Windows, beside the `git` on [path]; null without one.
+/// Any other `bash` there may be WSL's, which has neither this machine's
+/// paths nor its Flutter.
+String? gitBash({required String path, required bool Function(String) exists}) {
+  for (final entry in path.split(';')) {
+    var folder = _windowsPath(entry);
+    while (folder.endsWith(r'\')) {
+      folder = folder.substring(0, folder.length - 1);
+    }
+    if (folder.isEmpty || !exists('$folder\\git.exe')) continue;
+    // Git's cmd, bin or mingw64\bin is the one on PATH.
+    for (var up = 0; up < 2; up++) {
+      final cut = folder.lastIndexOf(r'\');
+      if (cut < 0) break;
+      folder = folder.substring(0, cut);
+      if (exists('$folder\\bin\\bash.exe')) return '$folder\\bin\\bash.exe';
+    }
+  }
+  return null;
 }
 
 /// `Process.run` of [command], resolved by [startCommandFor].
