@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42477 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 42538 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -24,6 +24,7 @@ _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
+| `writer` | string: status \| acquire \| release | no |  |
 
 ## `register_device`
 
@@ -65,7 +66,7 @@ _Read-only._
 | `query` | string | no | Substring filter for error message or stack frames. |
 | `clear` | boolean | no | Clear the recorded error buffer. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{hasErrors: bool, count: int, errors: [{kind: "exception"|"overflow", message: string, location?: string, beforeReload: bool}], status?: "ok"|"unavailable", reason?: string}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{hasErrors: bool, count: int, errors: [{kind: "exception"|"overflow", message: string, location?: string, beforeReload: bool, duringReview?: string, viewport?: string}], status?: "ok"|"unavailable", reason?: string}`
 
 ## `get_debug_logs`
 
@@ -111,21 +112,22 @@ Taps widget by key/text/selector (auto-scrolls) or x/y. Reports route, diff and 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `key` | string | no | Key, selector, text or icon. |
+| `ref` | string | no | cursor:index from get_interactive_elements |
 | `mark` | integer | no | Set-of-Mark id. |
 | `identifier` | string | no | Semantics id. |
 | `semanticsId` | integer | no | SemanticsNode id. |
 | `text` | string | no | Visible text. |
-| `type` | string | no | Widget type. |
+| `type` | string | no |  |
 | `x` | number | no | X in logical px. |
-| `y` | number | no | Y in logical px. |
-| `gesture` | string: tap \| double \| long \| secondary | no | Default tap. |
+| `y` | number | no |  |
+| `gesture` | string: tap \| double \| long \| secondary | no |  |
 | `durationMs` | integer | no | Long-press ms (600). |
-| `waitFor` | string | no | Key/text to await. |
-| `failureKey` | string | no | Fast-fail key. |
-| `anyOf` | array | no | Keys to await. |
-| `timeoutMs` | integer | no | Wait timeout ms (5000). |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 | `quickSettle` | boolean | no | <=400ms settle. |
-| `settleTimeoutMs` | integer | no | Settle timeout ms. |
+| `settleTimeoutMs` | integer | no |  |
 
 ## `enter_text`
 
@@ -139,10 +141,10 @@ Types text into field by key/selector/label or focused field. Pass submit:true f
 | `identifier` | string | no | Semantics id. |
 | `clearFirst` | boolean | no | Clear first (default true). |
 | `submit` | boolean | no | Press Enter. |
-| `waitFor` | string | no | Key/text to await. |
-| `failureKey` | string | no | Fast-fail key. |
-| `anyOf` | array | no | Keys to await. |
-| `timeoutMs` | integer | no | Wait timeout ms (5000). |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 
 ## `press_key`
 
@@ -153,32 +155,32 @@ Presses key on focused widget (enter, tab, escape, arrows, or "back" to pop).
 | `key` | string | yes | Key name ("enter", "back", "tab", "escape", arrow, char). |
 | `modifiers` | array | no | shift, ctrl, alt, meta. |
 | `count` | integer | no | Repeat count (1–20). |
-| `waitFor` | string | no | Key/text to await. |
-| `failureKey` | string | no | Fast-fail key. |
-| `anyOf` | array | no | Keys to await. |
-| `timeoutMs` | integer | no | Wait timeout ms (5000). |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 
 ## `gesture_widget`
 
-Drives widget with swipe, drag, pinch, focus or slide. Reports screen and route changes; supports waitFor, failureKey, and anyOf.
+Gesture result, screen and route changes.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `gesture` | string: swipe \| drag \| pinch \| focus \| slide | yes | swipe, drag, pinch, focus, or slide. |
+| `gesture` | string: swipe \| drag \| pinch \| focus \| slide | yes |  |
 | `key` | string | no | Key or selector. Omit for focus to unfocus. |
-| `direction` | string: up \| down \| left \| right | no | Direction for swipe. |
-| `distance` | number | no | Distance in logical pixels. |
-| `fromKey` | string | no | Drag source key/selector. |
-| `toKey` | string | no | Drag target key/selector. |
-| `scale` | number | no | Pinch scale (>1 zoom in, <1 zoom out). |
+| `direction` | string: up \| down \| left \| right | no |  |
+| `distance` | number | no | Logical px. |
+| `fromKey` | string | no |  |
+| `toKey` | string | no |  |
+| `scale` | number | no | Pinch factor. |
 | `identifier` | string | no | Semantics id. |
-| `x` | number | no | Center x for pinch, with y. |
-| `y` | number | no | Center y for pinch, with x. |
-| `value` | number | no | Slider value for slide. |
-| `waitFor` | string | no | Widget key/selector to wait for. |
-| `failureKey` | string | no | Fast-fail key (e.g. error banner). |
-| `anyOf` | array | no | Candidate keys to await. |
-| `timeoutMs` | integer | no | Timeout for waitFor (default 5000). |
+| `x` | number | no | Pinch center x,y. |
+| `y` | number | no |  |
+| `value` | number | no | Slider value. |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 
 ## `scroll_into_view`
 
@@ -189,10 +191,10 @@ Scrolls until widget is visible; tap:true taps it. fraction (0-1) instead jumps 
 | `key` | string | no | Key, selector or text. |
 | `fraction` | number | no | Jump to this share of the list: 0 top, 1 end. |
 | `tap` | boolean | no | Tap once visible. |
-| `waitFor` | string | no | Key/text to await. |
-| `failureKey` | string | no | Fast-fail key. |
-| `anyOf` | array | no | Keys to await. |
-| `timeoutMs` | integer | no | Wait timeout ms (5000). |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 
 ## `toggle_checkbox`
 
@@ -202,10 +204,10 @@ Toggles Checkbox, Switch or Radio; value sets state idempotently.
 |---|---|---:|---|
 | `key` | string | no | Key, selector or row label. |
 | `value` | boolean | no | Target state (no-op if already set). |
-| `waitFor` | string | no | Key/text to await. |
-| `failureKey` | string | no | Fast-fail key. |
-| `anyOf` | array | no | Keys to await. |
-| `timeoutMs` | integer | no | Wait timeout ms (5000). |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 
 ## `fill_form`
 
@@ -216,10 +218,10 @@ Fills multiple form fields and optionally submits.
 | `fields` | object | yes | Map of field key/selector to value (string or bool). |
 | `submitWith` | string | no | Button key/selector to tap after filling. |
 | `submit` | boolean | no | Tap primary button. |
-| `waitFor` | string | no | Key/text to await. |
-| `failureKey` | string | no | Fast-fail key. |
-| `anyOf` | array | no | Keys to await. |
-| `timeoutMs` | integer | no | Wait timeout ms (5000). |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{submitted: bool, filledCount: int, totalFields: int, failedField?: string, validationErrors?: [string], status?: "ok"|"unavailable"}`
 
@@ -234,7 +236,8 @@ _Read-only._
 | `key` | string | no | Key, selector or text. |
 | `anyOf` | array | no | Wait until any listed key appears. |
 | `failureKey` | string | no | Fast-fail key that aborts wait if seen. |
-| `gone` | boolean | no | Until key is gone. |
+| `gone` | boolean | no |  |
+| `visibility` | string | no | present, visible (default), actionable |
 | `route` | string | no | Target route. |
 | `animations` | boolean | no | Wait for animations. |
 | `state` | string | no | Provider or bloc name. |
@@ -246,32 +249,40 @@ _Read-only._
 
 ## `audit_screen_health`
 
-Audits layout overflows, tap targets, contrast, labels, tokens, keyboard, or viewports.
+Audit layout, accessibility and design.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `routes` | array | no | Routes to sweep. |
-| `category` | string: all \| overflow \| a11y \| contrast \| tokens | no | Category filter (default all). |
-| `query` | string | no | Filter by widget, key, file, or text. |
-| `designQuality` | boolean | no | Audit 4/8dp spacing, typography, and tokens. |
-| `viewports` | array | no | Viewports (phone, tablet, desktop, WxH). |
-| `keyboardInset` | number | no | Keyboard height in dp to test and restore. |
-| `restore` | boolean | no | Restore initial state afterwards (default true). |
+| `routes` | array | no |  |
+| `category` | string: all \| overflow \| a11y \| contrast \| tokens | no |  |
+| `query` | string | no | Widget, key, file or text. |
+| `anchor` | string | no | Unique visible key or exact label during condition. |
+| `condition` | string: current \| largeText \| keyboardOpen \| simulatedKeyboard | no |  |
+| `conventions` | boolean | no | Style samples by component. |
+| `designQuality` | boolean | no | Spacing, type, colors, radii, frames. |
+| `designSpec` | object | no | Tokens (#RRGGBB or #AARRGGBB). |
+| `preview` | boolean | no | Screenshots at up to 4 sizes. |
+| `breakpoints` | object | no | ±1 dp around {widths?,inset?,keys?,height?}. Omit widths to infer. |
+| `viewports` | array | no | phone, tablet, desktop or WxH. |
+| `keyboardInset` | number | no | Simulate keyboard height in dp. |
+| `restore` | boolean | no | Default true. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{requested: int, visited: int, audited: int, failed: int, skipped: int, findings: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int}, restored: bool, incomplete: bool, loading: bool, status?: "ok"|"partial"|"unavailable", reason?: string}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{conditions?: [{name: string, viewport: string, anchorVisible?: bool, styleSites?: {outsideScheme?: [string], offGridSpacing?: [string], offGridRadii?: [string]}, grid?: {visible: int, total: int}, scale: num, inset: num, deviceInset: num}], conventions?: [{viewport: string, truncated: bool, omitted?: int, rows: [{role: string, property: string, value: string, count: int, source?: string}]}], layoutHints?: [{kind: string, viewport: string, source: string, details: string, count?: int}], composition?: [{rule: int, check: string, targetIndex?: int, referenceIndex?: int, viewport: string, passed?: bool, source?: string, reference?: string, actual?: string, expected?: string, reason?: string}], breakpoints?: {inset: int, samples: [{requested: string, actual?: string, exact: bool, bounds: [{key: string, x: num, y: num, width: num, height: num}]}]}, requested: int, visited: int, audited: int, failed: int, skipped: int, findings: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, panelGutters?: int, panelAlignment?: int, nestedPanels?: int, sectionSpacing?: int, peerDrift?: int}, restored: bool, incomplete: bool, loading: bool, status?: "ok"|"partial"|"unavailable", reason?: string}`
 
 ## `execute_action_chain`
 
-Runs steps in order, stopping on failure; returns step outcomes and final screen state.
+Run steps until failure. Return outcomes and final screen state.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `steps` | array | yes | Ordered list of {tool, arguments} steps. |
+| `review` | boolean | no | Screenshot and design audit. |
+| `rows` | array | no | Repeat field edits + checks with {{column}} text. |
 | `exportAsTest` | boolean | no | Write executed flow as an integration test. |
 | `testName` | string | no | Generated test name. |
 | `testFilePath` | string | no | Output test file path. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{passed: bool, completedSteps: int, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, completedSteps: int, completedRows?: int, totalRows?: int, report?: string, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, clippedElements?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, panelGutters?: int, panelAlignment?: int, nestedPanels?: int, sectionSpacing?: int, peerDrift?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
 
 ## `native_screenshot`
 
@@ -343,10 +354,10 @@ Navigates to route or deep link (go_router or Navigator).
 | `route` | string | yes | Route or deep link URL. |
 | `action` | string: go \| push \| replace | no | Default "go" (push/replace use go_router). |
 | `deepLink` | boolean | no | Open as OS deep link. |
-| `waitFor` | string | no | Key/text to await. |
-| `failureKey` | string | no | Fast-fail key. |
-| `anyOf` | array | no | Keys to await. |
-| `timeoutMs` | integer | no | Wait timeout ms (5000). |
+| `waitFor` | string | no | Await key/text. |
+| `failureKey` | string | no |  |
+| `anyOf` | array | no |  |
+| `timeoutMs` | integer | no |  |
 | `pathParams` | object | no | Path params map. |
 | `queryParams` | object | no | Query params map. |
 
@@ -397,27 +408,27 @@ Crawls reachable screens via list rows and tabs; reports route graph and health 
 
 ## `capture_screenshot`
 
-Screenshot of the app screen (or specific widget with key). Supports scale, format, and labeled Set-of-Mark.
+Capture the screen or a widget. Use labeled for Set-of-Mark.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `key` | string | no | Optional widget key to crop screenshot to. |
-| `format` | string: png \| jpeg \| webp | no | Image encoding format (default: png). |
+| `key` | string | no | Crop to this widget. |
+| `format` | string: png \| jpeg \| webp | no | Default png. |
 | `scale` | number | no | 0.2–1.0 (default 0.5). |
 | `labeled` | boolean | no | Overlay numbered badges on interactive elements. |
-| `quality` | integer | no | JPEG compression quality 10-100 (default: 80 for jpeg). |
+| `quality` | integer | no | JPEG 10-100 (default 80). |
 
 ## `compare_screenshot`
 
-Visual diff vs baseline or previous frame. Supports key cropping and changed bounds.
+Visual diff with changed bounds against a baseline or previous frame.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `name` | string | no | Baseline name. |
-| `key` | string | no | Widget key to crop comparison to. |
-| `comparePrevious` | boolean | no | Compare against previous frame. |
+| `key` | string | no | Crop to widget. |
+| `comparePrevious` | boolean | no | Compare to the previous frame. The first call without one only captures a baseline. |
 | `save` | boolean | no | Save current screen as baseline. |
 | `threshold` | number | no | Allowed diff % before failing (default 1.0). |
 | `scale` | number | no | 0.2–1.0 (default 0.5). |
@@ -426,48 +437,51 @@ Visual diff vs baseline or previous frame. Supports key cropping and changed bou
 
 ## `get_widget_tree`
 
-App widgets on screen with keys, text, selectors and bounds. diff:true returns changes since last call.
+On-screen widgets with keys, text, selectors and bounds.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `diff` | boolean | no | Return structural tree diff since last call. |
+| `diff` | boolean | no | Changes since last call. |
 | `rootKey` | string | no | Subtree key or selector. |
 | `subtree` | string | no | Subtree root key. |
-| `query` | string | no | Filter tree nodes matching key, type, or text. |
+| `query` | string | no | Key, type or text substring. |
 | `maxDepth` | integer | no | Default 50. |
 | `compact` | boolean | no | false keeps unkeyed layout wrappers (default true). |
-| `collapse` | boolean | no | Collapse repeated sibling widgets. |
+| `collapse` | boolean | no | Group repeated siblings. |
 
 ## `get_interactive_elements`
 
-Interactive controls currently on screen with type, label, key, and bounds. query filters by key/label.
+On-screen controls with labels, keys, state and bounds.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `types` | array | no | Optional filter for widget types (e.g. ["ElevatedButton"]). |
-| `query` | string | no | Optional filter matching key, label, or text. |
-| `collapse` | boolean | no | Collapse repeated list items to save tokens (default true). |
+| `types` | array | no | Widget types, e.g. ListTile. |
+| `query` | string | no | Key, label or type substring. |
+| `collapse` | boolean | no | false shows all rows. |
+| `compact` | boolean | no | Omit bounds and source. |
+| `since` | string | no | Use start or a cursor for keyed deltas. |
+| `diff` | boolean | no | Return just unchanged and count for an identical repeat. |
 
 ## `get_app_summary`
 
-Running app summary: route, viewport, focus, tappable elements, errors, health, and logs.
+Route, viewport, focus, controls, errors, health and logs.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `setup` | boolean | no | Also server/app setup: connection, registered plugins, SDK capabilities. |
+| `setup` | boolean | no | Include connection, plugins and SDK capabilities. |
 | `query` | string | no | Filter tappable elements and logs by substring. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{connected: bool, device?: string, platform?: string, route?: string, errorCount: int, buildMode?: string}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{connected: bool, device?: string, platform?: string, route?: string, errorCount: int, buildMode?: string, keyboard?: {height: int, top: int}}`
 
 ## `get_widget_properties`
 
-Widget state: type, text, isEnabled, isChecked, isFocused, bounds, slider values, and validation errors.
+Widget text, bounds, focus, enabled/checked state, value and errors.
 
 _Read-only._
 
@@ -478,43 +492,45 @@ _Read-only._
 
 ## `inspect_widget`
 
-Returns widget source file:line, AST, bounds, ancestors, layout, style, or properties.
+Source file:line, bounds, ancestors, layout, style, or properties.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `key` | string | no | Key, selector or visible text. |
-| `x` | number | no | X in logical px, with y. |
-| `y` | number | no | Y in logical px. |
-| `layout` | boolean | no | Include ancestor constraints/sizes and overflow cause. |
-| `style` | boolean | no | Include text style, padding, fills, borders, and radii. |
-| `properties` | boolean | no | Include semantic properties (isEnabled, text, etc.). |
-| `ast` | boolean | no | Include constructor AST snippet and offsets. |
+| `x` | number | no | Logical x,y. |
+| `y` | number | no |  |
+| `layout` | boolean | no | Constraints and overflow cause. |
+| `style` | boolean | no | Text, padding, fills, borders, radii. |
+| `properties` | boolean | no | Enabled, text, etc. |
+| `ast` | boolean | no | Constructor and offsets. |
+| `reference` | boolean | no | App component, style, state and width clues. |
 | `file` | string | no | Source file for AST lookup. |
-| `line` | integer | no | 1-based line for AST lookup. |
-| `column` | integer | no | 1-based column for AST lookup. |
+| `line` | integer | no |  |
+| `column` | integer | no |  |
 
 ## `get_semantics_tree`
 
-Screen reader semantics tree (VoiceOver/TalkBack): label, value, hint, role flags, and rect. Supports query filter and maxDepth.
+Screen reader tree with labels, values, hints, roles and bounds.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `query` | string | no | Substring filter for node label, hint, value, or identifier. |
+| `query` | string | no | Label, hint, value or ID substring. |
 | `maxDepth` | integer | no | Default 50. |
 
 ## `hot_reload`
 
-Hot reloads edited .dart files into running app (keeping state). restart:true resets state; waitForSettled checks settle/errors; waitFor awaits widget.
+Reload Dart edits, preserving state. Check settlement and errors.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `restart` | boolean | no | Hot restart instead of hot reload. |
-| `waitForSettled` | boolean | no | Wait for frame settlement and verify 0 new errors (default true). |
-| `waitFor` | string | no | Optional widget key/text to wait for after reload. |
+| `review` | boolean | no | Screenshot and design audit. |
+| `restart` | boolean | no | Restart and reset state. |
+| `waitForSettled` | boolean | no | Verify settlement and errors (default true). |
+| `waitFor` | string | no | Wait for widget key/text. |
 | `settleTimeoutMs` | integer | no | Screen settle timeout in ms (default 2000). |
 
 ## `launch_app`
@@ -528,6 +544,7 @@ Builds and launches app on a device, awaits first frame, and connects. Pass rela
 | `mode` | string: debug \| profile | no | Default debug. |
 | `project` | string | no | App folder, if several. |
 | `relaunch` | boolean | no | Stop the running app and rebuild. |
+| `guardInstance` | string | no | Check restart eligibility of this writer instance. With relaunch:true, replace only that process. |
 | `waitSeconds` | integer | no | Return early if still building (default 600). |
 
 ## `get_state`
@@ -678,15 +695,16 @@ _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `text` | string | no | Expected text. |
+| `text` | string | no | Expected text. With key, check the field value or directly keyed Text. |
 | `exact` | boolean | no | Exact text match. |
+| `visibility` | string | no | present, visible (default), actionable |
 | `key` | string | no | Key, selector or label. |
 | `enabled` | boolean | no | Expect enabled/disabled. |
 | `type` | string | no | Widget type (e.g. ListTile). |
 | `count` | integer | no | Expected count of type. |
 | `asserts` | array | no | Batch of checks: [{text, exact, key, enabled, type, count}]. |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{passed: bool, check: "text"|"key"|"enabled"|"disabled"|"count"|"none"|"batch", expected?: string, found?: int, reason?: string, total?: int, passedCount?: int}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, check: "text"|"key"|"enabled"|"disabled"|"count"|"none"|"batch", expected?: string, found?: int, reason?: string, total?: int, passedCount?: int}`
 
 ## `get_memory_details`
 
@@ -803,6 +821,9 @@ Verifies a feature against criteria and writes report.md. Pass feature + criteri
 | `assert` | object | no | Assertion map for the selected criterion. |
 | `asserts` | array | no | List of assertion maps matching criteria. |
 | `finish` | boolean | no | Close the last criterion and write the report. |
+| `resume` | boolean | no |  |
+| `resolve` | string | no | Unknown write ID. |
+| `outcome` | string: applied \| not_applied | no |  |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{feature?: string, criteria: [{index: int, text: string, verdict: "passed"|"failed"|"not_verified", warnings: int}], report?: string, status?: "ok"|"refused"|"unavailable", reason?: string} (finish, or a refusal)`
 

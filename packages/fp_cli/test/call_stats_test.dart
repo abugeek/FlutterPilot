@@ -130,6 +130,9 @@ void main() {
             as Map<String, dynamic>;
     expect(json['calls'], 1);
     expect(json['sessions'], 1);
+    expect(json, isNot(contains('replyBytes')));
+    expect(json, isNot(contains('sessionMetrics')));
+    expect(json, isNot(contains('repeats')));
     expect(json['logs'], ['a.jsonl']);
     final tool = (json['tools'] as List).single as Map;
     expect(tool, containsPair('tool', 'tap_widget'));
@@ -145,4 +148,101 @@ void main() {
       },
     ]);
   });
+
+  test(
+    'reply bytes, repeats and first checks stay scoped to each log and session',
+    () {
+      final logs = [
+        StatsLog('one', [
+          call('old', s: 7),
+          '{"s":7,"tool":"read","chars":1,"bytes":4,"repeat":false}',
+          '{"s":7,"tool":"read","bytes":7,"repeat":true,"firstVerifiedMs":123}',
+          '{"s":7,"tool":"read","bytes":9,"repeat":true,"firstVerifiedMs":444}',
+          '{"s":8,"tool":"tap","repeat":false,"firstVerifiedMs":0}',
+        ]),
+        StatsLog('two', [
+          '{"s":7,"tool":"read","bytes":0,"repeat":true}',
+          '{"s":8,"tool":"bad","bytes":-2,"repeat":"true","firstVerifiedMs":-4}',
+        ]),
+      ];
+      final json = jsonDecode(statsJsonFor(logs));
+      expect(json['calls'], 7);
+      expect(json['replyBytes'], 20);
+      expect(json['replyByteSamples'], 4);
+      expect(json['repeats'], 3);
+      expect(json['sessionMetrics'], [
+        {
+          'session': '0:7',
+          'replyBytes': 20,
+          'replyByteSamples': 3,
+          'repeats': 2,
+          'firstVerifiedMs': 123,
+        },
+        {'session': '0:8', 'repeats': 0, 'firstVerifiedMs': 0},
+        {
+          'session': '1:7',
+          'replyBytes': 0,
+          'replyByteSamples': 1,
+          'repeats': 1,
+        },
+      ]);
+      final text = statsTextFor(logs);
+      expect(
+        text,
+        contains('20 reply text bytes measured across 4 of 7 calls'),
+      );
+      expect(text, contains('3 repeated calls'));
+      expect(
+        text,
+        contains(
+          '0:7  20 reply text bytes, 2 repeated calls, first verified result in 123 ms',
+        ),
+      );
+      expect(
+        text,
+        contains('0:8  0 repeated calls, first verified result in 0 ms'),
+      );
+      expect(text, isNot(contains('444 ms')));
+      expect(
+        callStatsReport([call('old')]),
+        isNot(contains('Session metrics')),
+      );
+    },
+  );
+
+  test(
+    'time percentiles and traces group samples by platform, tool and stage',
+    () {
+      final logs = [
+        StatsLog('', [
+          for (final ms in [2, 4, 6, 8, 100])
+            jsonEncode({
+              's': 1,
+              'tool': 'tap',
+              'ms': ms,
+              'platform': 'android',
+              'timingsUs': {'settle': ms * 1000, 'invalid': -5},
+            }),
+          '{"s":1,"tool":"type","platform":"android","timingsUs":{"settle":2,"queue":1}}',
+          '{"s":1,"tool":"type","platform":"windows","timingsUs":{"settle":5}}',
+        ]),
+      ];
+      final json = jsonDecode(statsJsonFor(logs));
+      expect(json['tools'].first['msP50'], 6);
+      expect(json['tools'].first['msP95'], 100);
+      expect(json['stages'], hasLength(4));
+      expect(json['stages'].first, {
+        'tool': 'tap',
+        'platform': 'android',
+        'stage': 'settle',
+        'samples': 5,
+        'p50Us': 6000,
+        'p95Us': 100000,
+      });
+      final text = statsTextFor(logs);
+      expect(text, contains('p50 6 / p95 100 ms'));
+      expect(text, contains('android tap settle  6000 / 100000  n=5'));
+      expect(text, contains('windows type settle  5 / 5  n=1'));
+    },
+  );
 }

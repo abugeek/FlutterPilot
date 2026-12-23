@@ -4,6 +4,10 @@ import 'package:fp_server/src/sdk_protocol.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('pre-review clients explain the missing measurements', () {
+    expect(protocolNote(2), contains('design inventory'));
+  });
+
   test('the SDK in this repo carries the same number as the server', () {
     final sdk = File('../fp_sdk/lib/fp_sdk.dart').readAsStringSync();
     final declared = RegExp(

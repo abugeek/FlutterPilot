@@ -24,6 +24,8 @@
 /// clean answer. `status` values are per family and documented on each builder.
 library;
 
+import 'dart:convert';
+
 import 'package:mcp_dart/mcp_dart.dart';
 
 import 'fleet_compare.dart';
@@ -230,13 +232,59 @@ final StructuredSpec _errorSpec = StructuredSpec.object({
   'message': _req(StructuredSpec.string()),
   'location': _opt(StructuredSpec.string()),
   'beforeReload': _req(StructuredSpec.boolean()),
+  'duringReview': _opt(StructuredSpec.string()),
+  'viewport': _opt(StructuredSpec.string()),
 });
+
+final _auditCounts = StructuredSpec.object({
+  'overflows': _req(StructuredSpec.integer()),
+  'tapTargets': _req(StructuredSpec.integer()),
+  'unlabeled': _req(StructuredSpec.integer()),
+  'lowContrast': _req(StructuredSpec.integer()),
+  'readingOrderJumps': _req(StructuredSpec.integer()),
+  for (final key in _extraAuditCounts) key: _opt(StructuredSpec.integer()),
+});
+
+/// Never promote arbitrary widget text or a transport error to a diagnosis.
+const assertionFailures = {
+  'keyboardCovered',
+  'loading',
+  'ambiguous',
+  'notFound',
+  'notVisible',
+  'notActionable',
+  'valueMismatch',
+  'enabledMismatch',
+  'countMismatch',
+  'textNotVisible',
+};
+
+String? assertionFailureKind(Object? value) =>
+    value is String && assertionFailures.contains(value) ? value : null;
+
+({String message, String kind})? assertionErrorDetails(String? raw) {
+  if (raw == null || !raw.startsWith('{')) return null;
+  try {
+    final data = jsonDecode(raw);
+    if (data is! Map ||
+        data['fpAssertion'] != 1 ||
+        data['message'] is! String) {
+      return null;
+    }
+    final kind = assertionFailureKind(data['failureKind']);
+    if (kind != null) return (message: data['message'] as String, kind: kind);
+  } on FormatException {
+    // Older SDKs can return plain error strings, including braces.
+  }
+  return null;
+}
 
 /// The executable contract for every structured family, keyed by tool name.
 /// `structuredShapes` and the tests both read this, so a builder and its
 /// documented shape cannot drift apart.
 final structuredContracts = <String, StructuredSpec>{
   'assert_widget': StructuredSpec.object({
+    'failureKind': _opt(StructuredSpec.string(oneOf: assertionFailures)),
     'passed': _req(StructuredSpec.boolean()),
     'check': _req(
       StructuredSpec.string(
@@ -314,10 +362,26 @@ final structuredContracts = <String, StructuredSpec>{
     'route': _opt(StructuredSpec.string()),
     'errorCount': _req(StructuredSpec.integer()),
     'buildMode': _opt(StructuredSpec.string()),
+    'keyboard': _opt(
+      StructuredSpec.object({
+        'height': _req(StructuredSpec.integer()),
+        'top': _req(StructuredSpec.integer()),
+      }),
+    ),
   }),
   'execute_action_chain': StructuredSpec.object({
+    'failureKind': _opt(StructuredSpec.string(oneOf: assertionFailures)),
     'passed': _req(StructuredSpec.boolean()),
     'completedSteps': _req(StructuredSpec.integer()),
+    'completedRows': _opt(StructuredSpec.integer()),
+    'totalRows': _opt(StructuredSpec.integer()),
+    'report': _opt(StructuredSpec.string()),
+    'review': _opt(
+      StructuredSpec.object({
+        'incomplete': _req(StructuredSpec.boolean()),
+        'findings': _opt(_auditCounts),
+      }),
+    ),
     'totalSteps': _req(StructuredSpec.integer()),
     'failedStep': _opt(StructuredSpec.integer()),
     'failureReason': _opt(StructuredSpec.string()),
@@ -334,20 +398,110 @@ final structuredContracts = <String, StructuredSpec>{
     'status': _opt(StructuredSpec.string(oneOf: {'ok', 'unavailable'})),
   }),
   'audit_screen_health': StructuredSpec.object({
+    'conditions': _opt(
+      StructuredSpec.list(
+        StructuredSpec.object({
+          'name': _req(StructuredSpec.string()),
+          'viewport': _req(StructuredSpec.string()),
+          'anchorVisible': _opt(StructuredSpec.boolean()),
+          'styleSites': _opt(
+            StructuredSpec.object({
+              for (final key in [
+                'outsideScheme',
+                'offGridSpacing',
+                'offGridRadii',
+              ])
+                key: _opt(StructuredSpec.list(StructuredSpec.string())),
+            }),
+          ),
+          'grid': _opt(
+            StructuredSpec.object({
+              'visible': _req(StructuredSpec.integer()),
+              'total': _req(StructuredSpec.integer()),
+            }),
+          ),
+          for (final key in ['scale', 'inset', 'deviceInset'])
+            key: _req(StructuredSpec.number()),
+        }),
+      ),
+    ),
+    'conventions': _opt(
+      StructuredSpec.list(
+        StructuredSpec.object({
+          'viewport': _req(StructuredSpec.string()),
+          'truncated': _req(StructuredSpec.boolean()),
+          'omitted': _opt(StructuredSpec.integer()),
+          'rows': _req(
+            StructuredSpec.list(
+              StructuredSpec.object({
+                for (final name in ['role', 'property', 'value'])
+                  name: _req(StructuredSpec.string()),
+                'count': _req(StructuredSpec.integer()),
+                'source': _opt(StructuredSpec.string()),
+              }),
+            ),
+          ),
+        }),
+      ),
+    ),
+    'layoutHints': _opt(
+      StructuredSpec.list(
+        StructuredSpec.object({
+          for (final name in ['kind', 'viewport', 'source', 'details'])
+            name: _req(StructuredSpec.string()),
+          'count': _opt(StructuredSpec.integer()),
+        }),
+      ),
+    ),
+    'composition': _opt(
+      StructuredSpec.list(
+        StructuredSpec.object({
+          'rule': _req(StructuredSpec.integer()),
+          'check': _req(StructuredSpec.string()),
+          'targetIndex': _opt(StructuredSpec.integer()),
+          'referenceIndex': _opt(StructuredSpec.integer()),
+          'viewport': _req(StructuredSpec.string()),
+          'passed': _opt(StructuredSpec.boolean()),
+          for (final field in [
+            'source',
+            'reference',
+            'actual',
+            'expected',
+            'reason',
+          ])
+            field: _opt(StructuredSpec.string()),
+        }),
+      ),
+    ),
+    'breakpoints': _opt(
+      StructuredSpec.object({
+        'inset': _req(StructuredSpec.integer()),
+        'samples': _req(
+          StructuredSpec.list(
+            StructuredSpec.object({
+              'requested': _req(StructuredSpec.string()),
+              'actual': _opt(StructuredSpec.string()),
+              'exact': _req(StructuredSpec.boolean()),
+              'bounds': _req(
+                StructuredSpec.list(
+                  StructuredSpec.object({
+                    'key': _req(StructuredSpec.string()),
+                    for (final name in ['x', 'y', 'width', 'height'])
+                      name: _req(StructuredSpec.number()),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        ),
+      }),
+    ),
     'requested': _req(StructuredSpec.integer()),
     'visited': _req(StructuredSpec.integer()),
     'audited': _req(StructuredSpec.integer()),
     'failed': _req(StructuredSpec.integer()),
     'skipped': _req(StructuredSpec.integer()),
-    'findings': _req(
-      StructuredSpec.object({
-        'overflows': _req(StructuredSpec.integer()),
-        'tapTargets': _req(StructuredSpec.integer()),
-        'unlabeled': _req(StructuredSpec.integer()),
-        'lowContrast': _req(StructuredSpec.integer()),
-        'readingOrderJumps': _req(StructuredSpec.integer()),
-      }),
-    ),
+    'findings': _req(_auditCounts),
     'restored': _req(StructuredSpec.boolean()),
     'incomplete': _req(StructuredSpec.boolean()),
     'loading': _req(StructuredSpec.boolean()),
@@ -496,7 +650,7 @@ CallToolResult keepingStructured(
 /// content when both are present: Claude Code does, so the report a model
 /// needs (findings with their source lines, what is tappable, logs, the fix
 /// hints) never reached it — `audit_screen_health` arrived as counts alone,
-/// `get_app_summary` as six fields. Carrying the text in the structured result
+/// `get_app_summary` as a small set of fields. Carrying the text in the structured result
 /// serves both readers: a program still reads the verdict fields. Not used when
 /// output schemas are advertised, which declare no such key. A result without
 /// text, or whose structured result already has a `text`, is left as it is.
@@ -548,6 +702,7 @@ Map<String, dynamic> assertWidgetVerdict({
   required String check,
   String? expected,
   required bool passed,
+  String? failureKind,
   int? found,
   String? reason,
   int? total,
@@ -555,6 +710,7 @@ Map<String, dynamic> assertWidgetVerdict({
   List<Map<String, dynamic>>? results,
 }) => {
   'passed': passed,
+  if (!passed) 'failureKind': ?assertionFailureKind(failureKind),
   'check': check,
   if (expected != null) 'expected': Redaction.text(expected),
   'found': ?found,
@@ -757,10 +913,31 @@ Map<String, dynamic> _structuredError(
 }) {
   final message = error['exception']?.toString() ?? 'Unknown error';
   final stack = error['stackTrace']?.toString();
+  // Flutter's render stack often contains only framework frames. The
+  // SDK already identified the widget's creation site in the error text.
+  final widgetLocation = RegExp(
+    r'\(((?:lib|test|bin|integration_test)/[\w./-]+\.dart:\d+:\d+)\)$',
+  ).firstMatch(error['widget']?.toString() ?? '')?.group(1);
+  final kind = _errorKind(message);
+  final stackLocation = firstAppStackLocation(stack);
+  final review = error['duringReview'], viewport = error['viewport'];
   return {
-    'kind': _errorKind(message),
+    'kind': kind,
     'message': message,
-    'location': ?firstAppStackLocation(stack),
+    'location': ?(kind == 'overflow'
+        ? widgetLocation ?? stackLocation
+        : stackLocation ?? widgetLocation),
+    if (const {
+          'current',
+          'keyboardOpen',
+          'largeText',
+          'simulatedKeyboard',
+        }.contains(review) &&
+        viewport is String &&
+        RegExp(r'^\d{1,5}x\d{1,5}$').hasMatch(viewport)) ...{
+      'duringReview': review,
+      'viewport': viewport,
+    },
     'beforeReload': beforeReload,
   };
 }
@@ -783,6 +960,7 @@ Map<String, dynamic> appSummaryVerdict({
   String? route,
   int errorCount = 0,
   String? buildMode,
+  Map<String, dynamic>? keyboard,
 }) => {
   'connected': connected,
   'device': ?device,
@@ -790,6 +968,7 @@ Map<String, dynamic> appSummaryVerdict({
   'route': ?route,
   'errorCount': errorCount,
   'buildMode': ?buildMode,
+  'keyboard': ?keyboard,
 };
 
 /// `execute_action_chain`'s structured result: whether every step passed, how
@@ -801,6 +980,7 @@ Map<String, dynamic> appSummaryVerdict({
 /// normal run.
 Map<String, dynamic> actionChainVerdict({
   required bool passed,
+  String? failureKind,
   required int completedSteps,
   required int totalSteps,
   int? failedStep,
@@ -808,6 +988,7 @@ Map<String, dynamic> actionChainVerdict({
   String? status,
 }) => {
   'passed': passed,
+  if (!passed) 'failureKind': ?assertionFailureKind(failureKind),
   'completedSteps': completedSteps,
   'totalSteps': totalSteps,
   'failedStep': ?failedStep,
@@ -836,6 +1017,71 @@ Map<String, dynamic> fillFormVerdict({
   'status': ?status,
 };
 
+/// Keep the first measured example for each kind when a long text reply
+/// moves into a session artifact. Never include widget copy, keys or routes.
+void addLayoutHint(
+  List<Map<String, dynamic>> hints,
+  String kind,
+  Object? window,
+  Iterable rows,
+) {
+  if (hints.length >= 8 || hints.any((h) => h['kind'] == kind)) return;
+  final viewport = window?.toString().split(' ').first;
+  if (viewport == null || !RegExp(r'^\d{1,5}x\d{1,5}$').hasMatch(viewport)) {
+    return;
+  }
+  for (final row in rows) {
+    if (row is! Map) continue;
+    final source = row['source'],
+        details = row['details'],
+        count = row['count'];
+    if (source is! String ||
+        source.length > 160 ||
+        !RegExp(r'^lib[/\\][\w./\\-]+\.dart:\d+(:\d+)?$').hasMatch(source) ||
+        details is! String ||
+        details.isEmpty ||
+        details.length > 320) {
+      continue;
+    }
+    hints.add({
+      'kind': kind,
+      'viewport': viewport,
+      'source': source,
+      'details': Redaction.text(details),
+      if (count is int && count > 1) 'count': count,
+    });
+    return;
+  }
+}
+
+const _extraAuditCounts = [
+  'crampedScrollables',
+  'clippedElements',
+  'clippedText',
+  'coveredText',
+  'offGridSpacing',
+  'offGridRadii',
+  'outsideScheme',
+  'designMismatches',
+  'compositionErrors',
+  'unevenGaps',
+  'cardStack',
+  'rowAlignment',
+  'gridSpace',
+  'gridAlignment',
+  'weakHierarchy',
+  'textHeight',
+  'smallNavigation',
+  'narrowText',
+  'fieldAlignment',
+  'summaryDrift',
+  'panelGutters',
+  'panelAlignment',
+  'nestedPanels',
+  'sectionSpacing',
+  'peerDrift',
+];
+
 /// `audit_screen_health`'s structured result: how much of the requested sweep
 /// actually ran and what it found, per category.
 ///
@@ -859,7 +1105,15 @@ Map<String, dynamic> auditVerdict({
   required bool loading,
   String? status,
   String? reason,
+  List<Map<String, dynamic>>? layoutHints,
+  List<Map<String, dynamic>>? composition,
+  List<Map<String, dynamic>>? conventions,
+  List<Map<String, dynamic>>? conditions,
 }) => {
+  if (conditions != null && conditions.isNotEmpty) 'conditions': conditions,
+  if (conventions != null && conventions.isNotEmpty) 'conventions': conventions,
+  if (layoutHints != null && layoutHints.isNotEmpty) 'layoutHints': layoutHints,
+  if (composition != null && composition.isNotEmpty) 'composition': composition,
   'requested': requested,
   'visited': visited,
   'audited': audited,
@@ -871,6 +1125,8 @@ Map<String, dynamic> auditVerdict({
     'unlabeled': findings['unlabeled'] ?? 0,
     'lowContrast': findings['lowContrast'] ?? 0,
     'readingOrderJumps': findings['readingOrderJumps'] ?? 0,
+    for (final key in _extraAuditCounts)
+      if (findings.containsKey(key)) key: findings[key]!,
   },
   'restored': restored,
   'incomplete': incomplete,

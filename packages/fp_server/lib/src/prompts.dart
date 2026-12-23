@@ -109,40 +109,84 @@ String _auditScreenHealthPrompt(Map<String, dynamic> args) {
 
 String _applyAndVerifyPrompt(Map<String, dynamic> args) {
   final file = args['targetFile']?.toString();
-  return 'Apply Dart code edits and verify the result in 1 turn.\n'
-      '\n'
+  return 'Apply Dart edits and verify the visible result.\n\n'
       'Workflow:\n'
-      '1. Edit Dart source files.\n'
-      '2. Call `hot_reload(waitForSettled: true)` to hot reload, wait for settle, and verify error-free state.\n'
-      '3. If a RenderFlex overflow is reported, apply the prescriptive fix returned.\n'
-      '4. If no errors occur, proceed directly to the next task.'
+      '1. Call `get_app_summary` and identify a user-visible outcome.\n'
+      '2. Edit the source. Use `hot_reload(review: true)` to check the first screen. '
+      'Include `waitFor` for a newly visible widget.\n'
+      '3. Inspect the image, fix findings, and repeat affected checks. '
+      'Confirm behavior with `assert_widget` or `wait_for`. '
+      'A successful reload alone proves no user outcome.'
       '${_focusLine(file, 'the file "$file"')}';
 }
 
 String _designPolishPrompt(Map<String, dynamic> args) {
   final route = args['route']?.toString();
-  return 'Polish UI design quality, spacing grid, and typography consistency.\n'
-      '\n'
+  return 'Review the interface in the context of the task it serves.\n\n'
       'Workflow:\n'
-      '1. Call `audit_screen_health(designQuality: true)` to identify off-grid padding (not 4/8dp), typography issues, and theme tokens.\n'
-      '2. Call `capture_screenshot(labeled: true)` to visually inspect element alignment with Set-of-Mark numbers.\n'
-      '3. Align off-grid paddings to 4dp/8dp multiples in Dart code.\n'
-      '4. Call `hot_reload(waitForSettled: true)` to confirm design polish.'
+      '1. Call `get_app_summary`. Open the requested screen if needed. '
+      'Run `audit_screen_health(designQuality: true, preview: true)`. '
+      'Compare with the brief, design system and a trusted sibling screen.\n'
+      '2. Trace the eye from the main content to the next action. Check column edges, '
+      'grouping, whitespace, type roles, contrast and scroll clearance. Remove decoration '
+      'or nested surfaces that obscure the task. Keep intentional exceptions to grid hints.\n'
+      '3. Use `inspect_widget(key: ..., style: true, layout: true)` and the source locations. '
+      'Fix shared components first. Check approved values with `audit_screen_health(designSpec: ...)`.\n'
+      '4. Call `hot_reload(review: true)` and compare screenshots. Test the narrowest '
+      'supported width, large type and long content. Repeat after fixes.'
       '${_focusLine(route, 'the route "$route"')}';
 }
 
-String _responsiveMatrixPrompt(Map<String, dynamic> args) {
-  return 'Test screen responsiveness across multiple devices in 1 turn.\n'
-      '\n'
+String _responsiveMatrixPrompt(Map<String, dynamic> args) =>
+    'Review responsiveness on the current screen.\n\n'
+    'Workflow:\n'
+    '1. Call `get_app_summary`. On desktop use `audit_screen_health(viewports: '
+    '["320x640", "phone", "tablet", "desktop"], designQuality: true, preview: true)`.\n'
+    '2. Check actual sizes, images, clipping, crowded controls and overflows. '
+    'A MediaQuery simulation alone leaves parent constraints unchanged.\n'
+    '3. Inspect constraints, fix the cause, hot reload, and repeat. Confirm restoration.';
+
+String _buildFeaturePrompt(Map<String, dynamic> args) {
+  final feature = args['feature']?.toString();
+  return 'Build the requested Flutter feature and verify it before handoff.\n\n'
       'Workflow:\n'
-      '1. Call `audit_screen_health(viewports: ["phone", "tablet", "desktop"])` to test breakpoints in sequence.\n'
-      '2. Inspect any failed viewports for RenderFlex overflows or cramped scrollable views.\n'
-      '3. Use `Expanded`, `Flexible`, `Wrap` or `SingleChildScrollView` to fix responsive constraints.\n'
-      '4. Call `audit_screen_health(viewports: ["phone", "tablet", "desktop"])` again to confirm all breakpoints pass.';
+      '1. Call `get_app_summary`. Use the available tools. Define the user task, '
+      'primary action and observable success, error and recovery states. Read the brief '
+      'and existing theme. Compare a related screen with `audit_screen_health(designQuality: true, preview: true)`. '
+      'For a blank app, choose a visual direction grounded in its audience and content.\n'
+      '2. Plan hierarchy, shared edges and spacing, type roles, palette, contrast and '
+      'responsive layout before coding. Reuse components. Use realistic content, '
+      'including long labels. Group by meaning and avoid redundant cards, badges and headings. '
+      'Handle loading, empty, failure, retry and keyboard states where relevant.\n'
+      '3. Implement. Call `hot_reload(review: true)`. Inspect the image for visual hierarchy '
+      'and misplaced or obscured content. Check source locations with `inspect_widget`. '
+      'Use `audit_screen_health(designSpec: ...)` for approved scales only.\n'
+      '4. Exercise the main path and a failure path in safe test data. Batch known actions '
+      'with `execute_action_chain(steps: [...], review: true)` and include `assert_widget` '
+      'or `wait_for` on the outcome. Never replay a side effect to recover a missing preview.\n'
+      '5. Review narrow and wide layouts with `audit_screen_health(viewports: ["320x640", "desktop"], preview: true, designQuality: true)` '
+      'where supported. Test large type, dark mode and focused inputs when relevant. Restore settings. '
+      'Use `profile_action` on the critical interaction in a profile build for performance claims.\n'
+      '6. Fix the cause and repeat the affected checks. Run regression tests. '
+      'Only save reviewed visual baselines. Report evidence and remaining gaps, including '
+      'unavailable tools, partial sweeps and untested devices.'
+      '${_focusLine(feature, 'the requested feature "$feature"')}';
 }
 
 /// The curated workflow prompts, in `prompts/list` order.
 const _workflowPrompts = <_PromptSpec>[
+  _PromptSpec(
+    name: 'build_feature',
+    title: 'Build and review a Flutter feature',
+    description:
+        'Plan the design, implement the flow, check screenshots and verify outcomes and performance.',
+    arguments: {
+      'feature': PromptArgumentDefinition(
+        description: 'Feature and acceptance criteria (optional).',
+      ),
+    },
+    build: _buildFeaturePrompt,
+  ),
   _PromptSpec(
     name: 'debug_layout_overflow',
     title: 'Debug Layout Overflow',
@@ -200,7 +244,7 @@ const _workflowPrompts = <_PromptSpec>[
     name: 'apply_and_verify',
     title: 'Apply and Verify',
     description:
-        '1-turn workflow: apply code edits, hot reload, and verify layout overflows with prescriptive fixes.',
+        'Check the rendered result of a Dart edit and verify the intended behavior.',
     arguments: {
       'targetFile': PromptArgumentDefinition(
         description: 'Dart source file edited (optional).',
@@ -212,7 +256,7 @@ const _workflowPrompts = <_PromptSpec>[
     name: 'design_polish',
     title: 'Design Polish & Quality',
     description:
-        'Audit design quality: 4/8dp spacing grid adherence, typography hierarchy, and theme tokens.',
+        'Review hierarchy, spacing, typography and color against the brief.',
     arguments: {
       'route': PromptArgumentDefinition(
         description: 'Route to polish instead of current screen (optional).',
@@ -230,7 +274,7 @@ const _workflowPrompts = <_PromptSpec>[
   ),
 ];
 
-/// MCP Prompts (task 17): `flutterpilot_guide` plus four intent-driven
+/// MCP Prompts (task 17): `flutterpilot_guide` plus intent-driven
 /// workflows an agent can fetch instead of guessing a tool sequence.
 mixin _PromptsMixin on _FlutterPilotServerBase {
   void _registerPrompts() {

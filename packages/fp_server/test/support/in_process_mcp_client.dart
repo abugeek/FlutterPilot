@@ -12,6 +12,7 @@ class InProcessMcpClient {
   final _toServer = StreamController<List<int>>();
   final _fromServer = StreamController<List<int>>();
   final _pending = <int, Completer<Map<String, dynamic>>>{};
+  final notifications = <Map<String, dynamic>>[];
   late final IOStreamTransport transport;
   StreamSubscription<String>? _subscription;
   int _nextId = 0;
@@ -31,6 +32,7 @@ class InProcessMcpClient {
     if (line.trim().isEmpty) return;
     final decoded = jsonDecode(line) as Map<String, dynamic>;
     final id = decoded['id'];
+    if (id == null && decoded['method'] != null) notifications.add(decoded);
     if (id is int && _pending.containsKey(id)) {
       _pending.remove(id)!.complete(decoded);
       return;
@@ -51,6 +53,9 @@ class InProcessMcpClient {
 
   /// Sends a notification (no id, no response expected).
   void notify(String method) => _send({'jsonrpc': '2.0', 'method': method});
+
+  /// A long-lived subscription has no response until it closes.
+  void sendFrame(Map<String, dynamic> frame) => _send(frame);
 
   Future<Map<String, dynamic>> request(
     String method, [

@@ -6,34 +6,36 @@ library;
 /// demand keep this in context instead): how to start and what not to
 /// repeat. What a single tool does belongs in its description.
 const serverInstructions = '''
-FlutterPilot inspects and drives a running Flutter app (flutter run, debug or profile build).
-- No app running: launch_app. Start with get_app_summary: route, what can be tapped (labels and keys), errors, logs. Only tools that work for the connected app are listed; without fp_sdk in the app it can be inspected but not driven, and the summary says so.
+FlutterPilot drives a running Flutter app in debug or profile mode.
+- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed. Without fp_sdk, inspection only.
 - Find a widget by its key, a selector ("ElevatedButton['Log in']") or its visible text.
-- Actions (tap_widget, enter_text, press_key, fill_form, ...) report what they changed: route, widget diff, what is tappable now, new errors. Read that before taking a screenshot or reading the tree again.
 - When the steps are known, send them in one call: fill_form, execute_action_chain, tap_widget(waitFor: ...).
-- Check an outcome with assert_widget or wait_for (milliseconds, no sleeping) and layout with audit_screen_health.
-- After editing Dart code: hot_reload, then get_errors. hot_reload(restart: true) loads every changed Dart file and runs main() again: use it after a git checkout or for a stuck app. Keep the app running; launch_app(relaunch: true) rebuilds it (minutes): only for pubspec.yaml, assets or native code changes.''';
+- Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.
+- For UI work, match the brief and app theme. Inspect a related screen with audit_screen_health(designQuality: true, preview: true). Use hot_reload(review: true) or execute_action_chain(steps: [...], review: true) for visual feedback. Check hierarchy, spacing and usability at narrow widths and large type. Fix and retest before handoff.
+- Keep the app running. After Dart edits use hot_reload, then check errors. hot_reload(restart: true) resets state and reruns main(). Use launch_app(relaunch: true) for pubspec.yaml, assets or native changes.''';
 
 /// The body of the `flutterpilot_guide` prompt, from guidance/guide.md.
 const guidePrompt = '''
 # FlutterPilot — AI Agent Guide
 
-You are connected to a live Flutter app via FlutterPilot. Every tool
-targets the active device (see list_connected_devices / switch_device);
-run_on_devices runs the same steps on every registered device and compares.
+Tools target the active app. Use `list_connected_devices`, `switch_device` or
+`run_on_devices` to compare a flow across devices.
 
 ## First steps
-1. `get_app_summary` — route, tappable elements (labels + keys), errors, logs, window visibility (`setup: true`: connection and plugins, when a tool is missing)
-2. `capture_screenshot` — what the user sees
-3. `get_widget_tree` — keys and structure (diff:true: only what changed)
-4. `inspect_widget(key | x,y)` — the file:line in the app's code that draws a widget, and the app widgets above it
+1. `get_app_summary` shows the route, controls, errors, logs and visibility. Add `setup: true` for connection and plugins.
+2. `capture_screenshot` shows the Flutter view without the OS keyboard.
+3. `get_widget_tree` shows keys and structure. Use `diff: true` for changes.
+4. `inspect_widget(key | x,y)` locates the app source line and ancestor widgets.
+
+Filter `get_interactive_elements(compact: true)` by `types` or `query`.
+Repeat with `diff: true` to skip unchanged results.
 
 ## Acting
 - Find a widget by its key, a selector ("ElevatedButton['Log in']") or its visible text.
 - When the steps are known, send them in one call: fill_form, execute_action_chain, tap_widget(waitFor: ...).
-- `tap_widget(key | x,y)` — gesture: double / long / secondary; waitFor: a widget to wait for after the tap
-- `enter_text(key, text)` — type into a field ("" clears it); `press_key("enter")` submits
-- `press_key(key)` — enter/tab/escape/arrows/shortcuts; "back" = system back (never quits from the root)
+- `tap_widget(key | x,y)` supports double, long and secondary taps and `waitFor`. Use a key to dismiss a covering keyboard. `get_app_summary` gives its bounds.
+- `enter_text(key, text)` sets a field. Pass "" to clear or `press_key("enter")` to submit.
+- `press_key(key)` handles Tab, Escape, arrows and shortcuts. Back dismisses the Android keyboard first and never quits at root.
 - `fill_form(fields, submitWith)` — several fields (+ checkboxes) in one call
 - `execute_action_chain(steps)` — a known sequence in one call: taps, text, keys, scrolls, with `wait_for` / `assert_widget` between them (`[{tool, arguments}]`, as in `run_on_devices`)
 - `gesture_widget(key, gesture)` - swipe (direction, distance), drag (fromKey, toKey), pinch (scale), focus, slide (value); `scroll_into_view`, `toggle_checkbox` (also a checkbox inside a tappable row)
@@ -49,27 +51,37 @@ Every action reports whether the route changed, a widget-tree diff and what is t
 ## Reading state
 - `get_errors` (report:true: full crash report), `get_debug_logs` (clear:true)
 - `get_navigation_stack` — routes (go_router: params, routes:true, history:true)
-- `get_state` / `set_state` — Riverpod and Bloc (plugins); `get_state(history: true)`: the recent changes in order (old → new, created, disposed, route changes) when a value is not what you expect
-- `get_network_logs`, `mock_http_response` — Dio plugin; `simulate_network` works for package:http, dart:io and Dio alike
-- `mock_platform_channel` — answer a plugin's native calls (location, permission, camera) or deliver its events (a scanned barcode); no argument lists the calls the app made
+- `get_state` / `set_state` use Riverpod and Bloc plugins. `get_state(history: true)` lists changes, creation, disposal and navigation in order.
+- `get_network_logs` and `mock_http_response` use Dio. `simulate_network` supports package:http, dart:io and Dio.
+- `mock_platform_channel` lists native calls with no arguments. Mock a reply or deliver an event such as a barcode scan.
 - `get_http_profile` — any dart:io client (clear:true for a baseline)
 - storage: `exec_sql_query`, `get_shared_preferences`, `get_hive_contents`, `get_secure_storage`
 
 ## Changing how the app renders
 - `set_app_settings` — theme, locale, textScale, keyboardInset (lay out as with an open keyboard), orientation, windowSize, debugPaint, repaintRainbow, slowAnimations
-- `inspect_widget(key, style: true)` — text size/weight/color, paddings, fills, borders, radii: check a design spec in numbers, not from a screenshot
+- `inspect_widget(key, style: true)` measures typography, padding, fills, borders and radii against a design spec.
 
 ## Performance
 - `profile_frame_budget` — p50/p90/p99 build/raster, jank
 - `profile_action(tool, arguments)` — CPU profile of one action: the app functions it ran (self/total ms, file:line), and for janky frames build/layout/paint/raster and the app widgets that rebuilt
 - `get_memory_details` (classes:true: top classes by heap) — compare before/after a screen for leaks
 
-## Fixing
-1. `get_errors` → your source frame (file:line)
-2. edit the Dart source → `hot_reload` (restart:true for main()/static initializers/provider definitions)
-3. repeat the steps; `assert_widget` / `get_errors` to confirm
+## Building a feature
 
-## Keep the app running
-- Building the app again takes minutes; `hot_reload` under a second.
-- `hot_reload(restart: true)` recompiles every changed Dart file and runs main() again: use it after a git checkout/merge too, and to get out of a stuck screen or a bad app state.
-- Run the app again only for pubspec.yaml (dependencies, assets), native code, --dart-define values, another device or build mode, or a dead process. Don't kill it when a task is done.''';
+Define an observable outcome. On a related screen run
+`audit_screen_health(conventions: true, preview: true)` for repeated styles
+and sources. Reuse the theme and components in matching states.
+Check scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+Use `designSpec.composition` for relationships between visible keys,
+e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
+viewport with `at`. See `fp feature patterns` for fieldPair, emptyState,
+summaryRows, sectionStack and primaryAction. Review spacing and type hints first.
+Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
+for a screenshot and audit. Check narrow widths. Use audit condition
+`largeText` or `keyboardOpen` after typing. Verify fixes and measure with
+`profile_action` in profile mode.
+
+## After editing
+
+Check `get_errors`. Use `hot_reload(restart: true)` for main() or static changes.
+Keep the app running. Relaunch for pubspec.yaml, native changes, assets or build mode.''';

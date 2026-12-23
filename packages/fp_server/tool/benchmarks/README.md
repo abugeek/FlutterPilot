@@ -1,6 +1,104 @@
-# Development benchmarks (tasks 09–10)
+# Development benchmarks
 
-Two independent measurement tools live here:
+## Verified field edits
+
+Use a disposable [ConverterNOW checkout](../../../../docs/public-app-trials.md)
+instrumented with this SDK. Open the English Length page and release any
+other agent's writer lease. From the server package, use a freshly compiled
+server and run the following command. Omit `--tokens` without the optional
+Python `tiktoken` package. Optionally supply a VM URI file with `--uri-file`.
+
+```sh
+python tool/benchmarks/conversion_matrix.py --server /path/to/fp_server --app /path/to/converter --tokens
+```
+
+The script edits the meters field and checks the kilometers field. It
+reports local MCP latency and response size for four trials of 50 rows,
+then tests an intentional failure in row four. A missing failure, an extra
+edit or an incorrect final field fails the benchmark. See [results and
+scope](../../../../docs/session-workflows.md#measured-on-windows).
+
+## Failed and successful assertions
+
+Run the following from `packages/fp_server` with a compiled CLI, current
+SDK and an existing writer session on a stable app screen. Supply a visible
+widget key. Optionally use `--covered` with a different widget under an
+open device keyboard. The script leaves the keyboard as it found it.
+
+```sh
+python tool/benchmarks/assertion_latency.py --fp /path/to/fp --app /path/to/app --name default --visible folder.name --covered folder.commit --trials 15
+```
+
+Each call runs one assertion in a chain. After two warm-ups the script
+rotates the checks and reports median wall time including CLI startup,
+worker time and CLI reply bytes. It requires a confirmed pass and a
+confirmed missing key. With `--covered` it also requires keyboard occlusion.
+Use `--missing` if your app happens to have the default negative control.
+Unexpected outcomes or different initial and final device, route, keyboard
+or error count discard the run. Keep these measurements separate from
+[full feature timings](../../../../docs/feature-pilot-results.md#diagnosing-assertion-failures-on-android).
+
+## Live calls and response sizes
+
+Use a **dedicated bridge** for each run. The benchmark saves two in-memory
+baselines, changes the previous screenshot and tree, and calls the screen
+audit. Run it on a stable SDK screen with the default tool profile. A spinner,
+caret or changing clock can fail the zero-tolerance screenshot check.
+
+From `packages/fp_server`, start an AOT server via the bridge. On Windows
+PowerShell, with a running app in `D:\apps\example`, run
+
+```powershell
+New-Item -ItemType Directory -Force build | Out-Null
+dart compile exe bin/fp_server.dart -o build/bench.exe
+$env:FP_SERVER = (Resolve-Path build/bench.exe).Path
+$env:FP_BRIDGE_PORT = "8765"
+dart run tool/fp_bridge.dart -p D:\apps\example
+```
+
+Point the bridge at the app directory with its VM service file, or use
+`-u <vm-service-uri>` instead of `-p`. In a second terminal, from the same
+package, run
+
+```sh
+python tool/benchmarks/runtime_benchmark.py --trials 50
+```
+
+Python 3.10+ suffices for milliseconds and bytes. Install `tiktoken` in
+your development environment for `--tokens`. Its first run can download
+the tokenizer data. Text stays local. For the two-build comparison, run a
+second copy of the app and bridge on a different port with the baseline
+SDK and server. Use the same screen size, data and build mode on both.
+With the example's Todos screen loaded, run
+
+```sh
+python tool/benchmarks/runtime_benchmark.py --port 8765 --baseline-port 8766 --key todo_3 --tokens --trials 50
+```
+
+`--key` adds a visible-key assertion. The runner rotates which build goes
+first, skips options missing from an older server's schema, and reports
+medians and nearest-rank p95s after one warm-up round. The clock is the
+bridge's integer millisecond measurement around its MCP request. A tool
+error or unexpected screen change stops the run. Only metrics are printed.
+See [results and limits](../../../../docs/performance.md).
+
+## Public app screens
+
+For an editor, countdown or live clock, run the [field trials](../../../../docs/public-app-trials.md)
+on a populated screen. Pass an exact visible result, for example
+
+```sh
+python tool/benchmarks/runtime_benchmark.py --field-text "1.5" --tokens --trials 30
+```
+
+This mode measures the summary, exact text assertion, controls, compact controls,
+two successive compact diff reads and a design audit. It skips the screenshot
+and tree comparisons. It fails on tool errors or a changed second diff. The
+screen can still have design findings. Use synthetic test values in arguments.
+
+## Startup and analysis
+
+Two additional measurement tools live here:
 
 - **`startup_benchmark.dart`** (task 09) — startup and MCP readiness.
 - **`analyzer_fallback.dart`** and **`companion_capabilities.dart`** (task 10) —
@@ -190,21 +288,10 @@ lands after `stop()`). `test/startup_order_test.dart` pins them.
 
 ## Connected case
 
-**Not run here.** It needs a healthy, pre-running FlutterPilot app, and this
-machine had none (the sibling sample labs are neither pre-built nor dependency-
-resolved). Rather than fake it, the connected path is left unmeasured; the
-`--case connected` wiring and the separate `spawnToConnectedReadMs` metric are in
-place and unit-tested, and the run is a documented manual step. A `connected`
-result must never be inferred from the `no-app`/`unavailable` runs.
-
-## Connected case
-
-**Not run here.** It needs a healthy, pre-running FlutterPilot app, and this
-machine had none (the sibling sample labs are neither pre-built nor dependency-
-resolved). Rather than fake it, the connected path is left unmeasured; the
-`--case connected` wiring and the separate `spawnToConnectedReadMs` metric are in
-place and unit-tested, and the run is a documented manual step. A `connected`
-result must never be inferred from the `no-app`/`unavailable` runs.
+The original study omitted this case. A [Windows follow-up](../../../../docs/performance.md)
+used the live example. The harness calls `get_app_summary` twice in this
+mode. `spawnToReadMs` includes the first summary, while
+`spawnToConnectedReadMs` includes both.
 
 ## Known limits (recorded, not hidden)
 
@@ -229,10 +316,8 @@ the decision thresholds, and redaction.
 
 ## CI
 
-The `startup-benchmark` job in `.github/workflows/unit.yml` runs the harness on
-Linux and Windows with `--trials 5` and uploads the report on failure. Fewer
-trials keep the gate quick; the numbers there are directional and never compared
-across operating systems.
+The harness is not run in CI: it measures rather than gates. Its own tests
+run with the rest of the server's.
 
 ## Removable
 

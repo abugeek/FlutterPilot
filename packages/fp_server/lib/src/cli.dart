@@ -66,6 +66,16 @@ Future<void> runFlutterPilotServer(List<String> args) async {
           'every tool that works for the app.',
     )
     ..addFlag(
+      'trace',
+      negatable: false,
+      help: 'Include call stage timings in fp stats (requires call logging).',
+    )
+    ..addFlag(
+      'observer',
+      negatable: false,
+      help: 'Only inspect the app. Never acquire the writer lease.',
+    )
+    ..addFlag(
       'call-log',
       defaultsTo: true,
       help:
@@ -124,6 +134,8 @@ Future<void> runFlutterPilotServer(List<String> args) async {
     staticTools: results['static-tools'] as bool,
     toolProfile: ToolProfile.byName(results['tools'] as String),
     callLog: results['call-log'] as bool,
+    traceCalls: results['trace'] as bool,
+    observer: results['observer'] as bool,
     advertiseOutputSchemas: results['output-schemas'] as bool,
   );
 

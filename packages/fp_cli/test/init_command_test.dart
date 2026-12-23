@@ -34,6 +34,99 @@ Future<void> main() async {
 
     tearDown(() => tempDir.deleteSync(recursive: true));
 
+    test(
+      'plugin constraints match the direct dependencies in the checkout',
+      () {
+        final expected = <String, String>{};
+        for (final entry in appPlugins.entries) {
+          final manifest = File(
+            p.join('..', 'plugins', entry.value.$1, 'pubspec.yaml'),
+          );
+          final deps =
+              loadYaml(manifest.readAsStringSync())['dependencies'] as Map;
+          if (deps.containsKey(entry.key))
+            expected[entry.key] = deps[entry.key] as String;
+        }
+        expect(pluginConstraints, expected);
+      },
+    );
+
+    test(
+      'init and doctor skip an incompatible optional router without changing the app constraint',
+      () async {
+        final file = File(p.join(tempDir.path, 'pubspec.yaml'));
+        file.writeAsStringSync('''name: open_dev
+dependencies:
+  go_router: ^13.2.1
+  dio: ^5.4.1
+''');
+        final output = StringBuffer();
+        final sink = _Capture(output);
+        await IOOverrides.runZoned(
+          () => runner.run(['init', '-p', tempDir.path, '--source', 'git']),
+          stdout: () => sink,
+        );
+        final deps = loadYaml(file.readAsStringSync())['dependencies'] as Map;
+        expect(deps['go_router'], '^13.2.1');
+        expect(deps, isNot(contains('fp_gorouter')));
+        expect(deps, contains('fp_sdk'));
+        expect(deps, contains('fp_dio'));
+        expect(output.toString(), contains('fp_gorouter requires go_router'));
+        final warning = DoctorCommand.checkProject(
+          tempDir.path,
+        ).singleWhere((c) => c.title.contains('fp_gorouter'));
+        expect(warning.warn, isTrue);
+        expect(warning.title, contains('^13.2.1'));
+        expect(warning.fix, isNot(contains('flutterpilot init')));
+      },
+    );
+
+    test(
+      'keeps an existing plugin source even when its range conflicts',
+      () async {
+        final file = File(p.join(tempDir.path, 'pubspec.yaml'));
+        file.writeAsStringSync('''name: pinned
+dependencies:
+  go_router: ^13.2.1
+  fp_gorouter:
+    path: ../custom
+''');
+        await runner.run(['init', '-p', tempDir.path, '--source', 'git']);
+        final deps = loadYaml(file.readAsStringSync())['dependencies'] as Map;
+        expect(deps['fp_gorouter'], {'path': '../custom'});
+      },
+    );
+
+    test(
+      'checks disjoint ranges and defers overrides and custom sources to pub',
+      () {
+        Map<String, String> check(Object dep, {bool override = false}) =>
+            pluginConflicts({
+              'dependencies': {'go_router': dep},
+              if (override) 'dependency_overrides': {'go_router': 'any'},
+            });
+        expect(check('^14.0.0'), isEmpty);
+        expect(check('14.8.0'), isEmpty);
+        expect(check('19.0.0'), contains('fp_gorouter'));
+        expect(check('any'), isEmpty);
+        expect(check('^13.2.1', override: true), isEmpty);
+        expect(check({'path': '../router'}), isEmpty);
+        expect(
+          check({'hosted': 'https://pub.dev', 'version': '^13.2.1'}),
+          contains('fp_gorouter'),
+        );
+        expect(
+          pluginConflicts({
+            'dependencies': {
+              'firebase_auth': '^4.0.0',
+              'cloud_firestore': '^6.0.0',
+            },
+          }),
+          contains('fp_firebase'),
+        );
+      },
+    );
+
     test('a second run changes nothing and asks for no wiring done', () async {
       Future<String> initOutput() async {
         final out = StringBuffer();

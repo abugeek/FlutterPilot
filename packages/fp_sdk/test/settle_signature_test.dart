@@ -64,6 +64,53 @@ void main() {
     expect(sig(), landed);
   });
 
+  testWidgets('an incoming pane can hold still while transparent', (
+    tester,
+  ) async {
+    final controller = AnimationController(
+      vsync: tester,
+      duration: const Duration(milliseconds: 300),
+    );
+    addTearDown(controller.dispose);
+    final opacity = CurvedAnimation(
+      parent: controller,
+      curve: const Interval(0.3, 1),
+    );
+    addTearDown(opacity.dispose);
+    Widget pane({double width = 800, bool hidden = false}) => MaterialApp(
+      home: Align(
+        child: Offstage(
+          offstage: hidden,
+          child: FadeTransition(
+            opacity: opacity,
+            child: SizedBox(
+              width: width,
+              height: 480,
+              child: const Text('Incoming'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(pane());
+    expect(FlutterPilot.debugRoutesSettled(), isTrue);
+    controller.forward();
+    await tester.pump();
+    final before = sig();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(sig(), before);
+    expect(opacity.value, 0);
+    expect(FlutterPilot.debugRoutesSettled(), isFalse);
+    await tester.pumpWidget(pane(width: 40));
+    expect(FlutterPilot.debugRoutesSettled(), isTrue);
+    await tester.pumpWidget(pane(hidden: true));
+    expect(FlutterPilot.debugRoutesSettled(), isTrue);
+    await tester.pumpWidget(pane());
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(FlutterPilot.debugRoutesSettled(), isTrue);
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('a spinner does not count as motion', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(

@@ -1,0 +1,94 @@
+{
+  "id": "converter-live",
+  "focus": "lib/pages/initial_page.dart",
+  "brief": "Add a compact, live category filter to the existing ConverterNOW initial grid. Edit only lib/pages/initial_page.dart, keep the public class and its superclass intact for hot reload. Put ValueKey('category.filter') on the always visible TextField. Filter tiles case-insensitively by localized footer, preserving original keys and navigation. Provide a 48dp clear button keyed category.clear when nonempty and a helpful centered Text('No categories found') keyed category.empty when nothing matches. Clearing resets the field and restores the grid. Preserve branding, theme and existing components. Keep it adaptive on a 360x752 Android phone, keyboard visible and at 2x text scale. Avoid caption clipping or overflow, low contrast, and small or unlabeled tap targets. Do not change unrelated features.",
+  "visual": {
+    "checkpoints": {
+      "Filter existing categories": "gridtile-1",
+      "No categories found": "category.empty",
+      "Clear and restore": {
+        "anchor": "gridtile-0",
+        "states": [
+          "largeText"
+        ]
+      }
+    },
+    "preview": true,
+    "learn": "off",
+    "failOn": [
+      "textHeight"
+    ]
+  },
+  "cases": [
+    {
+      "name": "Filter existing categories",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "category.filter",
+            "text": "aReA"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-1",
+            "visibility": "visible"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "type": "PropertyGridTile",
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "No categories found",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "category.filter",
+            "text": "zzzzz"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "category.empty",
+            "text": "No categories found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Clear and restore",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "category.clear"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "category.filter",
+            "text": ""
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-0",
+            "visibility": "visible"
+          }
+        }
+      ]
+    }
+  ]
+}

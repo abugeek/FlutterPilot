@@ -92,6 +92,29 @@ void main() {
     expect(unlabeled.single, contains('excludeFromSemantics: true'));
   });
 
+  testWidgets('contrast excludes text scrolled behind a viewport edge', (
+    tester,
+  ) async {
+    final result = await audit(
+      tester,
+      const SizedBox(
+        height: 60,
+        child: SingleChildScrollView(
+          child: Column(
+            children: [
+              Text('Visible', style: TextStyle(color: Color(0xFFBBBBBB))),
+              SizedBox(height: 80),
+              Text('Hidden', style: TextStyle(color: Color(0xFFCCCCCC))),
+            ],
+          ),
+        ),
+      ),
+    );
+    final issues = result['lowContrast'] as List;
+    expect(issues.single, contains('Visible'));
+    expect(issues.single, isNot(contains('Hidden')));
+  });
+
   testWidgets('faint text fails contrast, dark text passes', (tester) async {
     final result = await audit(
       tester,

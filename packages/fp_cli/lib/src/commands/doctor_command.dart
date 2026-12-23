@@ -151,9 +151,23 @@ class DoctorCommand extends Command<void> {
       for (final e in appPlugins.entries)
         if (deps.contains(e.key)) e.value.$1: e.value.$2,
     };
+    final conflicts = pubspec is Map
+        ? pluginConflicts(pubspec)
+        : const <String, String>{};
     for (final MapEntry(key: plugin, value: wiring) in wanted.entries) {
       final legacyPlugin = plugin.replaceFirst('fp_', 'flutterpilot_');
       final hasPlugin = deps.contains(plugin) || deps.contains(legacyPlugin);
+      if (conflicts[plugin] case final reason?) {
+        checks.add(
+          DoctorCheck.warn(
+            reason,
+            hasPlugin
+                ? 'Check the installed plugin version and run flutter pub get.'
+                : 'Optional plugin skipped. The SDK works without it.',
+          ),
+        );
+        continue;
+      }
       if (!hasPlugin) {
         checks.add(
           DoctorCheck.warn(

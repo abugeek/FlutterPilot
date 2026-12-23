@@ -21,7 +21,10 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
     'simulate_network',
   };
 
-  String get _activeDeviceId => _fleetManager.activeDeviceId ?? 'default';
+  String get _activeDeviceId =>
+      Zone.current[_pinnedDevice] as String? ??
+      _fleetManager.activeDeviceId ??
+      'default';
 
   List<Map<String, dynamic>> get _activeDebugLogs => _debugLogBuffer
       .where((entry) => (entry['deviceId'] ?? 'default') == _activeDeviceId)
@@ -199,8 +202,15 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
           'Android, web, desktop): platform, app, whether it runs '
           'fp_sdk, and which one is active. Every tool targets the '
           'active device.',
-      inputSchema: ToolInputSchema(properties: {}),
+      inputSchema: ToolInputSchema(
+        properties: {
+          'writer': JsonSchema.string(
+            enumValues: ['status', 'acquire', 'release'],
+          ),
+        },
+      ),
       callback: (p, e) async {
+        if (p['writer'] case final String mode) return _writerControl(mode);
         final ids = _fleetManager.deviceIds.toList();
         final probes = await Future.wait(
           ids.map(
@@ -272,7 +282,7 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
         // Lists run_on_devices before the agent can call it.
         await _refreshToolVisibility();
         // flutterpilot://devices changed (task 16): tell clients to re-read.
-        server.sendResourceListChanged();
+        _notifyResourceListChanged();
         final active = _fleetManager.activeDeviceId;
         // Connect when this is now the active device (the first one, or the
         // active one re-registered after a restart).
@@ -338,6 +348,9 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
           for (final d in (p['devices'] as List?) ?? _fleetManager.deviceIds)
             d.toString(),
         ];
+        if (ids.toSet().length != ids.length) {
+          return error('Duplicate device IDs. List each device only once.');
+        }
         final unknown = ids.where((d) => _fleetManager.uriFor(d) == null);
         if (unknown.isNotEmpty || ids.length < 2) {
           return error(
@@ -347,6 +360,11 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
             'with register_device(id, uri).',
           );
         }
+        final refusal = await _admitFleet(
+          ids,
+          steps.any((step) => _needsWriter(step.tool, step.arguments)),
+        );
+        if (refusal != null) return error(refusal);
         final progress = ToolProgress(
           e,
           total: (ids.length * steps.length).toDouble(),
@@ -355,6 +373,10 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
           for (final id in ids)
             runZoned(() async {
               final run = DeviceRun(id);
+              final call = _SessionCall.current;
+              if (call != null && !call.pins.containsKey(id)) {
+                return run..unreachable = 'Device is not connected.';
+              }
               final before = await _callExtensionRaw(
                 'ext.flutterpilot.getAppSnapshot',
                 {},
@@ -392,9 +414,7 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
                 {},
               );
               if (snapshot.isError) {
-                if (run.steps.every((s) => !s.ok)) {
-                  run.unreachable = snapshot.errorMessage;
-                }
+                run.unreachable = snapshot.errorMessage ?? 'No final screen.';
               } else {
                 run.readSnapshot(snapshot.data!);
               }
@@ -462,6 +482,7 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
             content: [TextContent(text: 'Already on "$id": $info.')],
           );
         }
+        _activeContext?.interactiveElements.cursor.reset();
         _fleetManager.switchDevice(id);
         if (!await _connectWithUri(uri)) {
           if (active != null) {
@@ -495,13 +516,22 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
       }
 
       // Deduplicate identical errors
-      final Map<String, Map<String, dynamic>> deduped = {};
+      final deduped =
+          <(String, Object?, Object?, Object?), Map<String, dynamic>>{};
       for (final item in errors) {
         if (item is Map) {
-          final key = item['exception']?.toString() ?? 'unknown';
+          final message = item['exception']?.toString() ?? 'unknown';
+          final key = (
+            message,
+            item['widget'],
+            item['duringReview'],
+            item['viewport'],
+          );
           if (!deduped.containsKey(key)) {
             deduped[key] = {
-              'exception': key,
+              'exception': message,
+              'duringReview': item['duringReview'],
+              'viewport': item['viewport'],
               'count': 1,
               'timestamp': item['timestamp'],
               'stackTrace': item['stackTrace'],
@@ -549,7 +579,10 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
             final prescription =
                 prescribeOverflowText(exception) ??
                 prescribeOverflow(exception);
-            return '--- Error (x${e['count']}) ---\n$exception\n'
+            final during = e['duringReview'] == null
+                ? ''
+                : 'During ${e["duringReview"]} review at ${e["viewport"]}.\n';
+            return '--- Error (x${e['count']}) ---\n$exception\n$during'
                 '${e['widget'] != null ? 'Widget: ${e['widget']}\n' : ''}'
                 '${sourceLoc != null ? 'Source: $sourceLoc\n' : ''}'
                 '${prescription != null ? 'Prescription: $prescription\n' : ''}'
@@ -633,7 +666,11 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
                 culprit.contains(query);
           }).toList();
         }
-        final split = errorsByReload(rawErrors, _activeContext?.lastReload);
+        final split = errorsByReload(
+          rawErrors,
+          _activeContext?.lastReload,
+          cursor: _activeContext?.reloadCursor,
+        );
         final sinceText = split.since.isEmpty && split.before.isNotEmpty
             ? 'No uncaught exceptions since the last reload.'
             : formatErrors({'errors': split.since, 'sdkMode': data['sdkMode']});

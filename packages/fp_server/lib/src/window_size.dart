@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'windows_viewport.dart';
+
 /// `"390x844"` (also `390×844`, `390 x 844`) as logical pixels, or null.
 ({int width, int height})? parseWindowSize(String value) {
   final match = RegExp(
@@ -83,6 +85,9 @@ Future<String?> resizeAppWindow({
   }
   if (pid == null) return 'the app\'s process id is unknown.';
   if (operatingSystem == 'windows') {
+    if (run == Process.run && tryResizeWindowsViewport(pid, width, height)) {
+      return null;
+    }
     final ProcessResult result;
     try {
       result = await run('powershell', [

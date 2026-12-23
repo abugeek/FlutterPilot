@@ -235,6 +235,8 @@ Future<void> main(List<String> args) async {
       bool expectError = false,
       Duration within = Duration.zero,
       int? maxBytes,
+      bool expectPng = false,
+      List<String> excludes = const [],
     ]) async {
       final from = mark();
       final deadline = DateTime.now().add(within);
@@ -255,7 +257,18 @@ Future<void> main(List<String> args) async {
         final withinBudget = maxBytes == null || text.length <= maxBytes;
         ok =
             isError == expectError &&
+            (a['review'] != true ||
+                result?['structuredContent']?['review']?['incomplete'] ==
+                    zeroCode) &&
+            (!expectPng ||
+                ((result?['content'] as List?) ?? []).any(
+                  (c) =>
+                      c['type'] == 'image' &&
+                      c['mimeType'] == 'image/png' &&
+                      (c['data'] as String).startsWith('iVBOR'),
+                )) &&
             contains.every(text.contains) &&
+            !excludes.any(text.contains) &&
             withinBudget;
         if (!ok && DateTime.now().isBefore(deadline)) {
           await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -273,7 +286,7 @@ Future<void> main(List<String> args) async {
     }
 
     /// Like [check], but passes only if the text contains none of [absent].
-    Future<void> checkAbsent(
+    Future<String> checkAbsent(
       String label,
       String tool,
       Map<String, dynamic> a,
@@ -298,6 +311,37 @@ Future<void> main(List<String> args) async {
         '${ok && !verbose ? '' : '\n   $text'}',
       );
       if (!ok) explain(from);
+      return text;
+    }
+
+    // A hardware keyboard need not take any screen space. When a soft
+    // keyboard is present, one Back must dismiss it without leaving the route.
+    Future<void> dismissKeyboard(String route, String anchor) async {
+      if (!isMobile) return;
+      final summary = await checkAbsent(
+        'check for a keyboard on $route',
+        'get_app_summary',
+        {},
+        ['s3cret-pin'],
+      );
+      if (!summary.contains('Keyboard covers the bottom')) return;
+      await check(
+        'the real keyboard is present during the $anchor checkpoint',
+        'audit_screen_health',
+        {'condition': 'keyboardOpen', 'anchor': anchor},
+        ['keyboardOpen verified', 'restored.'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['s3cret-pin'],
+      );
+      await check(
+        'back dismisses the keyboard on $route',
+        'press_key',
+        {'key': 'back'},
+        ['closed the on-screen keyboard', 'Route unchanged', route],
+      );
     }
 
     /// Polls get_app_summary until its "Viewport: WxH" has the orientation.
@@ -404,7 +448,16 @@ Future<void> main(List<String> args) async {
         [],
         true,
       );
-      await check('hot_reload', 'hot_reload');
+      await check(
+        'zero-code reload with visual review',
+        'hot_reload',
+        {'review': true},
+        ['Design checks need fp_sdk'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
       await checkAbsent(
         'hot reload clears the exception flag',
         'get_errors',
@@ -440,6 +493,20 @@ Future<void> main(List<String> args) async {
         false,
         settle,
         4096,
+      );
+
+      // The very first frame has nothing to compare with. It cannot prove
+      // visual correctness, even if the capture itself succeeded.
+      await check(
+        'first previous-frame comparison only creates a baseline',
+        'compare_screenshot',
+        {'comparePrevious': true},
+        ['Initial baseline captured'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['PASSED'],
       );
 
       // Performance budgets (ROADMAP §10): the median of 5 calls after 2
@@ -644,12 +711,19 @@ Future<void> main(List<String> args) async {
         Duration.zero,
         16384,
       );
-      // ROADMAP §5.1: the Send button is created on line 90 of the fixture.
+      // Check the location against the file the app actually built, including
+      // any lines added by init or new controls in this fixture.
+      final sendLine =
+          File('$app/lib/main.dart').readAsLinesSync().indexWhere(
+            (line) => line.contains('ElevatedButton(onPressed: _send,'),
+          ) +
+          1;
+      if (sendLine == 0) throw StateError('Send button missing from fixture');
       await check(
         'inspect_widget names the source line',
         'inspect_widget',
         {'key': 'Send'},
-        ['lib/main.dart:90:', 'Home lib/main.dart:'],
+        ['lib/main.dart:$sendLine:', 'Home lib/main.dart:'],
         false,
         Duration.zero,
         2048,
@@ -658,7 +732,7 @@ Future<void> main(List<String> args) async {
         'inspect_widget(ast: true) returns the Send call',
         'inspect_widget',
         {'key': 'Send', 'ast': true},
-        ['at lib/main.dart:90', '```dart'],
+        ['at lib/main.dart:$sendLine-', '```dart'],
         false,
         Duration.zero,
         4096,
@@ -675,12 +749,120 @@ Future<void> main(List<String> args) async {
         {},
         ["rebuilds of the app's own widgets"],
       );
+      for (final condition in ['largeText', 'simulatedKeyboard', 'current']) {
+        await check(
+          'audit captures and restores $condition',
+          'audit_screen_health',
+          {'condition': condition, 'preview': true, 'anchor': 'taskStatus'},
+          [
+            '$condition verified',
+            if (condition == 'largeText') 'scale 2',
+            'restored.',
+          ],
+          false,
+          Duration.zero,
+          null,
+          true,
+        );
+      }
+      await check(
+        'a missing screen anchor prevents a verified layout',
+        'audit_screen_health',
+        {'condition': 'current', 'anchor': 'noSuchCheckpoint'},
+        ['Review incomplete', 'Screen anchor missing'],
+      );
+      await check(
+        'fieldPair reports the wrong widget roles as incomplete',
+        'audit_screen_health',
+        {
+          'designSpec': {
+            'composition': [
+              {
+                'check': 'fieldPair',
+                'keys': ['taskStatus', 'scaleStatus'],
+              },
+            ],
+          },
+        },
+        ['Composition rule 1 incomplete', 'TextField or TextFormField'],
+      );
       await check(
         'audit_screen_health(category: tokens) checks app code',
         'audit_screen_health',
         {'category': 'tokens'},
         ["set in the app's code"],
       );
+      await check(
+        'designSpec checks app spacing and shows source',
+        'audit_screen_health',
+        {
+          'designSpec': {
+            'spacing': [6, 18],
+            'composition': [
+              {
+                'check': 'maxWidth',
+                'keys': ['taskRow'],
+                'dp': 1,
+              },
+              {
+                'check': 'primaryAction',
+                'keys': ['count'],
+              },
+              {
+                'check': 'emptyState',
+                'keys': ['taskStatus', 'scaleStatus'],
+              },
+            ],
+          },
+          'preview': true,
+        },
+        [
+          'Outside designSpec',
+          'padding 12',
+          'Composition violations',
+          'Rule 1 maxWidth',
+          'Rule 3 emptyState',
+          'lib/main.dart:',
+          'Type sp/weight',
+        ],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
+      if (device == 'windows') {
+        await check(
+          'breakpoint triplet measures real field bounds and restores the window',
+          'audit_screen_health',
+          {
+            'breakpoints': {
+              'widths': [640],
+              'height': 800,
+              'keys': ["TextField['Name']"],
+            },
+          },
+          [
+            '639x800',
+            '640x800',
+            '641x800',
+            '"width":',
+            'Restored initial viewport',
+          ],
+        );
+        await check(
+          'viewport review returns the actual size and restores it',
+          'audit_screen_health',
+          {
+            'viewports': ['640x800'],
+            'preview': true,
+          },
+          ['640x800', 'Restored initial viewport'],
+          false,
+          Duration.zero,
+          null,
+          true,
+        );
+      }
       await check(
         'audit_screen_health(keyboardInset) checks layout under keyboard',
         'audit_screen_health',
@@ -721,6 +903,86 @@ Future<void> main(List<String> args) async {
       await check('enter text by field label', 'enter_text', {
         'target': 'Name',
         'text': 'Pilot',
+      });
+      await check(
+        'read a control revision',
+        'get_interactive_elements',
+        {'since': 'start', 'compact': true},
+        ['"cursor"', '"full":true'],
+      );
+      await check(
+        'identify app components',
+        'inspect_widget',
+        {'key': "TextField['Name']", 'reference': true},
+        ['"reference"', '"constructor"'],
+      );
+      const inputSteps = [
+        {
+          'tool': 'enter_text',
+          'arguments': {'key': "TextField['Name']", 'text': '{{name}}'},
+        },
+        {
+          'tool': 'assert_widget',
+          'arguments': {'key': "TextField['Name']", 'text': '{{expected}}'},
+        },
+      ];
+      await check(
+        'two verified edits',
+        'execute_action_chain',
+        {
+          'steps': inputSteps,
+          'rows': [
+            {'name': 'Ada', 'expected': 'Ada'},
+            {'name': 'Pilot', 'expected': 'Pilot'},
+          ],
+        },
+        ['2/2 rows verified', 'steps.json'],
+      );
+      await check(
+        'bad expectation stops at the failing row',
+        'execute_action_chain',
+        {
+          'steps': inputSteps,
+          'rows': [
+            {'name': 'Pilot', 'expected': 'Ada'},
+            {'name': 'Skipped', 'expected': 'Skipped'},
+          ],
+        },
+        ['Row 1, step 2'],
+        true,
+      );
+      await check(
+        'field retains the failing row',
+        'assert_widget',
+        {
+          'key': "TextField['Name']",
+          'text': 'Pilot',
+          'exact': true,
+          'visibility': 'visible',
+        },
+        ['"fieldValueMatched":true'],
+      );
+      await check(
+        'custom checkbox already clear',
+        'toggle_checkbox',
+        {'key': 'Complete task', 'value': false},
+        ['already false'],
+      );
+      await check('custom checkbox inside a tappable row', 'toggle_checkbox', {
+        'key': 'Complete task',
+        'value': true,
+      });
+      await check('the checkbox received the tap', 'assert_widget', {
+        'text': 'Task complete',
+        'exact': true,
+      });
+      await check('clear checkbox by row key', 'toggle_checkbox', {
+        'key': 'taskRow',
+        'value': false,
+      });
+      await check('cleared the task', 'assert_widget', {
+        'text': 'Task pending',
+        'exact': true,
       });
       // ROADMAP §5.2: the tap runs inside a CPU profile and still happens
       // (the next check sees its result on screen).
@@ -1010,9 +1272,10 @@ Future<void> main(List<String> args) async {
         true,
       );
       await check(
-        'action chain accepts enter_text',
+        'action chain accepts enter_text and returns design review',
         'execute_action_chain',
         {
+          'review': true,
           'steps': [
             {
               'tool': 'enter_text',
@@ -1020,9 +1283,66 @@ Future<void> main(List<String> args) async {
             },
           ],
         },
-        ['1/1 steps done'],
+        ['1/1 steps done', 'Type sp/weight', 'Screen preview'],
+        false,
+        Duration.zero,
+        null,
+        true,
       );
-      // A check between the steps: the chain runs the tools one by one.
+      await check('assert the text in an editable field', 'assert_widget', {
+        'text': 'Pilot',
+        'exact': true,
+      });
+      // Text entry plus a confirmed result should be as direct as enter_text.
+      // It has no submit or navigation step to watch for a late effect.
+      await check(
+        'verified text edit has no extra quiet watch',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'enter_text',
+              'arguments': {'key': 'Name', 'text': 'Pilot'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+          ],
+        },
+        ['2/2 steps done'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['Nothing changed in the 0.'],
+      );
+      await check(
+        'mixed chain reports the controls hidden by intermediate feedback',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Name', 'waitFor': 'Name'},
+            },
+            {
+              'tool': 'enter_text',
+              'arguments': {'key': 'Name', 'text': 'Pilot'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+          ],
+        },
+        ['3/3 steps done', 'Tappable now'],
+        false,
+        Duration.zero,
+        null,
+        false,
+        ['as after the previous call'],
+      );
       await check(
         'action chain runs checks between steps',
         'execute_action_chain',
@@ -1033,12 +1353,21 @@ Future<void> main(List<String> args) async {
               'arguments': {'key': 'Name', 'text': 'Pilot'},
             },
             {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+            {
               'tool': 'wait_for',
               'arguments': {'key': 'Name'},
             },
           ],
         },
-        ['2/2 steps done', 'Step 1 enter_text', 'Step 2 wait_for'],
+        [
+          '3/3 steps done',
+          'Step 1 enter_text',
+          'Step 2 assert_widget',
+          'Step 3 wait_for',
+        ],
       );
       await check(
         'action chain stops at a failed check',
@@ -1098,6 +1427,39 @@ Future<void> main(List<String> args) async {
         'Send',
         'card',
       ]);
+      final sendButton = {
+        'types': ['ElevatedButton'],
+        'query': 'Send',
+        'compact': true,
+      };
+      await check(
+        'filter controls before collapsing and omit geometry',
+        'get_interactive_elements',
+        sendButton,
+        ['"count":1', '"text":"Send"'],
+      );
+      await check(
+        'an identical controls read returns only the count and unchanged',
+        'get_interactive_elements',
+        {...sendButton, 'diff': true},
+        ['"unchanged":true', '"count":1'],
+      );
+      await check(
+        'type filter excludes a button even when its label matches',
+        'get_interactive_elements',
+        {
+          ...sendButton,
+          'types': ['Checkbox'],
+          'diff': true,
+        },
+        ['"count":0', '"elements":[]'],
+      );
+      await checkAbsent(
+        'compact controls leave out geometry and source',
+        'get_interactive_elements',
+        sendButton,
+        ['"bounds":', '"source":'],
+      );
       // Android shows text-selection handles after the key checks: they are
       // in the root Overlay, not part of MaterialApp's own UI.
       await checkAbsent(
@@ -1187,6 +1549,31 @@ Future<void> main(List<String> args) async {
 
       // `target` works wherever `key` does.
       await check('target alias', 'assert_widget', {'target': 'Send'});
+      await check(
+        'chain checks the incoming page after a transition and returns',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Details'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'key': 'PIN'},
+            },
+            {
+              'tool': 'press_key',
+              'arguments': {'key': 'back'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Version A'},
+            },
+          ],
+        },
+        ['4/4 steps done', 'Step 2 assert_widget', 'Step 4 assert_widget'],
+      );
       // Post-action state waits for the page transition: it lists the new
       // page's back button, not the previous screen.
       await check(
@@ -1209,6 +1596,19 @@ Future<void> main(List<String> args) async {
         {'target': 'PIN', 'text': 's3cret-pin'},
         ['s3cret-pin'],
       );
+      if (isMobile) {
+        await check(
+          'a checkpoint immediately after mobile text entry settles',
+          'audit_screen_health',
+          {'condition': 'current', 'anchor': 'PIN'},
+          ['current verified', 'restored.'],
+          false,
+          Duration.zero,
+          null,
+          false,
+          ['s3cret-pin'],
+        );
+      }
       // Security review: no read tool shows what is in a password field.
       for (final (tool, args) in [
         ('get_widget_tree', <String, dynamic>{}),
@@ -1227,6 +1627,7 @@ Future<void> main(List<String> args) async {
           ['s3cret-pin'],
         );
       }
+      await dismissKeyboard('DetailsPage', 'PIN');
       // Back waits for the pop transition and reports the new screen.
       await check(
         'back',
@@ -1364,6 +1765,9 @@ Future<void> main(List<String> args) async {
         ['Pulled to refresh', 'Refreshed 1'],
       );
       await check('back from the list', 'press_key', {'key': 'back'}, ['Send']);
+      // Popping the list can restore focus to Name and reopen the keyboard.
+      // A no-op tap only reports a quiet period with the keyboard closed.
+      await dismissKeyboard('/', 'taskStatus');
       await check(
         'a tap that does nothing says so',
         'tap_widget',
@@ -1425,7 +1829,23 @@ Future<void> main(List<String> args) async {
       main.writeAsStringSync(
         main.readAsStringSync().replaceFirst('Version A', 'Version B'),
       );
-      await check('hot_reload', 'hot_reload');
+      await check(
+        'reload waits for edited widget and includes a visual review',
+        'hot_reload',
+        {'review': true, 'waitFor': 'Version B'},
+        ['0 new errors', 'Type sp/weight', 'Screen preview'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
+      await check(
+        'reload refuses missing widget',
+        'hot_reload',
+        {'waitFor': 'Missing widget after reload', 'settleTimeoutMs': 150},
+        ['was not confirmed'],
+        true,
+      );
       await checkAbsent(
         'hot reload clears the exception flag',
         'get_errors',
@@ -1444,6 +1864,36 @@ Future<void> main(List<String> args) async {
         'text': 'Hello, Pilot (200)',
       });
 
+      // A new overflow often reaches the SDK before reloadSources returns.
+      // It belongs to this edit even if the next frame is already clean.
+      if (!isWeb) {
+        final working = main.readAsStringSync();
+        try {
+          main.writeAsStringSync(
+            working.replaceFirst(
+              "const Text('Version B')",
+              // Make a new overflowing RenderFlex on screen. A 100,000 dp
+              // box can exceed a mobile renderer's texture limits.
+              'const SizedBox(width: 36, height: 20, child: Row(children: [SizedBox(width: 92, height: 12)]))',
+            ),
+          );
+          await check(
+            'reload catches a first-frame overflow',
+            'hot_reload',
+            {},
+            ['LAYOUT OVERFLOW DETECTED'],
+            true,
+          );
+        } finally {
+          main.writeAsStringSync(working);
+        }
+        await check(
+          'fix clears the new overflow',
+          'hot_reload',
+          {'waitFor': 'Version B'},
+          ['0 new errors'],
+        );
+      }
       await check('hot restart', 'hot_reload', {'restart': true});
       await check(
         'app back after restart',
@@ -1837,6 +2287,64 @@ Future<void> main(List<String> args) async {
       );
     }
 
+    if (!zeroCode) {
+      await check(
+        'inline checks count both successful and failed assertions',
+        'verify_feature',
+        {
+          'feature': 'Inline evidence',
+          'criteria': ['Send is visible', 'Missing sentinel is visible'],
+          'asserts': [
+            {'key': 'Send'},
+            {'text': 'fp_missing_sentinel', 'exact': true},
+          ],
+        },
+        ['FAILED: 1 of 2 criteria passed, 1 failed'],
+      );
+      await check('start evidence test', 'verify_feature', {
+        'feature': 'Evidence types',
+        'criteria': ['Failed check', 'Setup only'],
+      });
+      await check(
+        'a failed inline check surfaces its error',
+        'verify_feature',
+        {
+          'criterion': 1,
+          'assert': {'text': 'fp_missing_sentinel', 'exact': true},
+        },
+        ['ASSERTION FAILED'],
+        true,
+      );
+      await check('pass after failed check', 'assert_widget', {'key': 'Send'});
+      await check(
+        'reject malformed inline plan before replacing evidence',
+        'verify_feature',
+        {
+          'feature': 'Invalid replacement',
+          'criteria': ['A', 'B'],
+          'asserts': [
+            {'key': 'Send'},
+          ],
+        },
+        [],
+        true,
+      );
+      await check('select setup only', 'verify_feature', {'criterion': 2});
+      await check('pump a frame', 'wait_for', {'frames': 1});
+      await check('save a baseline', 'compare_screenshot', {
+        'name': 'setup_only',
+        'save': true,
+      });
+      await check(
+        'a failed check sticks and setup alone proves nothing',
+        'verify_feature',
+        {'finish': true},
+        [
+          'Evidence types: FAILED: 0 of 2 criteria passed, 1 failed, 1 not verified',
+        ],
+      );
+    }
+
     // ROADMAP §7: a scenario brings its mocks back across a hot restart.
     if (!zeroCode) {
       await check('scenario: mock /ping', 'mock_http_response', {
@@ -2157,6 +2665,7 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   final _name = TextEditingController();
+  bool _done = false;
   final _zoom = TransformationController();
   String _greeting = '';
   String _submitted = '';
@@ -2210,9 +2719,26 @@ class _HomeState extends State<Home> {
     ),
     body: Column(children: [
       const Text('Version A'),
+      GestureDetector(
+        key: const ValueKey('taskRow'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _menu = 'Opened row'),
+        child: Row(children: [
+          Text(_done ? 'Task complete' : 'Task pending', key: const ValueKey('taskStatus')),
+          Semantics(
+            label: 'Complete task',
+            checked: _done,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => _done = !_done),
+              child: const SizedBox.square(dimension: 32),
+            ),
+          ),
+        ]),
+      ),
       // What set_app_settings(textScale/locale) reached, with no wiring above.
       // toStringAsFixed: on web 1.0.toString() is "1".
-      Text('Scale ${(MediaQuery.textScalerOf(context).scale(10) / 10).toStringAsFixed(1)}'),
+      Text('Scale ${(MediaQuery.textScalerOf(context).scale(10) / 10).toStringAsFixed(1)}', key: const ValueKey('scaleStatus')),
       Text('Locale ${Localizations.localeOf(context)}'),
       TextField(
         controller: _name,
@@ -2246,7 +2772,9 @@ class _HomeState extends State<Home> {
         ),
         child: const Text('Details'),
       ),
-      Wrap(children: [
+      // Keep the action list reachable above an Android keyboard. The
+      // fixed content above still exercises the injected overflow.
+      Flexible(child: SingleChildScrollView(child: Wrap(children: [
         // Navigates after a short "request": the tap's response should
         // still show the page it led to.
         TextButton(
@@ -2317,7 +2845,7 @@ class _HomeState extends State<Home> {
         Text('Key: $_lastKey x${_keyDowns[_lastKey] ?? 0}'),
         if (_squeeze)
           const SizedBox(width: 40, child: Row(children: [SizedBox(key: ValueKey('squeezed'), width: 90, height: 8)])),
-      ]),
+      ]))),
     ]),
   );
 

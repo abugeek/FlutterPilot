@@ -1,3 +1,17 @@
+## Unreleased
+
+- Add the `build_feature` prompt and opt-in `review` on `hot_reload` and
+  `execute_action_chain`. Return a screenshot, layout and design findings
+  and recent frame timings. SDK reloads now check settlement and new errors.
+- `audit_screen_health` accepts `designSpec` and `preview`. It reports
+  cramped lists and clipped labels and checks the actual dimensions before
+  claiming coverage or restoration. Update the app to SDK protocol 3.
+- `get_interactive_elements` now applies `types` and `query` before grouping.
+  Use `compact: true` to omit bounds and source, or `diff: true` to shorten
+  identical repeats.
+- Reuse isolate metadata for live app summaries and a single decoded
+  baseline for repeated visual checks. Previous screenshots are device-local.
+
 ## 0.1.0
 
 - **Breaking:** `swipe_widget`, `drag_widget`, `pinch_zoom`, `focus_widget` and

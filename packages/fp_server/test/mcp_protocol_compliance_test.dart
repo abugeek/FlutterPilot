@@ -205,7 +205,7 @@ void main() {
       final response = await inspector.request('prompts/list');
       expect(response['error'], isNull, reason: '$response');
       final prompts = (response['result'] as Map)['prompts'] as List;
-      expect(prompts, hasLength(8));
+      expect(prompts, hasLength(9));
       final byName = <String, Map>{
         for (final prompt in prompts)
           (prompt as Map)['name'].toString(): prompt,
@@ -214,6 +214,7 @@ void main() {
         byName.keys,
         containsAll(<String>[
           'flutterpilot_guide',
+          'build_feature',
           'debug_layout_overflow',
           'diagnose_exception',
           'create_integration_test',
@@ -231,6 +232,7 @@ void main() {
         );
       }
       // Workflows declare their optional arguments.
+      expect(_argumentNames(byName['build_feature']!), ['feature']);
       expect(_argumentNames(byName['debug_layout_overflow']!), ['widgetKey']);
       expect(_argumentNames(byName['diagnose_exception']!), ['errorIndex']);
       expect(_argumentNames(byName['create_integration_test']!), ['name']);

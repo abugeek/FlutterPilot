@@ -10,6 +10,8 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import 'ai_overlay_manager.dart';
+import 'hit_test_utils.dart';
+import 'primary_view.dart';
 import 'screen_capture.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
@@ -37,8 +39,8 @@ class AccessibilityAuditor {
 
   static Future<Map<String, dynamic>> audit() async {
     final root = await _semanticsRoot();
-    final nodes = root == null ? const <_Node>[] : _inTraversalOrder(root);
     final contrast = await _lowContrast();
+    final nodes = root == null ? const <_Node>[] : _inTraversalOrder(root);
     return {
       'unlabeled': _unlabeled(nodes),
       'lowContrast': contrast.issues,
@@ -81,7 +83,9 @@ class AccessibilityAuditor {
         onTimeout: () {},
       );
     }
+    final id = primaryView?.viewId;
     for (final view in RendererBinding.instance.renderViews) {
+      if (id != null && view.flutterView.viewId != id) continue;
       final root = view.owner?.semanticsOwner?.rootSemanticsNode;
       if (root != null) return root;
     }
@@ -256,7 +260,7 @@ class AccessibilityAuditor {
       if (_isDisabledControl(element.widget)) return;
       // A page under a dialog or sheet is dimmed by the barrier on purpose
       // and cannot be read or used until that closes.
-      if (_isRouteBelowTop(element.widget)) return;
+      if (HitTestUtils.isRouteBelowTop(element.widget)) return;
       final ro = element.renderObject;
       if (element is RenderObjectElement &&
           ro is RenderParagraph &&
@@ -264,10 +268,12 @@ class AccessibilityAuditor {
           ro.hasSize &&
           checked < 200) {
         final text = ro.text.toPlainText().trim();
-        final rect = ro.localToGlobal(Offset.zero) & ro.size;
-        if (text.isNotEmpty && ribbons.any(rect.overlaps)) {
+        // Content can extend past a scroll viewport or under the IME.
+        // Pixels outside the clip belong to other surfaces, not this label.
+        final rect = HitTestUtils.visibleBounds(element);
+        if (rect != null && text.isNotEmpty && ribbons.any(rect.overlaps)) {
           underBanner++;
-        } else if (text.isNotEmpty) {
+        } else if (rect != null && text.isNotEmpty) {
           checked++;
           final color = ro.text.style?.color;
           final pair = dominantPair(
@@ -332,6 +338,7 @@ class AccessibilityAuditor {
     final corners = <Rect>[];
     void visit(Element element) {
       final widget = element.widget;
+      if (isSecondaryView(widget)) return;
       if (widget is Banner) {
         final ro = element.renderObject;
         if (ro is RenderBox && ro.attached && ro.hasSize) {
@@ -362,17 +369,6 @@ class AccessibilityAuditor {
 
     WidgetsBinding.instance.rootElement?.debugVisitOnstageChildren(visit);
     return corners;
-  }
-
-  /// The marker every route puts around its page; `isCurrent` is false
-  /// once another route (a dialog, a sheet, a pushed page) is on top.
-  static bool _isRouteBelowTop(Widget widget) {
-    if (typeNameOf(widget) != '_ModalScopeStatus') return false;
-    try {
-      return (widget as dynamic).isCurrent == false;
-    } catch (_) {
-      return false;
-    }
   }
 
   static bool _isDisabledControl(Widget widget) {
@@ -531,7 +527,7 @@ class AccessibilityAuditor {
   ];
 
   static Rect? _viewport() {
-    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final view = primaryView;
     if (view == null) return null;
     return Offset.zero & (view.physicalSize / view.devicePixelRatio);
   }

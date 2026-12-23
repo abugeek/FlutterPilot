@@ -4,6 +4,25 @@ import 'package:fp_sdk/fp_sdk.dart';
 
 void main() {
   group('UiHealthAuditor', () {
+    testWidgets('a snapshot supplies both the tap-size and clipping checks', (
+      tester,
+    ) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      final report = UiHealthAuditor.audit(
+        interactiveElements: [
+          {
+            'type': 'Button',
+            'key': 'small',
+            'bounds': {'x': -6, 'y': 10, 'width': 20, 'height': 20},
+          },
+        ],
+      );
+      expect(report['accessibilityIssueCount'], 1);
+      expect(report['clippedElementCount'], 1);
+      expect(UiHealthAuditor.audit()['accessibilityIssueCount'], 0);
+      expect(UiHealthAuditor.detectClippedElements(), isEmpty);
+    });
+
     testWidgets('reports an overflowing Row once, not once per wrapper', (
       tester,
     ) async {

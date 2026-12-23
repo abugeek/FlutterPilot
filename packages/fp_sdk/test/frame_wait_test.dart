@@ -3,6 +3,45 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fp_sdk/src/interaction_manager.dart';
 
 void main() {
+  test('an edit shortcut requires exact pairs throughout the batch', () {
+    const edit = {'action': 'enter_text', 'target': 'm', 'text': '1500'};
+    const check = {
+      'action': 'assert_widget',
+      'target': 'km',
+      'text': '1.5',
+      'exact': 'true',
+    };
+    expect(InteractionManager.exactEditPairs([edit, check]), isTrue);
+    expect(
+      InteractionManager.exactEditPairs([edit, check, edit, check]),
+      isTrue,
+    );
+    for (final bad in [
+      [],
+      [edit],
+      [edit, check, edit],
+      [
+        edit,
+        {...check, 'exact': false},
+        edit,
+        check,
+      ],
+      [
+        edit,
+        check,
+        {'action': 'tap_widget'},
+        check,
+      ],
+      [
+        edit,
+        check,
+        edit,
+        {'action': 'assert_widget', 'exact': true},
+      ],
+    ]) {
+      expect(InteractionManager.exactEditPairs(bad), isFalse);
+    }
+  });
   // A slow CI simulator took over 150 ms for two frames: the wait gave up
   // first and the response read the screen before the change.
   testWidgets('waits for two frames even when they are slow', (tester) async {

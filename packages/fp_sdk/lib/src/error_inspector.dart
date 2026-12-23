@@ -1,6 +1,7 @@
 import 'ring_buffer.dart';
 import 'package:flutter/widgets.dart';
 import 'redaction.dart';
+import 'review_condition.dart';
 import 'test_recorder.dart';
 
 /// Intercepts Flutter framework and platform errors and maintains a
@@ -110,6 +111,18 @@ class ErrorInspector {
   /// Errors captured since start, including those the buffer dropped:
   /// comparing two reads tells how many an action caused.
   static int capturedCount = 0;
+  static int _clearedAt = 0;
+
+  // The stream identifies this isolate, including across hot reload. Only
+  // compare sequence numbers within it, never host and device wall clocks.
+  static final _stream = DateTime.now().microsecondsSinceEpoch;
+  static Map<String, int> get cursor => {
+    'stream': _stream,
+    'count': capturedCount,
+  };
+
+  static int countSince(int previous) =>
+      capturedCount - (previous < _clearedAt ? _clearedAt : previous);
 
   /// Generates prescriptive layout guidance when a RenderFlex overflow occurs.
   static Map<String, dynamic>? _diagnoseOverflow(String exception) {
@@ -159,12 +172,17 @@ class ErrorInspector {
       // An exception message may quote a URL or body with credentials.
       'exception': exceptionText,
       'overflowDiagnosis': ?overflowDiagnosis,
+      if (ReviewCondition.measuring case final review?) ...{
+        'duringReview': review.condition,
+        'viewport': review.viewport,
+      },
       'stackTrace': compactStackTrace(rawStack),
       'rawStackTrace': rawStack,
       'library': details.library,
       'context': details.context?.toString(),
       'widget': _culpritWidget(details),
       'timestamp': DateTime.now().toIso8601String(),
+      'errorCursor': cursor,
       'recentInteractions': TestRecorder.recentInteractionsSnapshot(),
     });
   }
@@ -208,5 +226,8 @@ class ErrorInspector {
       List.unmodifiable(_errorBuffer.toList());
 
   /// Clears all recorded errors from the buffer.
-  static void clear() => _errorBuffer.clear();
+  static void clear() {
+    _clearedAt = capturedCount;
+    _errorBuffer.clear();
+  }
 }

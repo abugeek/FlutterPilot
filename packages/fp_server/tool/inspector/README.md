@@ -166,6 +166,6 @@ verification step, and its result must not be represented as the headless run.
 ## CI
 
 The `official-mcp-inspector` job in `.github/workflows/unit.yml` installs the
-pinned tool and runs this wrapper on Linux and Windows, uploading the sanitized
+pinned tool and runs this wrapper on Linux, uploading the sanitized
 JSON report as an artifact when the job fails. The report contains tool labels,
 exit codes and check booleans — no server payloads, no secrets.

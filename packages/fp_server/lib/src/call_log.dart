@@ -37,15 +37,30 @@ class CallLog {
     required int ms,
     required bool isError,
     required int chars,
+    int? bytes,
+    bool repeat = false,
+    int? firstVerifiedMs,
     String? error,
+    Map<String, int>? timings,
+    String? platform,
     DateTime? at,
   }) {
     try {
       if (file.existsSync() && file.lengthSync() > maxBytes) _trim();
-      file.writeAsStringSync(
-        '${jsonEncode({'t': (at ?? DateTime.now()).toUtc().toIso8601String(), 's': session, 'tool': tool, 'ms': ms, 'chars': chars, if (isError) 'err': failureKind(error ?? '')})}\n',
-        mode: FileMode.append,
-      );
+      final record = {
+        't': (at ?? DateTime.now()).toUtc().toIso8601String(),
+        's': session,
+        'tool': tool,
+        'ms': ms,
+        'chars': chars,
+        'bytes': ?bytes,
+        if (repeat) 'repeat': true,
+        'firstVerifiedMs': ?firstVerifiedMs,
+        'timingsUs': ?timings,
+        'platform': ?platform,
+        if (isError) 'err': failureKind(error ?? ''),
+      };
+      file.writeAsStringSync('${jsonEncode(record)}\n', mode: FileMode.append);
     } catch (_) {
       // A log that can't be written must never fail a tool call.
     }

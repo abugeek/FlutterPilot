@@ -1,3 +1,4 @@
+import 'package:fp_server/fp_server.dart';
 import 'package:fp_server/src/verification.dart';
 import 'package:test/test.dart';
 
@@ -74,6 +75,129 @@ void main() {
     );
     expect(t.toMarkdown(), contains('→ passed'));
   });
+
+  test('settling and capturing a baseline never prove a criterion', () {
+    final v = start();
+    final c = v.current = v.criteria.first;
+    v.record('wait_for', {'frames': 2}, 'Pumped 2 frames.', isError: false);
+    v.record(
+      'wait_for',
+      {'animations': true},
+      'Animations settled.',
+      isError: false,
+      structured: {'condition': 'animations', 'met': true},
+    );
+    v.record(
+      'compare_screenshot',
+      {'name': 'login', 'save': 'true'},
+      'Baseline saved.',
+      isError: false,
+    );
+    v.record(
+      'compare_screenshot',
+      {'comparePrevious': true},
+      'First frame.',
+      isError: false,
+      structured: {'passed': true, 'baselineCaptured': true},
+    );
+    expect(c.verdict, Verdict.unverified);
+    expect(c.steps, hasLength(4));
+    expect(c.steps.every((step) => !step.isCheck), isTrue);
+    v.record(
+      'compare_screenshot',
+      {'comparePrevious': true},
+      'No visual change.',
+      isError: false,
+      structured: {'passed': true, 'diffPercent': 0.0},
+    );
+    expect(c.verdict, Verdict.pass);
+    expect(c.reason, '1 check(s) passed, no errors.');
+  });
+
+  test('standalone predicates and chain predicates still count', () {
+    final v = start();
+    final c = v.current = v.criteria.first;
+    for (final args in [
+      {'key': 'Log in', 'gone': true},
+      {'route': '/home'},
+      {
+        'anyOf': ['Welcome', 'Hello'],
+      },
+      {'state': 'auth', 'expectedValue': 'signed in'},
+    ]) {
+      c.reset();
+      v.record('wait_for', args, 'ok', isError: false);
+      expect(c.verdict, Verdict.pass);
+    }
+    v.record(
+      'wait_for',
+      {'key': 'Home'},
+      'Timeout.',
+      isError: false,
+      structured: {'condition': 'key', 'met': false},
+    );
+    expect(c.verdict, Verdict.fail);
+    c.reset();
+    v.record(
+      'assert_widget',
+      {'text': 'Home'},
+      'Check failed.',
+      isError: false,
+      structured: {'passed': false},
+    );
+    expect(c.verdict, Verdict.fail);
+  });
+
+  test(
+    'invalid inline assertions are refused before touching an app',
+    () async {
+      final server = FlutterPilotServer(vmServiceUri: 'ws://localhost:8888');
+      Future<void> refused(Map<String, dynamic> args, String expected) async {
+        final result = await server.callToolForTest('verify_feature', args);
+        expect(result.isError, isTrue);
+        expect(result.structuredContent?['status'], 'refused');
+        expect(result.structuredContent?['reason'], contains(expected));
+      }
+
+      const valid = {'text': 'Home'};
+      await refused({'assert': valid}, 'criterion');
+      await refused({'criterion': 1, 'assert': {}}, 'assert needs');
+      await refused({
+        'criterion': 1,
+        'assert': {'key': 'X', 'type': 'Y'},
+      }, 'assert needs');
+      await refused({
+        'criteria': ['a'],
+        'asserts': [],
+      }, 'one entry');
+      await refused({
+        'criteria': ['a'],
+        'asserts': [valid, valid],
+      }, 'one entry');
+      await refused({
+        'criteria': ['a', ' '],
+        'asserts': [valid, valid],
+      }, 'non-empty');
+      for (final invalid in [
+        {'key': ''},
+        {'type': 'Text'},
+        {'type': 'Text', 'count': -1},
+        {'enabled': true},
+        {'text': 'X', 'exact': 'maybe'},
+        {'key': 'X', 'deviceId': 'A'},
+        {'unknown': true},
+        {
+          'asserts': [valid, {}],
+        },
+      ]) {
+        await refused({
+          'criteria': ['a', 'b'],
+          'asserts': [valid, invalid],
+          'scenario': 'must_not_load',
+        }, 'asserts[1]');
+      }
+    },
+  );
 
   test('a failed check fails it, naming a failed action before it', () {
     final v = start();

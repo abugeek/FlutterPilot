@@ -4,6 +4,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import 'primary_view.dart';
+
 /// Overrides the locale and text scale the app gets from the device, with no
 /// wiring in the app.
 ///
@@ -124,7 +126,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
   /// is only seen this way. Returns `inset` (what the app's screens get)
   /// and `height` (the view's height).
   Future<Map<String, Object?>> setKeyboardInset(double? inset) async {
-    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final view = primaryView;
     final height = view == null
         ? null
         : view.physicalSize.height / view.devicePixelRatio;
@@ -158,11 +160,18 @@ class AppSettingsOverride with WidgetsBindingObserver {
   }
 
   /// The text scale the app's screens get: the one at the root [Navigator].
-  double? effectiveTextScale() {
+  double? effectiveTextScale() => effectiveMedia()?.scale;
+
+  /// Never write the effective value back as a new override. The device may
+  /// use a nonlinear text scaler or change insets after this measurement.
+  ({double scale, double inset})? effectiveMedia() {
     final probe = _find<Navigator>() ?? _find<MediaQuery>();
     final media = probe?.getInheritedWidgetOfExactType<MediaQuery>();
     if (media == null) return null;
-    return media.data.textScaler.scale(100).round() / 100;
+    return (
+      scale: media.data.textScaler.scale(100).round() / 100,
+      inset: media.data.viewInsets.bottom,
+    );
   }
 
   void _hook() {
@@ -214,7 +223,16 @@ class AppSettingsOverride with WidgetsBindingObserver {
       if (!parent.dirty && identical(element.widget, _patched[element])) {
         continue;
       }
-      owner.buildScope(parent, () {
+      // buildScope flushes *every* queued element sharing this scope.
+      // Focus changes during a resize can dirty a sibling or ancestor of
+      // MediaQuery. Flush from the common root, respecting nested scopes.
+      var scopeRoot = parent;
+      parent.visitAncestorElements((ancestor) {
+        if (!identical(ancestor.buildScope, parent.buildScope)) return false;
+        scopeRoot = ancestor;
+        return true;
+      });
+      owner.buildScope(scopeRoot, () {
         if (parent.dirty) parent.rebuild();
         final current = element.widget as MediaQuery;
         var data = current.data;
@@ -299,6 +317,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
   static List<Element> _rootMediaQueries() {
     final found = <Element>[];
     void visit(Element element, int depth) {
+      if (isSecondaryView(element.widget)) return;
       if (element.widget is MediaQuery) {
         found.add(element);
       } else if (depth < 32) {
@@ -339,7 +358,7 @@ class AppSettingsOverride with WidgetsBindingObserver {
   static Element? _find<T extends Widget>() {
     Element? found;
     void visit(Element element) {
-      if (found != null) return;
+      if (found != null || isSecondaryView(element.widget)) return;
       if (element.widget is T) {
         found = element;
       } else {

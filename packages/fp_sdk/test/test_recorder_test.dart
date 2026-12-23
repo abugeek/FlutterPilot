@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fp_sdk/fp_sdk.dart';
 import 'package:fp_sdk/src/test_recorder.dart';
 
 import 'support/other_library_widgets.dart' as other;
@@ -127,6 +130,76 @@ void main() {
     expect(TestRecorder.typed('me@x.io', obscured: false), {'text': 'me@x.io'});
     expect(TestRecorder.typed('hunter2', obscured: true), {'secret': 1});
     expect(TestRecorder.secrets, ['hunter2']);
-    TestRecorder.active = false;
+    TestRecorder.stop();
+    expect(TestRecorder.secrets, isEmpty);
   });
+
+  test('inactive recording keeps no password even in the crash history', () {
+    TestRecorder.dispose();
+    for (var i = 0; i < 200; ++i) {
+      TestRecorder.add(
+        'enterText',
+        data: TestRecorder.typed('example-secret-$i', obscured: true),
+      );
+    }
+    expect(TestRecorder.steps, isEmpty);
+    expect(TestRecorder.secrets, isEmpty);
+    expect(
+      TestRecorder.recentInteractionsSnapshot().toString(),
+      isNot(contains('example-secret')),
+    );
+    TestRecorder.dispose();
+    expect(TestRecorder.recentInteractionsSnapshot(), isEmpty);
+  });
+
+  testWidgets(
+    'stop consumes secrets once and dispose drops an open recording',
+    (tester) async {
+      final output = debugPrint;
+      FlutterPilot.initialize();
+      debugPrint = output;
+      await pump(
+        tester,
+        const TextField(key: ValueKey('pin'), obscureText: true),
+      );
+      Future<Map> recording(String action) async {
+        final result = await FlutterPilot.debugCallExtension(
+          'ext.flutterpilot.testRecording',
+          {'action': action},
+        );
+        return jsonDecode(result.result!) as Map;
+      }
+
+      Future<void> fill() async {
+        final result = await FlutterPilot.debugCallExtension(
+          'ext.flutterpilot.fillForm',
+          {
+            'fields': jsonEncode({'pin': 'sample-password'}),
+          },
+        );
+        expect(result.isError(), isFalse, reason: result.errorDetail);
+      }
+
+      await fill();
+      expect(TestRecorder.secrets, isEmpty);
+      await recording('start');
+      await fill();
+      final read = await recording('read');
+      expect(read.toString(), isNot(contains('sample-password')));
+      final stop = await recording('stop');
+      expect(stop['active'], isFalse);
+      expect(stop['secrets'], ['sample-password']);
+      expect((stop['steps'] as List).single['secret'], 1);
+      expect(TestRecorder.secrets, isEmpty);
+      expect((await recording('stop'))['secrets'], isEmpty);
+      await recording('start');
+      await fill();
+      expect(TestRecorder.secrets, isNotEmpty);
+      FlutterPilot.dispose();
+      expect(TestRecorder.active, isFalse);
+      expect(TestRecorder.secrets, isEmpty);
+      expect(TestRecorder.steps, isEmpty);
+      expect(TestRecorder.recentInteractionsSnapshot(), isEmpty);
+    },
+  );
 }

@@ -1,7 +1,11 @@
 import 'dart:io';
 
 import 'package:fp_server/src/code_freshness.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:test/test.dart';
+import 'package:vm_service/vm_service.dart';
+
+class _Vm extends Mock implements VmService {}
 
 void main() {
   late Directory tmp;
@@ -13,6 +17,52 @@ void main() {
     ..setLastModifiedSync(at);
 
   final started = DateTime(2026, 10, 11, 9);
+
+  test(
+    'only a live snapshot on the same connection can skip VM metadata',
+    () async {
+      write('pubspec.yaml', started);
+      final metadata = FreshnessSource();
+      final vm = _Vm();
+      var id = 'main';
+      var calls = 0;
+      when(vm.getVM).thenAnswer((_) async {
+        calls++;
+        return VM(
+          startTime: 1,
+          isolates: [
+            IsolateRef(id: 'worker'),
+            IsolateRef(id: id),
+          ],
+        );
+      });
+      when(() => vm.getIsolate(any())).thenAnswer(
+        (_) async => Isolate(
+          startTime: 2,
+          rootLib: LibraryRef(
+            uri: Uri.file('${tmp.path}/lib/main.dart').toString(),
+          ),
+        ),
+      );
+      Future<AppSource?> snapshot(int generation) =>
+          metadata.resolve(vm, generation: generation, respondingIsolate: id);
+      final first = await snapshot(1);
+      expect(first!.isolateId, id);
+      expect(first.root, tmp.path.replaceAll(r'\', '/'));
+      expect(await snapshot(1), first);
+      expect(calls, 1);
+      await metadata.resolve(vm, generation: 1);
+      expect(calls, 2);
+      await snapshot(2);
+      expect(calls, 3);
+      id = 'restarted';
+      expect((await snapshot(2))!.isolateId, 'restarted');
+      expect(calls, 4);
+      metadata.reset();
+      await snapshot(2);
+      expect(calls, 5);
+    },
+  );
 
   test('an app that runs what is on disk has nothing to say', () {
     write('lib/main.dart', started.subtract(const Duration(minutes: 5)));

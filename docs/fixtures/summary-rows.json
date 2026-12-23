@@ -1,0 +1,73 @@
+{
+  "id": "streak-summary",
+  "brief": "The live summary counts must agree with the stored data. Keep all three rows and Done visible at both sizes and text scales.",
+  "cases": [
+    {
+      "name": "Stored counts",
+      "steps": [
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "summary.value.0",
+            "text": "2",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "summary.value.1",
+            "text": "0",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "summary.value.2",
+            "text": "2",
+            "exact": true
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "learn": "off",
+    "states": [
+      "largeText"
+    ],
+    "viewports": [
+      "390x810",
+      "1180x800"
+    ],
+    "designSpec": {
+      "composition": [
+        {
+          "check": "hierarchy",
+          "keys": [
+            "summary.title",
+            "summary.body"
+          ]
+        },
+        {
+          "check": "summaryRows",
+          "keys": [
+            "summary.label.0",
+            "summary.value.0",
+            "summary.label.1",
+            "summary.value.1",
+            "summary.label.2",
+            "summary.value.2"
+          ]
+        },
+        {
+          "check": "primaryAction",
+          "keys": [
+            "summary.close"
+          ]
+        }
+      ]
+    }
+  }
+}

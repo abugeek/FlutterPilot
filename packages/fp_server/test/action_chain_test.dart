@@ -2,6 +2,18 @@ import 'package:fp_server/src/action_chain.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'system Back and repeated keys keep their standalone semantics in a chain',
+    () {
+      for (final args in [
+        {'key': 'Back'},
+        {'key': 'tab', 'count': 2},
+      ]) {
+        expect(inAppChainAction((tool: 'press_key', arguments: args)), isNull);
+      }
+    },
+  );
+
   test('a step is a tool call, as in run_on_devices', () {
     final step = chainStep({
       'tool': 'press_key',
@@ -58,6 +70,18 @@ void main() {
           arguments: {'key': 'SuccessBadge'},
         )),
         {'action': 'assert_widget', 'target': 'SuccessBadge'},
+      );
+      expect(
+        inAppChainAction((
+          tool: 'assert_widget',
+          arguments: {'text': '1.5', 'exact': true},
+        )),
+        {
+          'action': 'assert_widget',
+          'target': '1.5',
+          'matchText': 'true',
+          'exact': 'true',
+        },
       );
       expect(
         inAppChainAction((

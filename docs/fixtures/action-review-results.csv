@@ -1,0 +1,11 @@
+run,app,plan,stage,builder,status,completed,cases,previews,blockingKinds,finalScreen,input,cachedInput,output,tokens,builderMs,totalMs,analysis
+U1,converter,unit-search,initial,plain,failed,4,4,4,lowContrast,lowContrast=1,18002,12672,916,18918,25562,29570,clean
+U2,converter,unit-search,initial,fp,failed,4,4,4,lowContrast,lowContrast=1,19232,12672,1067,20299,28984,32914,clean
+U3,converter,unit-search,retest,revised,passed,4,4,4,,,19317,0,1186,20503,31036,34549,clean
+U4,converter,unit-search,retest,revised,passed,4,4,4,,,19317,0,1129,20446,28427,32037,clean
+N1,streak,note-checklist,initial,fp,failed,3,3,4,lowContrast|tapTargets|unlabeled,tapTargets=26|unlabeled=1|lowContrast=2,25761,0,1351,27112,32962,38635,DEPRECATED_MEMBER_USE=2
+N2,streak,note-checklist,initial,plain,failed,3,3,4,lowContrast|tapTargets|unlabeled,tapTargets=26|unlabeled=1|lowContrast=2,24277,0,910,25187,24489,29560,DEPRECATED_MEMBER_USE=2
+N3,streak,note-checklist,retest,revised,failed,3,3,4,lowContrast|tapTargets,tapTargets=22|lowContrast=1,26015,0,1555,27570,35885,41555,DEPRECATED_MEMBER_USE=2
+N4,streak,note-checklist,retest,revised,failed,3,3,4,lowContrast|tapTargets,tapTargets=18|lowContrast=1,26015,0,1546,27561,35928,42085,DEPRECATED_MEMBER_USE=2
+A1,notive,appearance-sheet,fresh,revised,passed,4,4,5,,,29936,0,2335,32271,52414,57622,DEPRECATED_MEMBER_USE=12|PREFER_CONST_DECLARATIONS=1
+A2,notive,appearance-sheet,fresh,plain,passed,4,4,5,,,28279,0,2056,30335,47408,52895,DEPRECATED_MEMBER_USE=12|PREFER_CONST_DECLARATIONS=1

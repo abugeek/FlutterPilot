@@ -4,6 +4,116 @@ import 'package:fp_sdk/src/widget_inspector.dart';
 
 void main() {
   group('PilotWidgetInspector', () {
+    testWidgets(
+      'text assertions include live visible values and exclude secrets, keys and hidden tabs',
+      (tester) async {
+        final value = TextEditingController(text: '1.5');
+        final password = TextEditingController(text: 'hidden-secret');
+        addTearDown(value.dispose);
+        addTearDown(password.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  TextField(key: const Key('keyOnly'), controller: value),
+                  TextField(controller: password, obscureText: true),
+                  const SelectableText('rgb(51, 102, 153)'),
+                  const Text.rich(TextSpan(text: 'Distance')),
+                  IndexedStack(
+                    index: 0,
+                    children: [
+                      const Text('Here'),
+                      TextFormField(initialValue: 'another tab'),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        bool has(String text, {bool exact = true}) =>
+            PilotWidgetInspector.hasVisibleText(text, exact: exact);
+        expect(has('1.5'), isTrue);
+        expect(has('1.'), isFalse);
+        expect(has('1.', exact: false), isTrue);
+        expect(has('hidden-secret'), isFalse);
+        expect(has('hidden', exact: false), isFalse);
+        expect(has('keyOnly'), isFalse);
+        expect(has('another tab'), isFalse);
+        expect(has('rgb(51, 102, 153)'), isTrue);
+        expect(has('Distance'), isTrue);
+        expect(has('Here'), isTrue);
+        value.text = '4.5';
+        await tester.pump();
+        expect(has('1.5'), isFalse);
+        expect(has('4.5'), isTrue);
+      },
+    );
+
+    testWidgets(
+      'custom checkbox inside a tappable card wins by label or row key',
+      (tester) async {
+        var cardTaps = 0;
+        var checkTaps = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Column(
+                children: [
+                  GestureDetector(
+                    key: const Key('paper'),
+                    onTap: () => cardTaps++,
+                    child: Row(
+                      children: [
+                        const Text('Renew library card'),
+                        Semantics(
+                          button: true,
+                          checked: false,
+                          excludeSemantics: true,
+                          label: 'Mark Renew library card as done',
+                          child: GestureDetector(
+                            onTap: () => checkTaps++,
+                            behavior: HitTestBehavior.opaque,
+                            child: const SizedBox.square(dimension: 26),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Row(
+                    key: const Key('many'),
+                    children: [
+                      Checkbox(
+                        key: const Key('check'),
+                        value: false,
+                        onChanged: (_) {},
+                      ),
+                      Switch(value: true, onChanged: (_) {}),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        Element? toggle(String key) => PilotWidgetInspector.toggleUnder(
+          PilotWidgetInspector.findElement(key)!,
+        );
+        final named = PilotWidgetInspector.findElement(
+          'Mark Renew library card as done',
+        )!;
+        expect(named.widget, isA<Semantics>());
+        expect(toggle('paper'), same(named));
+        expect(PilotWidgetInspector.controlValue(named), isFalse);
+        await tester.tap(find.byWidget(named.widget));
+        expect(checkTaps, 1);
+        expect(cardTaps, 0);
+        expect(toggle('many'), isNull);
+        expect(toggle('check')!.widget, isA<Checkbox>());
+      },
+    );
+
     testWidgets('captures widget tree', (tester) async {
       await tester.pumpWidget(
         MaterialApp(

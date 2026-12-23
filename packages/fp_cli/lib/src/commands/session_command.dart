@@ -1,0 +1,274 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:args/command_runner.dart';
+import 'package:path/path.dart' as p;
+
+import '../session.dart';
+import 'mcp_command.dart';
+import 'smoke_command.dart';
+
+/// Shell entry point for one long-lived FlutterPilot MCP process.
+class SessionCommand extends Command<void> {
+  @override
+  String get name => 'session';
+
+  @override
+  String get description =>
+      'Keep a private MCP connection across shell commands. Run start, status, '
+      'call TOOL [JSON|-], plan FILE|-, fixture FILE|-, artifact ID or stop.';
+
+  SessionCommand() {
+    argParser
+      ..addOption(
+        'project-root',
+        abbr: 'p',
+        defaultsTo: '.',
+        help: 'Flutter app folder.',
+      )
+      ..addOption(
+        'name',
+        defaultsTo: 'default',
+        help: 'Session name within this project.',
+      )
+      ..addOption('server', help: 'Server executable to use at start.')
+      ..addOption('local', help: 'FlutterPilot checkout to use at start.')
+      ..addOption('uri', help: 'Local Flutter VM service URI to use at start.')
+      ..addFlag(
+        'observer',
+        negatable: false,
+        help: 'Start a read-only session.',
+      )
+      ..addFlag(
+        'trace',
+        negatable: false,
+        help: 'Collect stage timings for fp stats.',
+      )
+      ..addFlag(
+        'call-log',
+        defaultsTo: true,
+        help: 'Log tool names, timings and sizes in the app.',
+      )
+      ..addFlag(
+        'json',
+        negatable: false,
+        help: 'Emit one compact JSON response.',
+      )
+      ..addFlag('serve', negatable: false, hide: true);
+  }
+
+  @override
+  Future<void> run() async {
+    final args = argResults!;
+    if (args['serve'] as bool) {
+      await _worker();
+      return;
+    }
+    final json = args['json'] as bool;
+    try {
+      final result = await _dispatch();
+      if (result['ok'] != true) exitCode = 1;
+      if (json) {
+        stdout.writeln(jsonEncode(result));
+      } else if (result['path'] != null) {
+        stdout.writeln(result['path']);
+      } else {
+        final writer = result['ok'] == true ? stdout : stderr;
+        writer.writeln(result['text'] ?? jsonEncode(result));
+        for (final artifact in (result['artifacts'] as List? ?? [])) {
+          writer.writeln(
+            'Artifact ${artifact['id']} (${artifact['bytes']} bytes). '
+            'Use fp session --name=${args['name']} artifact -- ${artifact['id']}.',
+          );
+        }
+      }
+    } on UsageException {
+      rethrow;
+    } catch (error) {
+      final message = switch (error) {
+        FormatException() =>
+          'Invalid JSON or artifact ID. Calls take an object and plans take an array of steps or an object containing steps.',
+        StateError() => error.message,
+        TimeoutException() =>
+          'No response. Inspect session status before retrying.',
+        SocketException() || HttpException() =>
+          'Session unavailable. Check the app before restarting the session.',
+        _ =>
+          'Cannot access the session. Check the project, server and input paths.',
+      };
+      if (json) {
+        stdout.writeln(jsonEncode({'ok': false, 'text': message}));
+      } else {
+        stderr.writeln(message);
+      }
+      exitCode = 1;
+    }
+  }
+
+  Future<SessionJson> _dispatch() async {
+    final args = argResults!;
+    final rest = args.rest;
+    final selected = args['name'] as String;
+    if (!RegExp(r'^[a-zA-Z0-9_-]{1,48}$').hasMatch(selected)) {
+      usageException(
+        'Choose a short name with letters, digits, underscores or hyphens.',
+      );
+    }
+    final project = Directory(
+      args['project-root'] as String,
+    ).resolveSymbolicLinksSync();
+    final home = McpInstallCommand.homeDir;
+    if (!p.isAbsolute(home)) {
+      throw StateError(
+        'Set FLUTTERPILOT_HOME to a private absolute directory.',
+      );
+    }
+    final files = SessionFiles(project, selected, home);
+    if (rest.isEmpty) usageException(description);
+    if (rest.first != 'start' &&
+        [
+          'uri',
+          'server',
+          'observer',
+          'local',
+          'trace',
+          'call-log',
+        ].any(args.wasParsed)) {
+      usageException(
+        'Pass connection, observer and logging options to session start.',
+      );
+    }
+    switch (rest) {
+      case ['start']:
+        if (args['trace'] as bool && args['call-log'] == false) {
+          usageException('--trace needs call logging. Omit --no-call-log.');
+        }
+        if (!File(p.join(project, 'pubspec.yaml')).existsSync()) {
+          usageException('Select a Flutter project with -p.');
+        }
+        final server = await SmokeCommand.serverCommand(
+          project,
+          executable: args['server'] as String?,
+          local: args['local'] as String?,
+        );
+        return _start({
+          'name': selected,
+          'project': project,
+          'home': home,
+          'executable': server.executable,
+          'cwd': server.workingDirectory,
+          'args': [
+            ...server.args,
+            if (args['uri'] case final String uri) ...['--uri', uri],
+            if (args['observer'] as bool) '--observer',
+            if (args['trace'] as bool) '--trace',
+            if (args['call-log'] == false) '--no-call-log',
+          ],
+          'observer': args['observer'],
+        });
+      case ['stop'] || ['status']:
+        return files.request({'action': rest.first});
+      case ['artifact', final id]:
+        final f = files.artifact(id);
+        if (!f.existsSync()) {
+          throw StateError('No such artifact for this session.');
+        }
+        return {'ok': true, 'path': f.absolute.path, 'bytes': f.lengthSync()};
+      case ['call', final tool, ...final input] when input.length <= 1:
+        final arguments = input.isEmpty
+            ? <String, dynamic>{}
+            : await _input(input.single);
+        if (arguments is! SessionJson) throw const FormatException();
+        return files.request({
+          'action': 'call',
+          'tool': tool,
+          'arguments': arguments,
+        });
+      case ['fixture', final path]:
+        return files.request({
+          'action': 'fixture',
+          'fixture': await _input(path, file: true),
+        });
+      case ['plan', final path]:
+        final plan = await _input(path, file: true);
+        final arguments = plan is List ? {'steps': plan} : plan;
+        if (arguments is! Map || arguments['steps'] is! List) {
+          throw const FormatException();
+        }
+        return files.request({
+          'action': 'call',
+          'tool': 'execute_action_chain',
+          'arguments': arguments,
+        });
+      default:
+        usageException(description);
+    }
+  }
+
+  Future<Object?> _input(String source, {bool file = false}) async {
+    if (source != '-' && !file) return jsonDecode(source);
+    final data = <int>[];
+    await for (final chunk in source == '-' ? stdin : File(source).openRead()) {
+      if (data.length + chunk.length > sessionInputLimit) {
+        throw StateError('Input exceeds 1 MiB.');
+      }
+      data.addAll(chunk);
+    }
+    return jsonDecode(utf8.decode(data));
+  }
+
+  /// Pass configuration through a private pipe. The worker owns the lock
+  /// until the session stops and only prints a single readiness frame.
+  Future<SessionJson> _start(SessionJson config) async {
+    final script = Platform.script.toFilePath();
+    final process = await Process.start(Platform.resolvedExecutable, [
+      if (!p.equals(script, Platform.resolvedExecutable)) script,
+      'session',
+      '--serve',
+    ], mode: ProcessStartMode.detachedWithStdio);
+    final errors = process.stderr.listen((_) {});
+    try {
+      process.stdin.writeln(jsonEncode(config));
+      await process.stdin.close();
+      final ready = await process.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .first
+          .timeout(const Duration(seconds: 125));
+      return jsonDecode(ready) as SessionJson;
+    } on TimeoutException {
+      process.kill();
+      rethrow;
+    } finally {
+      await errors.cancel();
+    }
+  }
+
+  Future<void> _worker() async {
+    var announced = false;
+    try {
+      final config =
+          jsonDecode(stdin.readLineSync(encoding: utf8)!) as SessionJson;
+      final files = SessionFiles(
+        config['project'],
+        config['name'],
+        config['home'],
+      );
+      await files.serve(config, (ready) {
+        stdout.writeln(jsonEncode(ready));
+        announced = true;
+      });
+    } catch (e) {
+      if (!announced)
+        stdout.writeln(
+          jsonEncode({
+            'ok': false,
+            'text': e is StateError
+                ? e.message
+                : 'Could not start the session. Verify the server executable and permissions.',
+          }),
+        );
+    }
+  }
+}
