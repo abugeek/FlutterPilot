@@ -23,6 +23,7 @@ void main() {
   /// deliberately out of scope: they describe future work, not the shipped
   /// surface.
   const curated = <String>[
+    'AGENTS.md',
     'CLAUDE.md',
     'CONTRIBUTING.md',
     'README.md',
@@ -101,7 +102,7 @@ void main() {
       );
     }
 
-    agrees('CLAUDE.md', RegExp(r'exposing (\d+) MCP tools'));
+    agrees('AGENTS.md', RegExp(r'exposing (\d+) MCP tools'));
     agrees('README.md', RegExp(r'Current tool inventory: (\d+) tools'));
     agrees(
       'packages/fp_server/README.md',
