@@ -50,7 +50,7 @@ void main() {
         'packages/fp_server/README.md': flat(
           File('${packageRoot.path}/README.md'),
         ),
-        'CLAUDE.md': flat(File('${repoRoot.path}/CLAUDE.md')),
+        'AGENTS.md': flat(File('${repoRoot.path}/AGENTS.md')),
       };
       // isTrue rather than contains: a failure then prints the reason only,
       // not the whole flattened file.

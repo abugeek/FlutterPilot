@@ -75,6 +75,7 @@ void main() {
       }
     }
 
+    add('AGENTS.md');
     add('CLAUDE.md');
     add('README.md');
     add('skills/flutterpilot/SKILL.md');
@@ -205,6 +206,7 @@ const _notTools = {
   'dev_dependencies', // pubspec.yaml section.
   'context_servers', // Zed's key for MCP servers.
   'call_tool', // How a skill example calls a tool; not a tool itself.
+  'codegraph_explore', // Another MCP server's tool, named in AGENTS.md.
   // The packages around the server (task 31 renamed them to fp_*): a pubspec
   // name in the docs, not a tool. Update this list when a package is added,
   // renamed or removed.
