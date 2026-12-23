@@ -49,3 +49,6 @@ graphify-out/
 /.codegraph/
 /.codegraph-wsl/
 /.spannercg/
+
+# Python caches
+__pycache__/
