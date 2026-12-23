@@ -8,7 +8,8 @@ import 'source_locator.dart';
 /// the Dart source of a `flutter_test` finder that finds that widget, and
 /// only it, on the screen it was on.
 class TestRecorder {
-  static bool active = false;
+  static bool _active = false;
+  static bool get active => _active;
   static final List<Map<String, dynamic>> steps = [];
 
   /// Rolling buffer of recent interactions for crash-to-test reproduction.
@@ -36,9 +37,20 @@ class TestRecorder {
   static final List<String> secrets = [];
 
   static void start() {
-    active = true;
+    stop();
+    _active = true;
+  }
+
+  /// Drop all retained references as soon as the server consumes the recording.
+  static void stop() {
+    _active = false;
     steps.clear();
     secrets.clear();
+  }
+
+  static void dispose() {
+    stop();
+    _recentInteractions.clear();
   }
 
   static void add(
@@ -130,6 +142,9 @@ class TestRecorder {
   /// Text typed into a field; obscured text becomes secret number N.
   static Map<String, dynamic> typed(String text, {required bool obscured}) {
     if (!obscured) return {'text': text};
+    // fill_form also records recent interactions outside recording sessions.
+    // A replay without the original secret must never supply literal input.
+    if (!active) return {'obscured': true};
     secrets.add(text);
     return {'secret': secrets.length};
   }

@@ -1,0 +1,122 @@
+{
+  "id": "appearance-sheet",
+  "focus": "lib/widgets/common/elegant_sidebar_new.dart",
+  "brief": "Replace Notive's expanded sidebar footer theme toggle with an accessible appearance picker. Tapping a 48dp or larger button keyed appearance.open opens a bottom sheet with System, Light and Dark options keyed appearance.system, appearance.light and appearance.dark. Display the current mode as a Text keyed appearance.current containing exactly System, Light or Dark, and let the user change the selected mode immediately through the existing ThemeProvider without closing the sheet. A Done action keyed appearance.done dismisses the sheet. Reopening reflects the provider selection. Keep the footer count, sidebar behavior, and existing light/dark visual language. Fit a 411dp Android phone including double text size, with legible text, tappable options and a clear selected state. Only edit lib/widgets/common/elegant_sidebar_new.dart and, if needed for background overflow, the _buildEmptyState method in lib/widgets/common/word_style_editor.dart. Leave the provider and unrelated controls unchanged.",
+  "visual": {
+    "preview": true,
+    "learn": "off",
+    "failOn": [
+      "textHeight"
+    ],
+    "checkpoints": {
+      "Read system": "appearance.current",
+      "Choose dark": {
+        "anchor": "appearance.current",
+        "states": [
+          "largeText"
+        ]
+      },
+      "Reopen selection": "appearance.current",
+      "Light and automatic": "appearance.current"
+    }
+  },
+  "cases": [
+    {
+      "name": "Read system",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "appearance.open"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "appearance.current",
+            "text": "System"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Choose dark",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "appearance.dark"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "appearance.current",
+            "text": "Dark"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reopen selection",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "appearance.done"
+          }
+        },
+        {
+          "tool": "wait_for",
+          "arguments": {
+            "key": "appearance.open"
+          }
+        },
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "appearance.open"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "appearance.current",
+            "text": "Dark"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Light and automatic",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "appearance.light"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "appearance.current",
+            "text": "Light"
+          }
+        },
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "appearance.system"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "appearance.current",
+            "text": "System"
+          }
+        }
+      ]
+    }
+  ]
+}

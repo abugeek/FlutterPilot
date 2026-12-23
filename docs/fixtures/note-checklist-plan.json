@@ -1,0 +1,121 @@
+{
+  "id": "note-checklist",
+  "focus": "lib/features/todos/pages/todo_editor_page.dart",
+  "brief": "In Streak's open new to-do editor add a one-tap action to turn note lines into checklist items. Use ValueKey('note.body') on the existing note TextField, note.split on a compact accessible button near it and note.step.N on each editable checklist TextField with the zero-based current index N. Show the button only for nonblank note text. On tap append one normal unchecked item per trimmed nonempty line in order, preserving duplicates and existing items. Clear the body, preserve the title and keep autosave, editing, focus and reordering working. Reuse the editor theme and available localization. Make the action reachable on a 360dp Android phone with keyboard open at normal and double text size. Keep unrelated controls unchanged. Edit only lib/features/todos/pages/todo_editor_page.dart.",
+  "visual": {
+    "preview": true,
+    "learn": "off",
+    "failOn": [
+      "textHeight"
+    ],
+    "checkpoints": {
+      "Show action": {
+        "anchor": "note.split",
+        "states": [
+          "largeText"
+        ]
+      },
+      "Convert lines": "note.body",
+      "Append and edit": "note.body"
+    }
+  },
+  "cases": [
+    {
+      "name": "Show action",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "note.body",
+            "text": "  Tea  \n\nMilk\nTea"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "note.split",
+            "visibility": "actionable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Convert lines",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "note.split"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "note.body",
+            "text": ""
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "note.step.0",
+            "text": "Tea"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "note.step.1",
+            "text": "Milk"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "note.step.2",
+            "text": "Tea"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Append and edit",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "note.body",
+            "text": "Bread"
+          }
+        },
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "note.split"
+          }
+        },
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "note.step.0",
+            "text": "Coffee"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "note.step.3",
+            "text": "Bread"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "note.step.0",
+            "text": "Coffee"
+          }
+        }
+      ]
+    }
+  ]
+}

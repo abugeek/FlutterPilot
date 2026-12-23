@@ -164,6 +164,7 @@ extension _DiagnosticsExtensions on FlutterPilot {
       return ServiceExtensionResponse.result(
         json.encode({
           'status': 'ok',
+          'errorCursor': ErrorInspector.cursor,
           'version': '0.0.1',
           // Native (idb) coordinates are points: physical pixels / this.
           'devicePixelRatio': WidgetsBinding
@@ -250,11 +251,13 @@ extension _DiagnosticsExtensions on FlutterPilot {
       parameters,
     ) async {
       try {
+        final trace = _ActionTrace.start(parameters, 'capture');
         final scale = double.tryParse(parameters['scale'] ?? '') ?? 1.0;
         final labeled = parameters['labeled'] == 'true';
         var shot = await FlutterPilot._captureScreenshotData(
           scale: scale,
           labeled: labeled,
+          trace: trace,
         );
         // A screenshot asked for right after launch or a hot restart: give
         // the app up to 3 s to draw before saying why there is none.
@@ -264,6 +267,7 @@ extension _DiagnosticsExtensions on FlutterPilot {
             shot = await FlutterPilot._captureScreenshotData(
               scale: scale,
               labeled: labeled,
+              trace: trace,
             );
           }
         }
@@ -276,6 +280,7 @@ extension _DiagnosticsExtensions on FlutterPilot {
         return ServiceExtensionResponse.result(
           json.encode({
             'data': base64Encode(shot.bytes),
+            if (trace != null) 'timingsUs': trace.finish(),
             if (labeled) 'marks': shot.marks,
           }),
         );

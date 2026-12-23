@@ -12,6 +12,28 @@ import 'ai_overlay_manager.dart';
 /// Each gesture uses unique pointer IDs and explicit device channels to prevent
 /// Flutter gesture arena corruption.
 class InteractionManager {
+  /// Only trim focus reacquisition for a sequence of independent, exact
+  /// edit/check pairs. Visibility, focus, route and frame state must still
+  /// be rechecked for every row. Never shorten the post-edit frame wait.
+  static bool exactEditPairs(List actions) {
+    if (actions.isEmpty || actions.length.isOdd) return false;
+    for (var i = 0; i < actions.length; i += 2) {
+      final edit = actions[i], check = actions[i + 1];
+      if (edit is! Map ||
+          edit['action'] != 'enter_text' ||
+          check is! Map ||
+          check['action'] != 'assert_widget' ||
+          (check['exact'] != true && check['exact'] != 'true')) {
+        return false;
+      }
+      if (actions.length > 2 &&
+          (check['text'] is! String || check['target'] is! String)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static int _nextPointerId = 1;
 
   static const int _kTouchDeviceId = 1;
@@ -76,7 +98,11 @@ class InteractionManager {
   }
 
   /// Simulates a physical tap at the given screen [position] with full pointer lifecycle.
-  static Future<void> tapAt(Offset position, {String? label}) async {
+  static Future<void> tapAt(
+    Offset position, {
+    String? label,
+    VoidCallback? onDispatched,
+  }) async {
     AiOverlayManager.showAction(position, label ?? 'Tap');
     final pointerId = _nextPointerId++;
 
@@ -100,6 +126,7 @@ class InteractionManager {
     ];
 
     await _handlePointerEventRecords(records);
+    onDispatched?.call();
     await pumpAndSettleAdaptive();
   }
 

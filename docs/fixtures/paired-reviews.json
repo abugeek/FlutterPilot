@@ -1,0 +1,260 @@
+{
+  "Filter": [
+    {
+      "scores": {
+        "B4": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "The outlined search field, clear icon and centered empty message are easy to identify. At large text, the title wraps cleanly and both visible category captions fit above the keyboard."
+        },
+        "K7": {
+          "hierarchy": 2,
+          "spacing": 1,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "The filled search field and centered matching tile make filtering clear. Wide vertical gaps leave only one complete tile at large text, with the next icon cut off at the keyboard boundary."
+        },
+        "M3": {
+          "hierarchy": 2,
+          "spacing": 1,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "The persistent Search label and clear icon communicate the filter state well. At large text, generous gaps between single-column tiles leave the Area icon partially obscured by the keyboard."
+        },
+        "S8": {
+          "hierarchy": 2,
+          "spacing": 1,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "The prominent clear icon and readable centered empty message provide clear feedback. The enlarged two-line heading and spacious single-column layout leave only Length visible above the keyboard at large text."
+        }
+      },
+      "usage": {
+        "inputTokens": 19993,
+        "outputTokens": 261,
+        "cachedInputTokens": 0
+      },
+      "images": 16
+    },
+    {
+      "scores": {
+        "S8": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "The search field, prominent clear icon and centered empty message are easy to identify. The restored grid shows partial icons at the keyboard boundary, and the enlarged title wraps onto two lines."
+        },
+        "M3": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "The persistent Search label clearly identifies the field, and the regular grid has consistent alignment. At large text scale, the second category icon is cut off at the keyboard boundary."
+        },
+        "K7": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "The filled search field stands out clearly, and the centered single result and empty message provide distinct feedback. Partial category icons appear at the keyboard boundary in both restored views."
+        },
+        "B4": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "The compact search field sits neatly below the branding, with clear query feedback and a centered empty message. Two complete category tiles remain visible at large text scale with readable captions and no visible clipping."
+        }
+      },
+      "usage": {
+        "inputTokens": 19993,
+        "outputTokens": 264,
+        "cachedInputTokens": 0
+      },
+      "images": 16
+    }
+  ],
+  "Folder": [
+    {
+      "scores": {
+        "D9": {
+          "hierarchy": 2,
+          "spacing": 1,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Clear heading, focused name field and distinct selection markers. All icons fit, but the tightly packed icon grid and small swatches weaken touch spacing."
+        },
+        "L5": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "Well-separated sections, readable labels and a visible clear control. The rightmost icons are clipped in both rows."
+        },
+        "P2": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Generous selection tiles, clear focus and selection indicators, and fully visible icon rows. The dialog and actions fit comfortably above the keyboard inset."
+        },
+        "T6": {
+          "hierarchy": 2,
+          "spacing": 1,
+          "legibility": 2,
+          "state": 1,
+          "fit": 1,
+          "reason": "Readable labels and prominent selection markers, but the swatches appear small, the rightmost icons are clipped, and the whitespace-filled field lacks a visible clear control."
+        }
+      },
+      "usage": {
+        "inputTokens": 15589,
+        "outputTokens": 234,
+        "cachedInputTokens": 0
+      },
+      "images": 4
+    },
+    {
+      "scores": {
+        "T6": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 1,
+          "fit": 1,
+          "reason": "Clear title, readable labels and distinct selections. The whitespace field lacks a visible clear action, and the rightmost emoji column is clipped."
+        },
+        "P2": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Well-grouped controls, generous color swatches and fully visible emoji rows. The clear icon, focused field and muted Create action communicate the pictured state clearly."
+        },
+        "L5": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 1,
+          "reason": "Consistent spacing and readable labels support a clear selection flow. The clear action and muted Create button are visible, but the rightmost emojis are cut off."
+        },
+        "D9": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Compact layout with two complete emoji rows, distinct selection outlines and readable labels. The clear icon and muted Create action are easy to identify within the available height."
+        }
+      },
+      "usage": {
+        "inputTokens": 15589,
+        "outputTokens": 243,
+        "cachedInputTokens": 0
+      },
+      "images": 4
+    }
+  ],
+  "Views": [
+    {
+      "scores": {
+        "G4": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "The branded heading stands out above evenly aligned category rows. The upper-right icon indicates the destination layout, and enlarged labels remain clear without clipping."
+        },
+        "H2": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Consistent icon and label columns make the list easy to scan. The layout control changes appropriately between views, and double-sized text fits comfortably."
+        },
+        "N6": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Compact rows retain generous separation and strong text contrast. The grid and list icons clearly signal the alternative view, with no visible overlap at large text size."
+        },
+        "V8": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "The header and category labels have a clear visual hierarchy. Both layouts are orderly, the switch icon reflects the available action, and enlarged category names remain fully readable."
+        }
+      },
+      "usage": {
+        "inputTokens": 20033,
+        "outputTokens": 241,
+        "cachedInputTokens": 0
+      },
+      "images": 16
+    },
+    {
+      "scores": {
+        "V8": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "The branded heading anchors evenly spaced rows. The upper-right icon indicates the destination layout, and enlarged labels remain clear and unclipped."
+        },
+        "N6": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Aligned icons and labels make the compact list easy to scan. The layout control changes with the view, and large text fits comfortably."
+        },
+        "H2": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "The prominent title and consistent category alignment establish a clear hierarchy. The grid and list symbols communicate the available switch, with readable enlarged text."
+        },
+        "G4": {
+          "hierarchy": 2,
+          "spacing": 2,
+          "legibility": 2,
+          "state": 2,
+          "fit": 2,
+          "reason": "Dark labels stand out against the pale background, with generous row separation and a distinct layout toggle. The enlarged heading and visible categories fit without clipping."
+        }
+      },
+      "usage": {
+        "inputTokens": 20033,
+        "outputTokens": 231,
+        "cachedInputTokens": 0
+      },
+      "images": 16
+    }
+  ]
+}

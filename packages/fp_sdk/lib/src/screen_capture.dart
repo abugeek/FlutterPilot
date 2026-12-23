@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'ai_overlay_manager.dart';
+import 'primary_view.dart';
 
 /// The app's window as the user sees it: every route, dialog, menu and
 /// sheet, without FlutterPilot's tap badge.
@@ -40,7 +41,10 @@ class ScreenCapture {
 
   /// The last frame as painted, without waiting.
   static Future<ui.Image?> grab({double pixelRatio = 1.0}) async {
-    final view = RendererBinding.instance.renderViews.firstOrNull;
+    final id = primaryView?.viewId;
+    final view = RendererBinding.instance.renderViews
+        .where((v) => id == null || v.flutterView.viewId == id)
+        .firstOrNull;
     // Reading the root layer is what flutter_test's matchesGoldenFile does.
     // ignore: invalid_use_of_protected_member
     final layer = view?.layer;

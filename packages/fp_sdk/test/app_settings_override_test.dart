@@ -41,6 +41,19 @@ void main() {
   tearDown(override.reset);
 
   group('text scale, no wiring in the app', () {
+    testWidgets('a pending rebuild above MediaQuery survives a scale change', (
+      tester,
+    ) async {
+      final seen = <double>[];
+      await tester.pumpWidget(_app(seen));
+      // Focus or companion views can leave work queued in this build scope.
+      WidgetsBinding.instance.rootElement!.markNeedsBuild();
+      final result = await _settle(tester, override.setTextScale(2));
+      expect(result['scale'], 2);
+      expect(find.textContaining('scale 2.0'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('reaches the app and resets', (tester) async {
       final seen = <double>[];
       await tester.pumpWidget(_app(seen));

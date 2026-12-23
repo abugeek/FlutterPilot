@@ -1,0 +1,20 @@
+{
+  "cases": [
+    {
+      "name":"Delayed greeting",
+      "mocks":[{"urlPattern":"/ping","statusCode":200,"body":"{\"ok\":true}","delayMs":450}],
+      "steps":[
+        {"tool":"enter_text","arguments":{"key":"Name","text":"Pilot"}},
+        {"tool":"tap_widget","arguments":{"key":"Send","waitFor":"Hello, Pilot (200)"}},
+        {"tool":"assert_widget","arguments":{"text":"Hello, Pilot (200)","exact":true}}
+      ],
+      "retry":{
+        "mocks":[{"urlPattern":"/ping","statusCode":201,"body":"{\"ok\":true}"}],
+        "steps":[
+          {"tool":"tap_widget","arguments":{"key":"Send","waitFor":"Hello, Pilot (201)"}},
+          {"tool":"assert_widget","arguments":{"text":"Hello, Pilot (201)","exact":true}}
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "id": "saved-length",
+  "brief": "Save a length conversion and check the newest row after a fresh launch.",
+  "focus": "lib/pages/conversion_page.dart",
+  "criteria": [
+    {
+      "name": "Saved conversion survives restart",
+      "actions": [
+        {
+          "route": "/conversions/length"
+        },
+        {
+          "wait": "LENGTH.meters"
+        },
+        {
+          "enter": "LENGTH.meters",
+          "text": "7830"
+        },
+        {
+          "tap": "history.save"
+        }
+      ],
+      "expect": {
+        "key": "history.output.0",
+        "text": "7.83 km"
+      },
+      "reopen": [
+        {
+          "route": "/conversions/length"
+        },
+        {
+          "wait": "LENGTH.meters"
+        },
+        {
+          "tap": "history.open"
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "preview": true
+  }
+}

@@ -1,9 +1,28 @@
 import 'dart:io';
 
 import 'package:fp_server/src/window_size.dart';
+import 'package:fp_server/src/windows_viewport.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'native resizing scales the client area only and rejects invalid metrics',
+    () {
+      ({int width, int height})? size(int dpi, int frame) => outerSize(
+        width: 390,
+        height: 844,
+        dpi: dpi,
+        borderWidth: frame,
+        borderHeight: 39,
+      );
+      expect(size(96, 16), (width: 406, height: 883));
+      expect(size(120, 20), (width: 508, height: 1094));
+      expect(size(144, 20), (width: 605, height: 1305));
+      expect(size(0, 16), isNull);
+      expect(size(96, -1), isNull);
+      expect(tryResizeWindowsViewport(0, 390, 844), isFalse);
+    },
+  );
   test('parses WIDTHxHEIGHT', () {
     expect(parseWindowSize('390x844'), (width: 390, height: 844));
     expect(parseWindowSize(' 1280 × 860 '), (width: 1280, height: 860));

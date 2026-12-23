@@ -60,6 +60,7 @@ Map<String, String>? inAppChainAction(ChainStep step) {
 
   switch (step.tool) {
     case 'tap_widget':
+      if (arguments['ref'] != null) return null;
       if (target == null || target.isEmpty) return null;
       if (hasWaitOpts) return null;
       final gesture = arguments['gesture']?.toString();
@@ -123,6 +124,10 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       if (hasWaitOpts || arguments['modifiers'] != null) return null;
       final key = arguments['key']?.toString();
       if (key == null || key.isEmpty) return null;
+      // System Back and repeated presses need the same handler as standalone calls.
+      if (key.toLowerCase() == 'back' || arguments['count'] != null) {
+        return null;
+      }
       return {'action': 'press_key', 'target': key};
     case 'navigate_to':
       if (hasWaitOpts ||
@@ -148,6 +153,14 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       return {
         'action': 'assert_widget',
         'target': target,
+        if (arguments['text'] != null &&
+            (arguments['key'] != null ||
+                arguments['target'] != null ||
+                arguments['selector'] != null))
+          'text': arguments['text'].toString()
+        else if (arguments['text'] != null)
+          'matchText': 'true',
+        'visibility': ?arguments['visibility']?.toString(),
         if (exact) 'exact': 'true',
       };
     case 'wait_for':
@@ -169,7 +182,12 @@ Map<String, String>? inAppChainAction(ChainStep step) {
         };
       }
       if (target == null || target.isEmpty) return null;
-      return {'action': 'wait_for', 'target': target, 'timeoutMs': timeout};
+      return {
+        'action': 'wait_for',
+        'target': target,
+        'timeoutMs': timeout,
+        'visibility': ?arguments['visibility']?.toString(),
+      };
     case 'toggle_checkbox':
       if (hasWaitOpts) return null;
       final toggleTarget = (arguments['key'] ?? arguments['target'])

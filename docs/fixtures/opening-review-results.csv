@@ -1,0 +1,7 @@
+run,app,source,guidance,status,completed,cases,finalScreenErrors,promptBytes,input,cachedInput,output,tokens,builderMs,totalMs,background2x_overflows,background2x_narrowText,background2x_textHeight,background2x_lowContrast,background2x_tapTargets,background2x_unlabeled
+M1,notive,full,initial,passed,4,4,,70462,29923,0,2683,32606,59824,65196,0,2,0,4,0,1
+M2,notive,lines,initial,passed,4,4,,17562,17223,0,2364,19587,53817,59310,0,2,2,4,1,1
+M3,notive,lines,revised,passed,4,4,,17699,17246,0,2482,19728,54657,60130,0,0,2,3,1,1
+J1,streak,lines,initial,failed,3,3,tapTargets=26|unlabeled=1|lowContrast=2,38816,21692,0,1352,23044,33348,39085,,,,,,
+J2,streak,full,initial,failed,3,3,tapTargets=26|unlabeled=1|lowContrast=2,56590,25893,12672,1201,27094,30324,36228,,,,,,
+J3,streak,lines,revised,failed,3,3,tapTargets=18|lowContrast=2,38856,21695,0,1741,23436,43661,49685,,,,,,

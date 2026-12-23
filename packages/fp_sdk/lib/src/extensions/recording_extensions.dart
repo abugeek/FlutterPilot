@@ -27,13 +27,24 @@ extension _RecordingExtensions on FlutterPilot {
             );
           }
         case 'stop':
-          TestRecorder.active = false;
+          // Only the final consumer needs the values for --dart-define.
+          try {
+            return ServiceExtensionResponse.result(
+              json.encode({
+                'active': false,
+                'steps': TestRecorder.steps,
+                'secrets': TestRecorder.secrets,
+              }),
+            );
+          } finally {
+            TestRecorder.stop();
+          }
       }
       return ServiceExtensionResponse.result(
         json.encode({
           'active': TestRecorder.active,
           'steps': TestRecorder.steps,
-          'secrets': TestRecorder.secrets,
+          'secrets': const <String>[],
         }),
       );
     });

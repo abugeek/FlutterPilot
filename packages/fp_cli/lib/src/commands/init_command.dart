@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
+import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
@@ -66,6 +67,58 @@ const appPlugins = {
     "SqflitePilotInspector.registerDatabase('main', db);",
   ),
 };
+
+/// Direct hosted dependencies shared with the plugin manifests. The CLI can
+/// run without a checkout, so a test keeps these ranges in sync with them.
+const pluginConstraints = {
+  'flutter_bloc': '>=8.1.5 <10.0.0',
+  'riverpod': '>=3.0.0 <4.0.0',
+  'dio': '^5.4.3',
+  'drift': '>=2.0.0 <3.0.0',
+  'shared_preferences': '^2.2.0',
+  'go_router': '>=14.8.0 <19.0.0',
+  'supabase_flutter': '>=2.14.0 <3.0.0',
+  'firebase_auth': '>=5.0.0 <8.0.0',
+  'cloud_firestore': '>=5.0.0 <8.0.0',
+  'flutter_secure_storage': '>=9.0.0 <12.0.0',
+  'connectivity_plus': '>=6.0.0 <8.0.0',
+  'sqflite': '>=2.0.0 <3.0.0',
+};
+
+/// Only rule out a plugin if we can prove a direct conflict. Leave overrides,
+/// custom sources and transitive dependencies to pub. Key by plugin so a
+/// second trigger (e.g. cloud_firestore) cannot re-add a conflicting plugin.
+Map<String, String> pluginConflicts(Map pubspec) {
+  final overrides = pubspec['dependency_overrides'];
+  final conflicts = <String, String>{};
+  for (final section in ['dependencies', 'dev_dependencies']) {
+    final deps = pubspec[section];
+    if (deps is! Map) continue;
+    for (final MapEntry(key: name, value: required)
+        in pluginConstraints.entries) {
+      final plugin = appPlugins[name]!.$1;
+      if (overrides is Map &&
+          (overrides.containsKey(name) || overrides.containsKey(plugin))) {
+        continue;
+      }
+      final dep = deps[name];
+      final range = dep is Map && dep.containsKey('hosted')
+          ? dep['version']
+          : dep;
+      if (range is! String) continue;
+      try {
+        final supported = VersionConstraint.parse(required);
+        if (!supported.allowsAny(VersionConstraint.parse(range))) {
+          conflicts[plugin] =
+              '$plugin requires $name $required, app declares $range';
+        }
+      } on FormatException {
+        // Retain pub's own diagnostic for invalid/unknown constraint syntax.
+      }
+    }
+  }
+  return conflicts;
+}
 
 /// The class a plugin's wiring line uses (`DioPilotInterceptor`): once it
 /// appears in the app's code, the plugin is wired.
@@ -196,6 +249,15 @@ class InitCommand extends Command<void> {
       for (final e in appPlugins.entries)
         if (dependencies.containsKey(e.key)) e.value.$1: e.value,
     };
+
+    for (final entry in pluginConflicts(yaml).entries) {
+      if (detected.remove(entry.key) == null) continue;
+      final installed = dependencies.containsKey(entry.key);
+      stdout.writeln(
+        '${installed ? "Left existing dependency unchanged" : "Skipped optional plugin"}: '
+        '${entry.value}.',
+      );
+    }
 
     stdout.writeln(
       '📦 Detected: ${detected.isEmpty ? "no supported packages" : detected.keys.join(", ")}',

@@ -1,0 +1,62 @@
+{
+  "id": "notes-guide",
+  "brief": "Show a guide with three readable sections using the existing theme.",
+  "focus": "lib/features/elegant_home_screen.dart",
+  "visual": {
+    "learn": "off",
+    "preview": true,
+    "states": [
+      "largeText"
+    ],
+    "designSpec": {
+      "composition": [
+        {
+          "check": "sectionStack",
+          "keys": [
+            "title1",
+            "body1",
+            "title2",
+            "body2",
+            "title3",
+            "body3"
+          ]
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "Guide",
+      "steps": [
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Notes guide",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Make a folder",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Start a note",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Find your work",
+            "exact": true
+          }
+        }
+      ]
+    }
+  ]
+}

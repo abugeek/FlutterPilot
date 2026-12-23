@@ -3,52 +3,13 @@ part of '../../fp_server.dart';
 /// Tools for capturing screenshots, comparing baselines, and inspecting
 /// the widget tree, widget properties, and semantics tree.
 mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
-  static Uint8List? _lastScreenshotBytes;
+  final _baselinePixels = BaselinePixels();
 
   /// The scale a baseline and the frame compared against it are captured at
   /// when the call names none. Saving at full resolution and then comparing
   /// against a downscaled frame resamples the baseline and reports a few
   /// percent of false difference on every comparison, so the two must agree.
   static const double _defaultScreenshotScale = 0.5;
-
-  static List<dynamic> _collapseRepeatedElements(
-    List elements, {
-    int threshold = 4,
-  }) {
-    if (elements.length <= threshold) return elements;
-    final result = <dynamic>[];
-    var i = 0;
-    while (i < elements.length) {
-      final current = elements[i];
-      final currentType = current is Map ? current['type'] : null;
-
-      var j = i + 1;
-      while (j < elements.length &&
-          elements[j] is Map &&
-          elements[j]['type'] == currentType) {
-        j++;
-      }
-      final streak = j - i;
-      if (streak > threshold && currentType != null) {
-        result.add(elements[i]);
-        result.add(elements[i + 1]);
-        final collapsedCount = streak - 3;
-        result.add({
-          'type': currentType,
-          'collapsed': true,
-          'collapsedCount': collapsedCount,
-          'note':
-              '$collapsedCount more $currentType elements omitted; pass collapse:false to show all',
-        });
-        result.add(elements[j - 1]);
-        i = j;
-      } else {
-        result.add(current);
-        i++;
-      }
-    }
-    return result;
-  }
 
   static Map<String, dynamic> _collapseWidgetTreeNode(
     Map<String, dynamic> node, {
@@ -161,6 +122,13 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     return null;
   }
 
+  CallToolResult _invalidScreenshot() => CallToolResult(
+    content: [
+      TextContent(text: 'Failed to decode screenshot images for comparison'),
+    ],
+    isError: true,
+  );
+
   String _baselineKey(String name) =>
       '${_fleetManager.activeDeviceId ?? 'default'}::$name';
 
@@ -224,7 +192,6 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           }
         }
       }
-      _lastScreenshotBytes = decoded;
     } on FormatException {
       return CallToolResult(
         content: [TextContent(text: 'Invalid base64 screenshot data')],
@@ -244,6 +211,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
       );
     }
     final baselineKey = _baselineKey(name);
+    _baselinePixels.reset();
     final previous = _screenshotBaselines.remove(baselineKey);
     _screenshotBaselineBytes -= previous?.length ?? 0;
     // Evict oldest baselines until both count and total byte budgets fit.
@@ -255,7 +223,9 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
       final removed = _screenshotBaselines.remove(firstKey);
       _screenshotBaselineBytes -= removed?.length ?? 0;
     }
-    _screenshotBaselines[baselineKey] = decoded;
+    final frame = ScreenshotFrame(decoded);
+    _screenshotBaselines[baselineKey] = frame;
+    _activeContext?.previousScreenshot = frame;
     _screenshotBaselineBytes += decoded.length;
     return CallToolResult(
       content: [
@@ -335,7 +305,10 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         summary.writeln('• Versions: $note');
       }
     }
-    if (await _staleCodeNote() case final stale?) {
+    final stale = await _staleCodeNote(
+      respondingIsolate: _activeContext?.cachedMainIsolateId,
+    );
+    if (stale != null) {
       summary.writeln('• Code: $stale');
     }
     if (await _phoneState() case final state? when state.problem != null) {
@@ -352,6 +325,8 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     summary.writeln(
       '• Viewport: ${vp['width']}x${vp['height']} (dpr: ${vp['devicePixelRatio']})',
     );
+    final keyboard = data['keyboard'];
+    if (_keyboardNote(keyboard) case final note?) summary.writeln('• $note');
     final profile = _activeContext?.buildMode == BuildMode.profile;
     if (profile) {
       summary.writeln(
@@ -407,6 +382,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     final errorSplit = errorsByReload(
       errors.whereType<Map<String, dynamic>>().toList(),
       _activeContext?.lastReload,
+      cursor: _activeContext?.reloadCursor,
     );
     summary.writeln(
       '• Uncaught Errors (${errorSplit.since.length}): ${errorSplit.since.isEmpty ? "None" : errorSplit.since.map((err) => err['exception']).join("; ")}',
@@ -488,7 +464,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     summary.writeln(
       '• Tappable Elements (${filteredElements.length}${query != null ? ' matching "$query"' : ''}):',
     );
-    final displayed = _collapseRepeatedElements(
+    final displayed = collapseRepeatedElements(
       filteredElements.take(15).toList(),
       threshold: 3,
     );
@@ -548,6 +524,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         route: route.toString(),
         errorCount: errorSplit.since.length,
         buildMode: _activeContext?.buildMode?.name,
+        keyboard: keyboard is Map<String, dynamic> ? keyboard : null,
       ),
     );
   }
@@ -556,24 +533,20 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     _tool(
       'capture_screenshot',
       description:
-          'Screenshot of the app screen (or specific widget with key). '
-          'Supports scale, format, and labeled Set-of-Mark.',
+          'Capture the screen or a widget. Use labeled for Set-of-Mark.',
       inputSchema: ToolInputSchema(
         properties: {
-          'key': JsonSchema.string(
-            description: 'Optional widget key to crop screenshot to.',
-          ),
+          'key': JsonSchema.string(description: 'Crop to this widget.'),
           'format': JsonSchema.string(
             enumValues: ['png', 'jpeg', 'webp'],
-            description: 'Image encoding format (default: png).',
+            description: 'Default png.',
           ),
           'scale': JsonSchema.number(description: '0.2–1.0 (default 0.5).'),
           'labeled': JsonSchema.boolean(
             description: 'Overlay numbered badges on interactive elements.',
           ),
           'quality': JsonSchema.integer(
-            description:
-                'JPEG compression quality 10-100 (default: 80 for jpeg).',
+            description: 'JPEG 10-100 (default 80).',
           ),
         },
       ),
@@ -605,7 +578,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         Uint8List? rawBytes;
         try {
           rawBytes = base64Decode(rawBase64);
-          _lastScreenshotBytes = rawBytes;
+          _activeContext?.previousScreenshot = ScreenshotFrame(rawBytes);
         } catch (_) {}
 
         String finalBase64 = rawBase64;
@@ -698,16 +671,14 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     _tool(
       'compare_screenshot',
       description:
-          'Visual diff vs baseline or previous frame. Supports key cropping '
-          'and changed bounds.',
+          'Visual diff with changed bounds against a baseline or previous frame.',
       inputSchema: ToolInputSchema(
         properties: {
           'name': JsonSchema.string(description: 'Baseline name.'),
-          'key': JsonSchema.string(
-            description: 'Widget key to crop comparison to.',
-          ),
+          'key': JsonSchema.string(description: 'Crop to widget.'),
           'comparePrevious': JsonSchema.boolean(
-            description: 'Compare against previous frame.',
+            description:
+                'Compare to the previous frame. The first call without one only captures a baseline.',
           ),
           'save': JsonSchema.boolean(
             description: 'Save current screen as baseline.',
@@ -739,6 +710,8 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           }
           return _saveBaseline(p);
         }
+        String? baselineKey;
+        ScreenshotFrame? namedBaseline;
         if (!comparePrevious) {
           if (name == null || name.isEmpty) {
             return CallToolResult(
@@ -750,7 +723,9 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
               isError: true,
             );
           }
-          if (_screenshotBaselines[_baselineKey(name)] == null) {
+          baselineKey = _baselineKey(name);
+          namedBaseline = _screenshotBaselines[baselineKey];
+          if (namedBaseline == null) {
             return CallToolResult(
               content: [
                 TextContent(
@@ -795,131 +770,31 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           100.0,
         );
 
-        if (comparePrevious && _lastScreenshotBytes == null) {
-          _lastScreenshotBytes = currentBytes;
+        final current = ScreenshotFrame(currentBytes);
+        final context = _activeContext;
+        final previous = context?.previousScreenshot;
+        if (comparePrevious && previous == null) {
+          if (current.decode() == null) return _invalidScreenshot();
+          context?.previousScreenshot = current;
           return CallToolResult(
             content: [
               TextContent(
                 text:
-                    'Visual comparison PASSED — diff: 0.00% (initial frame captured as previous baseline)',
+                    'Visual comparison skipped. Initial baseline captured. '
+                    'Call compare_screenshot(comparePrevious: true) again to compare.',
               ),
             ],
-            structuredContent: {
-              'passed': true,
-              'diffPercent': 0.0,
-              'diffPixels': 0,
-            },
+            structuredContent: {'baselineCaptured': true},
           );
         }
-        final Uint8List baseline = comparePrevious
-            ? _lastScreenshotBytes!
-            : _screenshotBaselines[_baselineKey(name!)]!;
-
-        // Decode both images format-agnostically (PNG, JPEG, etc.) and compare pixel-by-pixel.
-        var baselineImg = img.decodeImage(baseline);
-        var currentImg = img.decodeImage(currentBytes);
-
-        if (baselineImg == null || currentImg == null) {
-          return CallToolResult(
-            content: [
-              TextContent(
-                text: 'Failed to decode screenshot images for comparison',
-              ),
-            ],
-            isError: true,
-          );
-        }
-
+        final baseline = namedBaseline ?? previous!;
         final cropKey = p['key']?.toString();
-        if (cropKey != null && cropKey.isNotEmpty) {
-          final info = await _callExtensionRaw(
-            'ext.flutterpilot.inspectWidget',
-            {'key': cropKey},
-          );
-          final b = info.data?['widget']?['bounds'] as Map?;
-          if (b != null) {
-            final x = (((b['x'] as num).toDouble()) * scale).round().clamp(
-              0,
-              currentImg.width,
-            );
-            final y = (((b['y'] as num).toDouble()) * scale).round().clamp(
-              0,
-              currentImg.height,
-            );
-            final w = (((b['w'] as num).toDouble()) * scale).round().clamp(
-              1,
-              currentImg.width - x,
-            );
-            final h = (((b['h'] as num).toDouble()) * scale).round().clamp(
-              1,
-              currentImg.height - y,
-            );
-            currentImg = img.copyCrop(
-              currentImg,
-              x: x,
-              y: y,
-              width: w,
-              height: h,
-            );
-            if (baselineImg.width != currentImg.width ||
-                baselineImg.height != currentImg.height) {
-              if (baselineImg.width > w && baselineImg.height > h) {
-                baselineImg = img.copyCrop(
-                  baselineImg,
-                  x: x.clamp(0, baselineImg.width - 1),
-                  y: y.clamp(0, baselineImg.height - 1),
-                  width: w.clamp(1, baselineImg.width - x),
-                  height: h.clamp(1, baselineImg.height - y),
-                );
-              }
-              if (baselineImg.width != currentImg.width ||
-                  baselineImg.height != currentImg.height) {
-                baselineImg = img.copyResize(
-                  baselineImg,
-                  width: currentImg.width,
-                  height: currentImg.height,
-                );
-              }
-            }
-          }
-        }
-
-        if (baselineImg.width != currentImg.width ||
-            baselineImg.height != currentImg.height) {
-          baselineImg = img.copyResize(
-            baselineImg,
-            width: currentImg.width,
-            height: currentImg.height,
-          );
-        }
-
-        double diffPercent = 0.0;
-        int diffPixels = 0;
-        img.Image? diffImg;
-        int minX = currentImg.width;
-        int maxX = 0;
-        int minY = currentImg.height;
-        int maxY = 0;
-
         final ignoreStatusBar = p['ignoreStatusBar'] == true;
-        final statusBarHeight = ignoreStatusBar
-            ? (currentImg.height * 0.06).round()
-            : 0;
-
         final rawKeys = p['ignoreKeys'];
         final ignoreKeys = rawKeys is List
             ? rawKeys.map((k) => k.toString()).toList()
             : const <String>[];
-        final maskedBoxes =
-            <
-              ({
-                double left,
-                double top,
-                double right,
-                double bottom,
-                String key,
-              })
-            >[];
+        final maskedBoxes = <ScreenshotMask>[];
         for (final k in ignoreKeys) {
           final info = await _callExtensionRaw(
             'ext.flutterpilot.inspectWidget',
@@ -941,77 +816,91 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           }
         }
 
-        var total = currentImg.width * (currentImg.height - statusBarHeight);
-        diffImg = currentImg.convert(format: img.Format.uint8, numChannels: 4);
-
-        // PNGs may decode as RGB/RGBA and 8- or 16-bit; compare as 8-bit RGBA.
-        final baseBytes = baselineImg
-            .convert(format: img.Format.uint8, numChannels: 4)
-            .toUint8List();
-        final currBytes = currentImg
-            .convert(format: img.Format.uint8, numChannels: 4)
-            .toUint8List();
-        for (
-          var i = 0;
-          i + 3 < baseBytes.length && i + 3 < currBytes.length;
-          i += 4
-        ) {
-          final py = (i ~/ 4) ~/ currentImg.width;
-          if (py < statusBarHeight) continue;
-          final px = (i ~/ 4) % currentImg.width;
-
-          // Check if pixel falls inside any masked key bounding box
-          var isMasked = false;
-          for (final box in maskedBoxes) {
-            if (px >= box.left &&
-                px <= box.right &&
-                py >= box.top &&
-                py <= box.bottom) {
-              isMasked = true;
-              break;
+        final ScreenshotDiff diff;
+        if ((cropKey == null || cropKey.isEmpty) && baseline.matches(current)) {
+          diff = const ScreenshotDiff();
+          context?.previousScreenshot = baseline;
+        } else {
+          // A parallel save could have replaced or evicted this frame while
+          // the capture or mask lookup ran. Only retain a live baseline.
+          final cacheable =
+              baselineKey != null &&
+              cropKey == null &&
+              identical(_screenshotBaselines[baselineKey], baseline);
+          var baselineImg = cacheable
+              ? _baselinePixels.read(
+                  baseline,
+                  availableBytes:
+                      _Constants.maxScreenshotBaselineBytes -
+                      _screenshotBaselineBytes,
+                )
+              : baseline.decode();
+          var currentImg = current.decode();
+          if (baselineImg == null || currentImg == null) {
+            return _invalidScreenshot();
+          }
+          if (cropKey != null && cropKey.isNotEmpty) {
+            final info = await _callExtensionRaw(
+              'ext.flutterpilot.inspectWidget',
+              {'key': cropKey},
+            );
+            final b = info.data?['widget']?['bounds'] as Map?;
+            if (b != null) {
+              final x = (((b['x'] as num).toDouble()) * scale).round().clamp(
+                0,
+                currentImg.width,
+              );
+              final y = (((b['y'] as num).toDouble()) * scale).round().clamp(
+                0,
+                currentImg.height,
+              );
+              final w = (((b['w'] as num).toDouble()) * scale).round().clamp(
+                1,
+                currentImg.width - x,
+              );
+              final h = (((b['h'] as num).toDouble()) * scale).round().clamp(
+                1,
+                currentImg.height - y,
+              );
+              currentImg = img.copyCrop(
+                currentImg,
+                x: x,
+                y: y,
+                width: w,
+                height: h,
+              );
+              if (baselineImg.width != currentImg.width ||
+                  baselineImg.height != currentImg.height) {
+                if (baselineImg.width > w && baselineImg.height > h) {
+                  baselineImg = img.copyCrop(
+                    baselineImg,
+                    x: x.clamp(0, baselineImg.width - 1),
+                    y: y.clamp(0, baselineImg.height - 1),
+                    width: w.clamp(1, baselineImg.width - x),
+                    height: h.clamp(1, baselineImg.height - y),
+                  );
+                }
+              }
             }
           }
-          if (isMasked) continue;
 
-          if (baseBytes[i] != currBytes[i] ||
-              baseBytes[i + 1] != currBytes[i + 1] ||
-              baseBytes[i + 2] != currBytes[i + 2] ||
-              baseBytes[i + 3] != currBytes[i + 3]) {
-            diffPixels++;
-            if (px < minX) minX = px;
-            if (px > maxX) maxX = px;
-            if (py < minY) minY = py;
-            if (py > maxY) maxY = py;
-
-            diffImg.setPixelRgba(px, py, 255, 0, 128, 255);
-          }
+          diff = diffScreenshots(
+            baselineImg,
+            currentImg,
+            ignoreStatusBar: ignoreStatusBar,
+            masks: maskedBoxes,
+          );
+          context?.previousScreenshot = current;
         }
-        diffPercent = total > 0 ? (diffPixels / total) * 100.0 : 0.0;
-
-        _lastScreenshotBytes = currentBytes;
-
+        final diffPercent = diff.percent;
+        final diffPixels = diff.pixels;
+        final changedBounds = diff.bounds;
+        final region = diff.region;
         final passed = diffPercent <= threshold;
         final diffStr = diffPercent.toStringAsFixed(2);
         final maskNote = maskedBoxes.isEmpty
             ? ''
             : ' (masked: ${maskedBoxes.map((b) => b.key).join(", ")})';
-
-        Map<String, dynamic>? changedBounds;
-        String? region;
-        if (diffPixels > 0 && maxX >= minX && maxY >= minY) {
-          final w = maxX - minX + 1;
-          final h = maxY - minY + 1;
-          final midX = (minX + maxX) ~/ 2;
-          final midY = (minY + maxY) ~/ 2;
-          final vert = midY < currentImg.height * 0.33
-              ? 'top'
-              : (midY > currentImg.height * 0.66 ? 'bottom' : 'middle');
-          final horiz = midX < currentImg.width * 0.33
-              ? 'left'
-              : (midX > currentImg.width * 0.66 ? 'right' : 'center');
-          region = '$vert-$horiz';
-          changedBounds = {'x': minX, 'y': minY, 'width': w, 'height': h};
-        }
 
         final buf = StringBuffer();
         if (passed) {
@@ -1033,7 +922,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         final contentList = <Content>[TextContent(text: buf.toString())];
 
         if (!passed) {
-          final diffPngBytes = Uint8List.fromList(img.encodePng(diffImg));
+          final diffPngBytes = img.encodePng(diff.highlight!);
           contentList.insert(
             0,
             ImageContent(
@@ -1060,25 +949,21 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'get_widget_tree',
-      description:
-          'App widgets on screen with keys, text, selectors and bounds. '
-          'diff:true returns changes since last call.',
+      description: 'On-screen widgets with keys, text, selectors and bounds.',
       inputSchema: ToolInputSchema(
         properties: {
-          'diff': JsonSchema.boolean(
-            description: 'Return structural tree diff since last call.',
-          ),
+          'diff': JsonSchema.boolean(description: 'Changes since last call.'),
           'rootKey': JsonSchema.string(description: 'Subtree key or selector.'),
           'subtree': JsonSchema.string(description: 'Subtree root key.'),
           'query': JsonSchema.string(
-            description: 'Filter tree nodes matching key, type, or text.',
+            description: 'Key, type or text substring.',
           ),
           'maxDepth': JsonSchema.integer(description: 'Default 50.'),
           'compact': JsonSchema.boolean(
             description: 'false keeps unkeyed layout wrappers (default true).',
           ),
           'collapse': JsonSchema.boolean(
-            description: 'Collapse repeated sibling widgets.',
+            description: 'Group repeated siblings.',
           ),
         },
       ),
@@ -1161,83 +1046,84 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'get_interactive_elements',
-      description:
-          'Interactive controls currently on screen with type, label, key, '
-          'and bounds. query filters by key/label.',
+      description: 'On-screen controls with labels, keys, state and bounds.',
       inputSchema: ToolInputSchema(
         properties: {
           'types': JsonSchema.array(
             items: JsonSchema.string(),
-            description:
-                'Optional filter for widget types (e.g. ["ElevatedButton"]).',
+            description: 'Widget types, e.g. ListTile.',
           ),
           'query': JsonSchema.string(
-            description: 'Optional filter matching key, label, or text.',
+            description: 'Key, label or type substring.',
           ),
-          'collapse': JsonSchema.boolean(
+          'collapse': JsonSchema.boolean(description: 'false shows all rows.'),
+          'compact': JsonSchema.boolean(description: 'Omit bounds and source.'),
+          'since': JsonSchema.string(
+            description: 'Use start or a cursor for keyed deltas.',
+          ),
+          'diff': JsonSchema.boolean(
             description:
-                'Collapse repeated list items to save tokens (default true).',
+                'Return just unchanged and count for an identical repeat.',
           ),
         },
       ),
       callback: (p, e) async {
-        final callParams = <String, dynamic>{
-          if (p['types'] != null) 'types': p['types'],
-        };
+        final context = _activeContext;
         final res = await _callExtensionRaw(
           'ext.flutterpilot.getInteractiveElements',
-          callParams,
+          {},
         );
         if (res.isError) return res.toCallToolResult();
-        final rawElements = (res.data?['elements'] as List?) ?? const [];
-        final shouldCollapse = p['collapse'] != false;
-        var elements = shouldCollapse
-            ? _collapseRepeatedElements(rawElements)
-            : rawElements;
-        final query = p['query']?.toString().toLowerCase();
-        if (query != null && query.isNotEmpty) {
-          elements = elements.where((el) {
-            if (el is! Map) return false;
-            final key = el['key']?.toString().toLowerCase() ?? '';
-            final text = el['text']?.toString().toLowerCase() ?? '';
-            final label = el['label']?.toString().toLowerCase() ?? '';
-            final type = el['type']?.toString().toLowerCase() ?? '';
-            return key.contains(query) ||
-                text.contains(query) ||
-                label.contains(query) ||
-                type.contains(query);
-          }).toList();
+        // Filtering here also works against older SDKs that ignore types.
+        final memory = identical(context, _activeContext)
+            ? context?.interactiveElements
+            : null;
+        memory?.failedTap.reset();
+        if (p['since'] case final String since) {
+          if (memory == null ||
+              (context?.sdkProtocol ?? 0) < 4 ||
+              p['query'] != null ||
+              p['types'] != null ||
+              p['diff'] == true) {
+            return CallToolResult(
+              isError: true,
+              content: [
+                TextContent(
+                  text:
+                      'Use since on an SDK 4+ app without query, types or diff.',
+                ),
+              ],
+            );
+          }
+          final state = memory.cursor.read(
+            (res.data?['elements'] as List?) ?? const [],
+            res.data?['route']?.toString() ?? '',
+            since,
+            compact: p['compact'] == true,
+          );
+          return CallToolResult(
+            content: [TextContent(text: jsonEncode(state))],
+          );
         }
-        return CallToolResult(
-          content: [
-            TextContent(
-              text: jsonEncode({
-                'count': elements.length,
-                'total': res.data?['count'] ?? rawElements.length,
-                'elements': elements,
-                if (elements.length < rawElements.length) 'collapsed': true,
-                'scope': 'on screen only',
-                'note':
-                    'Controls below or beside the viewport (lazy lists, a '
-                    'long form) are not listed. scroll_into_view(key) brings '
-                    'one on screen; this list is then complete for what shows.',
-              }),
-            ),
-          ],
+        final text = (memory ?? InteractiveElements()).render(
+          (res.data?['elements'] as List?) ?? const [],
+          types: (p['types'] as List?)?.cast<String>() ?? const [],
+          query: p['query']?.toString() ?? '',
+          collapse: p['collapse'] != false,
+          compact: p['compact'] == true,
+          diff: p['diff'] == true,
         );
+        return CallToolResult(content: [TextContent(text: text)]);
       },
     );
 
     _tool(
       'get_app_summary',
-      description:
-          'Running app summary: route, viewport, focus, tappable elements, '
-          'errors, health, and logs.',
+      description: 'Route, viewport, focus, controls, errors, health and logs.',
       inputSchema: ToolInputSchema(
         properties: {
           'setup': JsonSchema.boolean(
-            description:
-                'Also server/app setup: connection, registered plugins, SDK capabilities.',
+            description: 'Include connection, plugins and SDK capabilities.',
           ),
           'query': JsonSchema.string(
             description: 'Filter tappable elements and logs by substring.',
@@ -1262,8 +1148,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     _tool(
       'get_widget_properties',
       description:
-          'Widget state: type, text, isEnabled, isChecked, isFocused, '
-          'bounds, slider values, and validation errors.',
+          'Widget text, bounds, focus, enabled/checked state, value and errors.',
       inputSchema: ToolInputSchema(
         properties: {
           'key': JsonSchema.string(
@@ -1311,36 +1196,29 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     _tool(
       'inspect_widget',
       description:
-          'Returns widget source file:line, AST, bounds, ancestors, layout, '
+          'Source file:line, bounds, ancestors, layout, '
           'style, or properties.',
       inputSchema: ToolInputSchema(
         properties: {
           'key': JsonSchema.string(
             description: 'Key, selector or visible text.',
           ),
-          'x': JsonSchema.number(description: 'X in logical px, with y.'),
-          'y': JsonSchema.number(description: 'Y in logical px.'),
+          'x': JsonSchema.number(description: 'Logical x,y.'),
+          'y': JsonSchema.number(),
           'layout': JsonSchema.boolean(
-            description:
-                'Include ancestor constraints/sizes and overflow cause.',
+            description: 'Constraints and overflow cause.',
           ),
           'style': JsonSchema.boolean(
-            description:
-                'Include text style, padding, fills, borders, and radii.',
+            description: 'Text, padding, fills, borders, radii.',
           ),
-          'properties': JsonSchema.boolean(
-            description: 'Include semantic properties (isEnabled, text, etc.).',
-          ),
-          'ast': JsonSchema.boolean(
-            description: 'Include constructor AST snippet and offsets.',
+          'properties': JsonSchema.boolean(description: 'Enabled, text, etc.'),
+          'ast': JsonSchema.boolean(description: 'Constructor and offsets.'),
+          'reference': JsonSchema.boolean(
+            description: 'App component, style, state and width clues.',
           ),
           'file': JsonSchema.string(description: 'Source file for AST lookup.'),
-          'line': JsonSchema.integer(
-            description: '1-based line for AST lookup.',
-          ),
-          'column': JsonSchema.integer(
-            description: '1-based column for AST lookup.',
-          ),
+          'line': JsonSchema.integer(),
+          'column': JsonSchema.integer(),
         },
       ),
       callback: (p, e) async {
@@ -1358,6 +1236,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         }
 
         if (wantAst &&
+            p['reference'] != true &&
             p['layout'] != true &&
             p['style'] != true &&
             p['properties'] != true) {
@@ -1459,14 +1338,16 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           );
         }
 
-        final inspectFuture =
-            _callExtensionRaw('ext.flutterpilot.inspectWidget', {
-              if (target != null) 'key': target.toString(),
-              if (p['x'] != null) 'x': p['x'].toString(),
-              if (p['y'] != null) 'y': p['y'].toString(),
-              if (p['layout'] == true) 'layout': 'true',
-              if (p['style'] == true) 'style': 'true',
-            });
+        final inspectFuture = _callExtensionRaw(
+          'ext.flutterpilot.inspectWidget',
+          {
+            if (target != null) 'key': target.toString(),
+            if (p['x'] != null) 'x': p['x'].toString(),
+            if (p['y'] != null) 'y': p['y'].toString(),
+            if (p['layout'] == true || p['reference'] == true) 'layout': 'true',
+            if (p['style'] == true || p['reference'] == true) 'style': 'true',
+          },
+        );
         final propsFuture = (p['properties'] == true && target != null)
             ? _callExtensionRaw('ext.flutterpilot.getWidgetProperties', {
                 'key': target.toString(),
@@ -1479,6 +1360,13 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         final error = data.remove('error');
         if (propRes != null && !propRes.isError && propRes.data != null) {
           data['properties'] = propRes.data;
+        }
+        if (p['reference'] == true) {
+          final root = await resolveAppRoot();
+          data['reference'] = root == null
+              ? {'note': 'App sources unavailable.'}
+              : DesignReference(root).describe(data);
+          if (p['layout'] != true) data.remove('layout');
         }
         if (p['ast'] == true) {
           final source = data['source'] is Map ? data['source'] as Map : null;
@@ -1538,13 +1426,11 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     _tool(
       'get_semantics_tree',
       description:
-          'Screen reader semantics tree (VoiceOver/TalkBack): label, value, '
-          'hint, role flags, and rect. Supports query filter and maxDepth.',
+          'Screen reader tree with labels, values, hints, roles and bounds.',
       inputSchema: ToolInputSchema(
         properties: {
           'query': JsonSchema.string(
-            description:
-                'Substring filter for node label, hint, value, or identifier.',
+            description: 'Label, hint, value or ID substring.',
           ),
           'maxDepth': JsonSchema.integer(description: 'Default 50.'),
         },

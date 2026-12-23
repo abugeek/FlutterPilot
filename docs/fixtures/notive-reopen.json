@@ -1,0 +1,5 @@
+{
+  "type": "CreateFolderDialog",
+  "close": "Cancel",
+  "open": "New Folder"
+}

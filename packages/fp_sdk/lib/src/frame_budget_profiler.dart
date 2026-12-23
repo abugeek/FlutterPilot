@@ -8,9 +8,7 @@ import 'ring_buffer.dart';
 /// window using Flutter's native [WidgetsBinding.addTimingsCallback].
 class FrameBudgetProfiler {
   static const int bufferSize = 120;
-  static final RingBuffer<Map<String, dynamic>> _frameTimings = RingBuffer(
-    bufferSize,
-  );
+  static final RingBuffer<_Sample> _frameTimings = RingBuffer(bufferSize);
   static bool _installed = false;
 
   /// Whether the user can see the app (frames forced while hidden aren't).
@@ -27,6 +25,9 @@ class FrameBudgetProfiler {
         state == AppLifecycleState.inactive;
   }
 
+  static double _budget(double rate) =>
+      1000.0 / (rate.isFinite && rate > 0 ? rate : 60.0);
+
   static double get _frameBudgetMs {
     try {
       final refreshRate =
@@ -37,7 +38,7 @@ class FrameBudgetProfiler {
               ?.display
               .refreshRate ??
           60.0;
-      return 1000.0 / refreshRate.clamp(1.0, 240.0);
+      return _budget(refreshRate);
     } catch (_) {
       return 1000.0 / 60.0;
     }
@@ -57,97 +58,112 @@ class FrameBudgetProfiler {
     // Frames FlutterPilot forces while the window is hidden aren't what a
     // user sees; profiling them would report bogus jank.
     if (!_appVisible) return;
+    final budget = _frameBudgetMs;
     for (final t in timings) {
-      final buildMs = t.buildDuration.inMicroseconds / 1000.0;
-      final rasterMs = t.rasterDuration.inMicroseconds / 1000.0;
-      final totalMs = t.totalSpan.inMicroseconds / 1000.0;
-      final isJanky = totalMs > _frameBudgetMs;
-
-      _frameTimings.add({
-        'buildMs': buildMs,
-        'rasterMs': rasterMs,
-        'totalMs': totalMs,
-        'isJanky': isJanky,
-        'vsyncOverheadMs': t.vsyncOverhead.inMicroseconds / 1000.0,
-      });
+      _frameTimings.add(_Sample(t, budget));
     }
   }
 
-  /// Calculates aggregate frame budget diagnostics and root cause analysis.
-  static Map<String, dynamic> getProfile() {
-    final frames = _frameTimings.toList();
+  @visibleForTesting
+  static Map<String, dynamic> profileForTesting(
+    List<FrameTiming> timings, {
+    required double refreshRate,
+  }) {
+    final budget = _budget(refreshRate);
+    return _summarize(
+      [for (final t in timings) _Sample(t, budget)],
+      budget,
+      true,
+    );
+  }
+
+  static Map<String, dynamic> getProfile() =>
+      _summarize(_frameTimings.toList(), _frameBudgetMs, _appVisible);
+
+  static Map<String, dynamic> _summarize(
+    List<_Sample> frames,
+    double budget,
+    bool visible,
+  ) {
+    double round(double n) => double.parse(n.toStringAsFixed(2));
     if (frames.isEmpty) {
       return {
         'status': 'no_frames_recorded',
         'sampleCount': 0,
-        if (!_appVisible)
+        if (!visible)
           'note':
               'App window is not visible, so frames are not profiled. '
               'Bring the app to the foreground to measure real frame times.',
-        'fps': 60.0,
-        'frameBudgetMs': double.parse(_frameBudgetMs.toStringAsFixed(2)),
+        'frameBudgetMs': round(budget),
         'jankPercentage': 0.0,
       };
     }
-
-    final totals = frames.map((f) => f['totalMs'] as double).toList()..sort();
-    final builds = frames.map((f) => f['buildMs'] as double).toList();
-    final rasters = frames.map((f) => f['rasterMs'] as double).toList();
-
+    // The UI and raster threads can work on different frames at once.
+    // A long vsync-to-raster span alone is evidence of latency, not jank.
     final count = frames.length;
-    final jankyCount = frames.where((f) => f['isJanky'] == true).length;
-    final avgTotal = totals.reduce((a, b) => a + b) / count;
-    final avgBuild = builds.reduce((a, b) => a + b) / count;
-    final avgRaster = rasters.reduce((a, b) => a + b) / count;
-
-    final p50 = totals[(count * 0.50).floor().clamp(0, count - 1)];
-    final p90 = totals[(count * 0.90).floor().clamp(0, count - 1)];
-    final p99 = totals[(count * 0.99).floor().clamp(0, count - 1)];
-    final worst = totals.last;
-
-    String? diagnosis;
-    if (jankyCount > 0) {
-      if (avgBuild > _frameBudgetMs * 0.9) {
-        diagnosis =
-            'UI Thread Bottleneck: Build/Layout phase is taking ${avgBuild.toStringAsFixed(1)}ms on average. '
-            'Check for expensive operations inside build() or non-lazy list rendering.';
-      } else if (avgRaster > _frameBudgetMs * 0.9) {
-        diagnosis =
-            'GPU Thread Bottleneck: Rasterization phase is taking ${avgRaster.toStringAsFixed(1)}ms on average. '
-            'Check for excessive saveLayer calls, uncompressed image decodes, or complex clipping masks.';
-      } else {
-        diagnosis =
-            'Occasional frame spikes detected ($jankyCount of $count frames exceeded the ${_frameBudgetMs.toStringAsFixed(2)}ms budget).';
-      }
+    var ui = 0, raster = 0, jank = 0, latency = 0;
+    var sumTotal = 0.0, sumBuild = 0.0, sumRaster = 0.0;
+    final totals = <double>[];
+    var mixed = false;
+    for (final frame in frames) {
+      final slowBuild = frame.buildMs > frame.budgetMs;
+      final slowRaster = frame.rasterMs > frame.budgetMs;
+      if (slowBuild) ui++;
+      if (slowRaster) raster++;
+      if (slowBuild || slowRaster) jank++;
+      if (frame.totalMs > frame.budgetMs) latency++;
+      if (frame.budgetMs != budget) mixed = true;
+      sumTotal += frame.totalMs;
+      sumBuild += frame.buildMs;
+      sumRaster += frame.rasterMs;
+      totals.add(frame.totalMs);
     }
-
+    totals.sort();
+    double percentile(double p) => round(totals[(count * p).ceil() - 1]);
+    final notes = [
+      if (!visible)
+        'App window is not visible, so new frames are not profiled.',
+      if (mixed)
+        'Refresh rate changed. Each sample uses its own budget. The current budget is shown.',
+    ];
     return {
       'sampleCount': count,
-      'frameBudgetMs': double.parse(_frameBudgetMs.toStringAsFixed(2)),
-      'jankCount': jankyCount,
-      'jankPercentage': (jankyCount / count) * 100.0,
-      'avgFrameDurationMs': double.parse(avgTotal.toStringAsFixed(2)),
-      'avgBuildDurationMs': double.parse(avgBuild.toStringAsFixed(2)),
-      'avgRasterDurationMs': double.parse(avgRaster.toStringAsFixed(2)),
-      'p50FrameMs': double.parse(p50.toStringAsFixed(2)),
-      'p90FrameMs': double.parse(p90.toStringAsFixed(2)),
-      'p99FrameMs': double.parse(p99.toStringAsFixed(2)),
-      'worstFrameMs': double.parse(worst.toStringAsFixed(2)),
-      'effectiveFps': double.parse(
-        (1000.0 / (avgTotal > 0 ? avgTotal : 16.6))
-            .clamp(1.0, 120.0)
-            .toStringAsFixed(1),
-      ),
-      'diagnosis': ?diagnosis,
-      if (!_appVisible)
-        'note':
-            'App window is not visible, so new frames are not profiled. '
-            'Bring the app to the foreground to measure real frame times.',
+      'frameBudgetMs': round(budget),
+      'jankCount': jank,
+      'jankPercentage': (jank / count) * 100.0,
+      'uiOverruns': ui,
+      'rasterOverruns': raster,
+      'highLatencyCount': latency,
+      'avgFrameDurationMs': round(sumTotal / count),
+      'avgBuildDurationMs': round(sumBuild / count),
+      'avgRasterDurationMs': round(sumRaster / count),
+      'p50FrameMs': percentile(.50),
+      'p90FrameMs': percentile(.90),
+      'p99FrameMs': percentile(.99),
+      'worstFrameMs': round(totals.last),
+      if (jank > 0)
+        'diagnosis':
+            '$jank of $count frames exceeded a stage budget '
+            '(UI $ui, raster $raster). Check profile_action for the slow stages.'
+      else if (latency > 0)
+        'diagnosis':
+            '$latency high-latency frames. Neither stage exceeded its budget.',
+      if (notes.isNotEmpty) 'note': notes.join(' '),
     };
   }
 
   /// Clears recorded frame samples.
-  static void clear() {
-    _frameTimings.clear();
-  }
+  static void clear() => _frameTimings.clear();
+}
+
+class _Sample {
+  _Sample(FrameTiming t, this.budgetMs)
+    : buildMs = t.buildDuration.inMicroseconds / 1000,
+      rasterMs = t.rasterDuration.inMicroseconds / 1000,
+      totalMs = t.totalSpan.inMicroseconds / 1000;
+
+  final double budgetMs;
+  final double buildMs;
+  final double rasterMs;
+  final double totalMs;
 }

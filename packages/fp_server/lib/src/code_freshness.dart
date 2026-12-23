@@ -5,7 +5,69 @@ library;
 
 import 'dart:io';
 
+import 'package:vm_service/vm_service.dart';
+
 import 'reload_failure.dart';
+
+typedef AppSource = ({
+  String root,
+  String isolateId,
+  DateTime isolateStarted,
+  DateTime appStarted,
+});
+
+/// getIsolate includes the entire library list. Only the entry point and
+/// start times are needed here, and they last for the life of the isolate.
+/// A successful SDK snapshot proves that isolate is still running. Without
+/// that evidence (launch checks, zero-code), always query the VM.
+class FreshnessSource {
+  int? _generation;
+  AppSource? _source;
+
+  void reset() => _source = null;
+
+  Future<AppSource?> resolve(
+    VmService vm, {
+    required int generation,
+    String? respondingIsolate,
+  }) async {
+    if (respondingIsolate != null &&
+        _generation == generation &&
+        _source?.isolateId == respondingIsolate) {
+      return _source;
+    }
+    final info = await vm.getVM();
+    final vmStart = info.startTime;
+    if (vmStart == null) return null;
+    final isolates = info.isolates ?? const <IsolateRef>[];
+    // A worker isolate may have a different package root. Prefer the
+    // isolate that served the snapshot even if a worker is listed first.
+    final candidates = respondingIsolate == null
+        ? isolates
+        : isolates.where((ref) => ref.id == respondingIsolate);
+    for (final ref in candidates) {
+      final id = ref.id;
+      if (id == null) continue;
+      final isolate = await vm.getIsolate(id);
+      var uri = isolate.rootLib?.uri;
+      if (uri != null && uri.startsWith('package:')) {
+        uri = (await vm.lookupResolvedPackageUris(id, [uri])).uris?.firstOrNull;
+      }
+      if (uri == null || !uri.startsWith('file:')) continue;
+      final root = projectRootOfFile(Uri.parse(uri).toFilePath());
+      final start = isolate.startTime;
+      if (root == null || start == null) continue;
+      _generation = generation;
+      return _source = (
+        root: root,
+        isolateId: id,
+        isolateStarted: DateTime.fromMillisecondsSinceEpoch(start),
+        appStarted: DateTime.fromMillisecondsSinceEpoch(vmStart),
+      );
+    }
+    return null;
+  }
+}
 
 /// Files a hot reload or restart cannot load: a change means building the
 /// app again. Relative to the app folder.

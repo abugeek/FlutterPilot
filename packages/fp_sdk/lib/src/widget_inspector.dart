@@ -5,12 +5,15 @@ import 'form_inspector.dart';
 import 'hit_test_utils.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
+import 'primary_view.dart';
 
 extension on Element {
   /// On-screen children, minus FlutterPilot's own overlay (the AI tap badge).
   void visitScreenChildren(ElementVisitor visitor) =>
       debugVisitOnstageChildren((c) {
-        if (c.widget is! AiOverlayMarker) visitor(c);
+        if (c.widget is! AiOverlayMarker && !isSecondaryView(c.widget)) {
+          visitor(c);
+        }
       });
 }
 
@@ -185,10 +188,46 @@ class PilotWidgetInspector {
     ];
   }
 
+  static bool _semanticToggle(Widget widget) =>
+      widget is Semantics &&
+      (widget.properties.checked != null || widget.properties.toggled != null);
+
+  /// Resolve a row to its actual control, including custom painted toggles.
+  /// Prefer the inner control to its own Semantics wrapper. A row with two
+  /// separate toggles needs a more specific selector.
+  static Element? toggleUnder(Element element) {
+    Element? found;
+    var ambiguous = false;
+    void visit(Element e) {
+      if (ambiguous) return;
+      final widget = e.widget;
+      final type = baseTypeNameOf(widget);
+      if (!_toggleNames.contains(type) || type.endsWith('Slider')) {
+        final previous = found;
+        e.visitScreenChildren(visit);
+        if (found != previous || !_semanticToggle(widget)) return;
+      }
+      if (found != null) ambiguous = true;
+      found = e;
+    }
+
+    visit(element);
+    return ambiguous ? null : found;
+  }
+
   /// The state of a switch, checkbox or slider at [element] or, for an app
   /// widget wrapping one (a SwitchListTile), the first one inside it: a
   /// toggle changes nothing else a diff could see.
-  static Object? controlValue(Element element) => _controlValue(element);
+  static Object? controlValue(Element element) {
+    // Read a custom control's state at the control itself. Propagating
+    // Semantics into _controlValue also marks every nearby wrapper changed.
+    final widget = element.widget;
+    if (widget is Semantics && _semanticToggle(widget)) {
+      final props = widget.properties;
+      return props.mixed == true ? null : props.checked ?? props.toggled;
+    }
+    return _controlValue(element);
+  }
 
   static Object? _controlValue(Element element) {
     Object? valueOf(Widget w) => switch (w) {
@@ -229,7 +268,12 @@ class PilotWidgetInspector {
 
   /// With [partial] false, text only matches whole: a lazy list being
   /// searched for "Item 3" must not stop at "Item 399".
-  static Element? findElement(String query, {bool partial = true}) {
+  static Element? findElement(
+    String query, {
+    bool partial = true,
+    bool Function(Element)? accept,
+    bool unique = false,
+  }) {
     lastMatchPartial = false;
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
@@ -245,21 +289,35 @@ class PilotWidgetInspector {
           .where((p) => p.isNotEmpty)
           .toList();
       Element? currentScope = root;
-      for (final part in parts) {
+      for (final (index, part) in parts.indexed) {
         if (currentScope == null) return null;
-        currentScope = _findSingleElementUnder(currentScope, part, partial);
+        currentScope = _findSingleElementUnder(
+          currentScope,
+          part,
+          partial,
+          accept: index == parts.length - 1 ? accept : null,
+          unique: unique,
+        );
       }
       return currentScope;
     }
 
-    return _findSingleElementUnder(root, cleanQuery, partial);
+    return _findSingleElementUnder(
+      root,
+      cleanQuery,
+      partial,
+      accept: accept,
+      unique: unique,
+    );
   }
 
   static Element? _findSingleElementUnder(
     Element root,
     String query,
-    bool partial,
-  ) {
+    bool partial, {
+    bool Function(Element)? accept,
+    required bool unique,
+  }) {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
 
@@ -311,7 +369,13 @@ class PilotWidgetInspector {
 
       // Visible (hittable) elements win ties, so a widget on the route or
       // dialog underneath never beats the one the user actually sees.
+      // Filter matched candidates, never entire subtrees. A hidden duplicate
+      // must not mask a visible match elsewhere in the list.
+      bool? accepted;
+      bool allowed() =>
+          targetIndex != null || (accepted ??= accept?.call(element) ?? true);
       void consider(int priority) {
+        if (!allowed()) return;
         final effective = priority + (isHittable() ? 5 : 0);
         if (effective > bestPriority) {
           bestMatch = element;
@@ -334,16 +398,11 @@ class PilotWidgetInspector {
             (cleanKey != null && cleanKey == queryToSearch);
         final idMatches = id != null && id == queryToSearch;
 
-        if (keyMatches || idMatches) {
-          final priority = (keyMatches ? 100 : 98) + (isHittable() ? 5 : 0);
-          if (priority > bestPriority) {
-            bestMatch = element;
-            bestPriority = priority;
-            matches.add(element);
-            if (targetIndex == null && isHittable()) {
-              foundExact = true;
-              return;
-            }
+        if ((keyMatches || idMatches) && allowed()) {
+          consider(keyMatches ? 100 : 98);
+          if (!unique && targetIndex == null && isHittable()) {
+            foundExact = true;
+            return;
           }
         }
       }
@@ -352,7 +411,7 @@ class PilotWidgetInspector {
       // ElevatedButton['Sign In']): the exact value beats a substring even
       // when the substring match is the visible one (+5).
       if (typeTarget != null &&
-          (targetIndex != null || bestPriority < 96 + 5)) {
+          (targetIndex != null || unique || bestPriority < 96 + 5)) {
         if (_isMatchingType(typeName, typeTarget)) {
           if (valueTarget == null || valueTarget.isEmpty) {
             consider(90);
@@ -411,7 +470,7 @@ class PilotWidgetInspector {
       // By type name as well: an app built on the separate material_ui /
       // cupertino_ui packages has its own TextField class, which `is` from
       // flutter/material does not match.
-      if ((targetIndex != null || bestPriority < 75 + 5) &&
+      if ((targetIndex != null || unique || bestPriority < 75 + 5) &&
           (widget is TextField ||
               widget is CupertinoTextField ||
               typeName == 'TextField' ||
@@ -453,6 +512,7 @@ class PilotWidgetInspector {
           }
         } else if (partial &&
             widget is EditableText &&
+            !widget.obscureText &&
             (targetIndex != null || bestPriority < 60 + 5)) {
           if (widget.controller.text.toLowerCase().contains(
             queryToSearch.toLowerCase(),
@@ -478,12 +538,14 @@ class PilotWidgetInspector {
 
       // Its screen reader label: Checkbox(semanticLabel:) builds one, as
       // do Image and Semantics(label:) around a custom control.
-      if ((targetIndex != null || bestPriority < 57 + 5) &&
-          widget is Semantics) {
+      // An exact checkbox label beats a tappable enclosing card, whose
+      // descendant text also contains the checkbox label.
+      if (widget is Semantics &&
+          (targetIndex != null || bestPriority < 86 + 5)) {
         final label = widget.properties.label?.toLowerCase();
         final q = queryToSearch.toLowerCase();
         if (label == q) {
-          consider(57);
+          consider(_semanticToggle(widget) ? 86 : 57);
         } else if (partial &&
             (targetIndex != null || bestPriority < 50 + 5) &&
             (label?.contains(q) ?? false)) {
@@ -507,7 +569,8 @@ class PilotWidgetInspector {
 
     if (targetIndex != null) {
       if (targetIndex >= 0 && targetIndex < matches.length) {
-        return matches[targetIndex];
+        final selected = matches[targetIndex];
+        return accept == null || accept(selected) ? selected : null;
       }
       return null;
     }
@@ -522,6 +585,11 @@ class PilotWidgetInspector {
         ? bestPriority - 5
         : bestPriority;
     lastAmbiguity = null;
+    if (unique && bestElements.toSet().length > 1) {
+      lastAmbiguity =
+          '"$cleanQuery" matches multiple widgets. Use a unique key.';
+      return null;
+    }
     final substringOnly = raw == 90 || raw == 69 || raw == 60 || raw == 50;
     final bestTexts = substringOnly
         ? {for (final e in bestElements) _labelOf(e)}
@@ -625,6 +693,36 @@ class PilotWidgetInspector {
     } catch (_) {
       return const [];
     }
+  }
+
+  /// Text assertions include field values (also used by SelectableText).
+  /// Keep them separate from action selectors and never match a secret.
+  static bool hasVisibleText(
+    String expected, {
+    required bool exact,
+    bool Function(Element) accept = HitTestUtils.isElementVisible,
+  }) {
+    var found = false;
+    void visit(Element element) {
+      if (found) return;
+      final text = switch (element.widget) {
+        Text(:final data) => data,
+        RichText(:final text) => text.toPlainText(),
+        EditableText(:final controller, obscureText: false) => controller.text,
+        _ => null,
+      };
+      if (text != null &&
+          (exact ? text == expected : text.contains(expected)) &&
+          accept(element)) {
+        found = true;
+        return;
+      }
+      element.visitScreenChildren(visit);
+    }
+
+    final root = WidgetsBinding.instance.rootElement;
+    if (root != null) visit(root);
+    return found;
   }
 
   /// The on-stage text inputs at or under [element]. One means [element]
@@ -1512,6 +1610,30 @@ class PilotWidgetInspector {
     } catch (_) {
       return null;
     }
+  }
+
+  /// A control or one of its labels. Enabled state is checked separately.
+  static bool isActionTarget(Element element) {
+    bool handles(Element e) {
+      final w = e.widget;
+      if (w is ListTile) return w.onTap != null || w.onLongPress != null;
+      return _isNamedControl(e) ||
+          w is EditableText ||
+          w is TextField ||
+          w is TextFormField ||
+          w is CupertinoTextField ||
+          (w is GestureDetector && !_isDragOnly(w)) ||
+          (w is InkResponse && w.onTap != null) ||
+          (w is Semantics && w.properties.onTap != null);
+    }
+
+    if (handles(element)) return true;
+    var found = false;
+    element.visitAncestorElements((ancestor) {
+      found = handles(ancestor);
+      return !found && ancestor.widget is! Navigator;
+    });
+    return found;
   }
 
   /// Widgets that actually receive taps/text/drags.

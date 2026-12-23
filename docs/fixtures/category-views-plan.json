@@ -1,0 +1,120 @@
+{
+  "id": "category-views",
+  "focus": "lib/pages/initial_page.dart",
+  "brief": "Give ConverterNOW users a readable list alternative to the initial category grid. Edit only lib/pages/initial_page.dart. Preserve the InitialPage class and superclass for hot reload. Keep the branded header and existing grid as default. Add a discoverable, accessible 48dp button keyed category.layout in the header. Each tap switches between list and grid in place, with a tooltip naming the destination view. In list mode show compact tappable rows, replacing PropertyGridTile widgets. Use each category's icon and localized footer. Keep original keys (gridtile-0, gridtile-1, etc.), order and navigation callbacks on the corresponding rows. Put ValueKey('category.first') directly on the first row's name Text. Preserve the existing theme and allow long names to wrap at double text size on a 360x752 Android phone. No persistence or unrelated changes.",
+  "visual": {
+    "checkpoints": {
+      "Switch to list": "category.first",
+      "Return to grid": "gridtile-0",
+      "Reopen list": {
+        "anchor": "category.first",
+        "states": [
+          "largeText"
+        ]
+      }
+    },
+    "preview": true,
+    "learn": "off",
+    "failOn": [
+      "textHeight"
+    ]
+  },
+  "cases": [
+    {
+      "name": "Switch to list",
+      "steps": [
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-0",
+            "visibility": "visible"
+          }
+        },
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "category.layout"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "type": "PropertyGridTile",
+            "count": 0
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "category.first",
+            "text": "Length"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-1",
+            "visibility": "visible"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Return to grid",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "category.layout"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "type": "PropertyGridTile",
+            "count": 8
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-0",
+            "visibility": "visible"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-1",
+            "visibility": "visible"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reopen list",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "category.layout"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "category.first",
+            "text": "Length"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-1",
+            "visibility": "visible"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -6,20 +6,30 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 // ignore: deprecated_member_use
-import 'package:flutter/cupertino.dart' show CupertinoButton;
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoButton,
+        CupertinoCheckbox,
+        CupertinoSlider,
+        CupertinoSwitch,
+        CupertinoTextField;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart'
     show
         BackButton,
         ButtonStyleButton,
         Checkbox,
+        CheckboxListTile,
         CloseButton,
         DrawerButton,
         EndDrawerButton,
         IconButton,
+        ListTile,
+        RangeSlider,
         RefreshIndicatorState,
         Slider,
         Switch,
+        SwitchListTile,
         TextField,
         TextFormField;
 import 'package:flutter/rendering.dart';
@@ -35,6 +45,7 @@ import 'src/app_nap_stub.dart'
 import 'src/accessibility_auditor.dart';
 import 'src/ai_overlay_manager.dart';
 import 'src/app_settings_override.dart';
+import 'src/review_condition.dart';
 import 'src/error_inspector.dart';
 import 'src/interaction_manager.dart';
 import 'src/navigation_tracker.dart';
@@ -44,10 +55,12 @@ import 'src/redaction.dart';
 import 'src/restart_store.dart';
 import 'src/ring_buffer.dart';
 import 'src/frame_budget_profiler.dart';
+import 'src/grid_capacity.dart';
 import 'src/hit_test_utils.dart';
 import 'src/keyboard_simulator.dart';
 import 'src/layout_explorer.dart';
 import 'src/screen_capture.dart';
+import 'src/primary_view.dart';
 import 'src/scroll_jump.dart';
 import 'src/scroll_simulator.dart';
 import 'src/set_of_mark.dart';
@@ -92,6 +105,32 @@ part 'src/extensions/navigation_extensions.dart';
 part 'src/extensions/state_extensions.dart';
 part 'src/extensions/diagnostics_extensions.dart';
 part 'src/extensions/recording_extensions.dart';
+
+/// Per-request, mutually exclusive stage durations. No selectors, field values
+/// or screen content, and no watch or timing map unless requested.
+class _ActionTrace {
+  static _ActionTrace? start(Map<String, String> p, String first) =>
+      p['trace'] == 'true' ? _ActionTrace(first) : null;
+  _ActionTrace(this._stage);
+  final _clock = Stopwatch()..start();
+  final _durations = <String, int>{};
+  String? _stage;
+  int _last = 0;
+
+  void stage(String? next) {
+    final now = _clock.elapsedMicroseconds;
+    if (_stage case final key?) {
+      _durations[key] = (_durations[key] ?? 0) + now - _last;
+    }
+    _last = now;
+    _stage = next;
+  }
+
+  Map<String, int> finish() {
+    stage(null);
+    return _durations;
+  }
+}
 
 /// Shadows `dart:developer`'s registerExtension for every ext.flutterpilot.*
 /// handler in this library: each call first makes sure the screen is fresh.
@@ -232,7 +271,7 @@ class FlutterPilot {
   /// The contract with the FlutterPilot server, as a number both carry (see
   /// the server's sdk_protocol.dart): raised together whenever the server
   /// starts relying on something new here.
-  static const protocol = 2;
+  static const protocol = 4;
 
   /// Set by the app to describe work in progress that should survive (or not)
   /// navigation: `() => 'cart: 3 items, customer Acme'`, null when there is
@@ -320,8 +359,7 @@ class FlutterPilot {
   static List<Map<String, dynamic>> get consoleBuffer =>
       List.unmodifiable(_consoleBuffer.toList());
 
-  /// Returns a comprehensive, consolidated snapshot of the running application
-  /// in sub-millisecond execution time.
+  /// Returns a consolidated snapshot of the running application.
   ///
   /// Combines:
   /// - Current route and navigation stack depth
@@ -365,7 +403,7 @@ class FlutterPilot {
     final logs = _consoleBuffer.toList();
     final recentLogs = logs.length > 15 ? logs.sublist(logs.length - 15) : logs;
 
-    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    final view = primaryView;
     final physicalSize = view?.physicalSize ?? ui.Size.zero;
     final devicePixelRatio = view?.devicePixelRatio ?? 1.0;
     final logicalWidth = physicalSize.width / devicePixelRatio;
@@ -383,6 +421,9 @@ class FlutterPilot {
         'stackDepth': navStack.length,
         'history': navStack.whereType<String>().toList(),
       },
+      if (AppSettingsOverride.instance.windowSize case final size?)
+        'viewportOverride': {'width': size.width, 'height': size.height},
+      'keyboard': ?SoftKeyboard.geometry,
       'viewport': {
         'width': logicalWidth.round(),
         'height': logicalHeight.round(),
@@ -396,7 +437,6 @@ class FlutterPilot {
       'focusedElement': focusedInfo,
       'performance': {
         'fps': _lastFps,
-        'effectiveFps': frameProfile['effectiveFps'] ?? _lastFps,
         'frameCount': _frameCount,
         'jankPercentage': jankPct,
         'jankSampleCount': frameProfile['sampleCount'] ?? 0,
@@ -404,12 +444,16 @@ class FlutterPilot {
         if (frameProfile['diagnosis'] != null)
           'diagnosis': frameProfile['diagnosis'],
       },
-      'recentErrors': recentErrors.take(5).toList(),
+      'recentErrors': recentErrors.length > 5
+          ? recentErrors.sublist(recentErrors.length - 5)
+          : recentErrors,
       'errorCount': ErrorInspector.capturedCount,
       'lastError': ?recentErrors.lastOrNull?['exception'],
       'health': () {
         try {
-          final h = UiHealthAuditor.audit();
+          final h = UiHealthAuditor.audit(
+            interactiveElements: interactiveElements,
+          );
           return {
             'isHealthy': h['isHealthy'] ?? true,
             'overflowCount': h['overflowCount'] ?? 0,
@@ -471,15 +515,12 @@ class FlutterPilot {
       );
     }
     final interactive = PilotWidgetInspector.getInteractiveElements();
-    final errors = ErrorInspector.errors.length;
-    final newErrors = errors >= _errorsReported
-        ? errors - _errorsReported
-        : errors;
-    _errorsReported = errors;
+    final newErrors = ErrorInspector.countSince(_errorsReported);
+    _errorsReported = ErrorInspector.capturedCount;
 
     final health = () {
       try {
-        return UiHealthAuditor.audit();
+        return UiHealthAuditor.audit(interactiveElements: interactive);
       } catch (_) {
         return null;
       }
@@ -493,6 +534,7 @@ class FlutterPilot {
       if (previousRoute != null) 'routeChanged': previousRoute != currentRoute,
       'previousRoute': previousRoute,
       'focusedElement': focusedKey,
+      'keyboard': ?SoftKeyboard.geometry,
       'interactiveElementsCount': interactive.length,
       // 25, not 10: with 10, agents called get_interactive_elements after
       // 233 of 1794 taps (field-test log) to see the rest of a busy screen. The
@@ -563,6 +605,13 @@ class FlutterPilot {
   /// when the screen was still moving at [timeout].
   static final _loopingText = Expando<bool>();
 
+  static double? _lastKeyboardTop;
+  static final _keyboardChange = Stopwatch();
+
+  static bool get _keyboardStable =>
+      SoftKeyboard.topY == _lastKeyboardTop &&
+      (!_keyboardChange.isRunning || _keyboardChange.elapsedMilliseconds >= 64);
+
   static Future<bool> _waitForScreenSettled({
     Duration timeout = const Duration(seconds: 2),
     bool quickSettle = false,
@@ -576,8 +625,20 @@ class FlutterPilot {
     final deadline = DateTime.now().add(effectiveTimeout);
     final tracker = SettleTracker(looping: _loopingText);
     while (DateTime.now().isBefore(deadline)) {
-      final routesSettled = _routesSettled();
-      if (!routesSettled) {
+      // A keyboard can animate across stationary labels. Require stable
+      // system insets too before advertising the resulting tap targets.
+      final top = SoftKeyboard.topY;
+      if (top != _lastKeyboardTop) {
+        _lastKeyboardTop = top;
+        _keyboardChange
+          ..reset()
+          ..start();
+      }
+      // Two Flutter frames can see the same intermediate Android inset.
+      // Charge the extra settling time only after the inset actually changes.
+      if ((_keyboardChange.isRunning &&
+              _keyboardChange.elapsedMilliseconds < 64) ||
+          !_routesSettled()) {
         tracker.reset();
       } else if (tracker.add(
         debugTextPositions(),
@@ -628,6 +689,33 @@ class FlutterPilot {
     return out;
   }
 
+  @visibleForTesting
+  static bool debugRoutesSettled() => _routesSettled();
+
+  // A tab can replace its subtree instantly, then spend several frames
+  // completely transparent (e.g. a fade-through interval). Stationary text
+  // alone would report a settled screen with no visible controls. Only
+  // wait for an incoming, screen-sized fade, never a spinner or idle opacity.
+  static bool _enteringPane(Element element, FadeTransition fade) {
+    if (fade.opacity.status != AnimationStatus.forward ||
+        fade.opacity.value >= 0.5) {
+      return false;
+    }
+    final box = element.renderObject;
+    final view = primaryView;
+    if (view == null || box is! RenderBox || !box.attached || !box.hasSize) {
+      return false;
+    }
+    final size = view.physicalSize / view.devicePixelRatio;
+    final rect = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    ).intersect(Offset.zero & size);
+    return rect.isFinite &&
+        !rect.isEmpty &&
+        rect.width * rect.height >= size.width * size.height * 0.25;
+  }
+
   static bool _routesSettled() {
     final root = WidgetsBinding.instance.rootElement;
     if (root == null) return true;
@@ -637,9 +725,15 @@ class FlutterPilot {
             a.status == AnimationStatus.reverse);
     var settled = true;
     void visit(Element e) {
-      if (!settled) return;
+      if (!settled || isSecondaryView(e.widget)) return;
+      if (e.widget case final FadeTransition fade) {
+        if (_enteringPane(e, fade)) {
+          settled = false;
+          return;
+        }
+      }
       // Every route builds a private _ModalScope whose public `route` field
-      // is the ModalRoute; only route transitions matter, not app animations.
+      // is the ModalRoute. Do not wait for arbitrary animations.
       if (typeNameOf(e.widget).startsWith('_ModalScope<')) {
         final route = (e.widget as dynamic).route;
         if (route is ModalRoute &&
@@ -765,6 +859,8 @@ class FlutterPilot {
   /// Call this during teardown or hot-restart cleanup to prevent
   /// stale frame callbacks from accumulating.
   static void dispose() {
+    TestRecorder.dispose();
+    FrameBudgetProfiler.clear();
     _fpsCounterRunning = false;
     _frameCount = 0;
     _lastFps = 0;
@@ -911,18 +1007,20 @@ class FlutterPilot {
     Element element,
     String key, {
     required bool shouldBeEnabled,
+    required Map<String, String> parameters,
   }) {
     final props = <String, dynamic>{};
     _extractWidgetProps(element, props);
     final isEnabled = props['isEnabled'] as bool? ?? true;
     if (isEnabled != shouldBeEnabled) {
-      return ServiceExtensionResponse.error(
-        ServiceExtensionResponse.extensionError,
+      return _WidgetExtensions._failedCheck(
+        parameters,
         json.encode({
           'error':
               'Widget "$key" is ${isEnabled ? 'enabled' : 'disabled'}, '
               'expected ${shouldBeEnabled ? 'enabled' : 'disabled'}.',
         }),
+        'enabledMismatch',
       );
     }
     TestRecorder.add(
@@ -1129,7 +1227,12 @@ class FlutterPilot {
   }
 
   static Future<({Uint8List bytes, List<Map<String, dynamic>> marks})?>
-  _captureScreenshotData({double scale = 1.0, bool labeled = false}) async {
+  _captureScreenshotData({
+    double scale = 1.0,
+    bool labeled = false,
+    _ActionTrace? trace,
+  }) async {
+    trace?.stage('capture');
     try {
       final basePixelRatio =
           WidgetsBinding
@@ -1156,6 +1259,7 @@ class FlutterPilot {
         marks = List.of(SetOfMark.activeMarks);
       }
       if (image != null) {
+        trace?.stage('encode');
         final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
         image.dispose();
         final bytes = byteData?.buffer.asUint8List();

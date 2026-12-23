@@ -34,6 +34,28 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Set up FlutterPilot in an app | `fp init` |
 | Connect an AI coding agent | `fp mcp install` |
 | Check the app and MCP setup | `fp doctor` |
+| Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
+| Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
+| Compare alternative layouts on a real settings page | [Check row widths, margins and decoration](docs/feature-workflow.md#compare-rows-across-a-screen) · [ConverterNOW results](docs/feature-pilot-results.md#comparing-appearance-settings-in-converternow) |
+| Check a new screen’s headings, text alignment and section spacing | [Section checks](docs/feature-workflow.md#check-heading-and-paragraph-groups) · [Android trial](docs/feature-pilot-results.md#grouping-on-new-guide-screens) |
+| Find spare grid space, misaligned icons and weak list headings | [Visual checks](docs/feature-workflow.md#check-grid-spacing-and-alignment) and [Android results](docs/android-field-trials.md#choosing-between-grid-repairs) |
+| Match a new feature to nearby screens before editing | [Find local components and style examples](docs/feature-workflow.md#find-local-design-examples) · [Held-out views and Android measurements](docs/feature-pilot-results.md#learning-from-nearby-screens) |
+| Reuse measured project styles across screens and agent sessions | [Save and recall design references](docs/feature-workflow.md#reuse-design-references-across-sessions) |
+| Build and verify a feature with a local agent team | [Feature plans, design checks and bounded repairs](docs/feature-workflow.md) |
+| Check a proposed edit before touching the app | [Check syntax and constraints](docs/feature-workflow.md#check-a-proposal-before-writing), [predict overflow and check design values](docs/feature-workflow.md#predict-layout-before-writing) · [Android results](docs/feature-pilot-results.md#predicting-overflow-in-notive) |
+| Find out why a widget check failed before spending a repair call | [Keyboard, loading and assertion evidence](docs/feature-workflow.md#diagnose-a-failed-assertion) and [Android measurements](docs/feature-pilot-results.md#diagnosing-assertion-failures-on-android) |
+| Restore an accidental style change without a second builder call | [Opt-in style correction](docs/feature-workflow.md#restore-a-measured-style-regression) and [Android results](docs/feature-pilot-results.md#correcting-a-measured-style-regression) |
+| Recheck a screen that kept its old state after hot reload | [Opt in to a single reopen](docs/feature-workflow.md#recheck-an-open-screen) and [Notive on Android](docs/feature-pilot-results.md#rechecking-a-mounted-notive-dialog) |
+| Measure first-pass results, repairs and model tokens | [Agent usage](docs/feature-workflow.md#measure-agent-usage) and [two Android trials](docs/feature-pilot-results.md#live-agent-trials-on-android) |
+| Choose a UI repair that passes on every target device | [Compare repairs across devices](docs/feature-workflow.md#compare-repairs-across-devices) and [Android trial](docs/android-field-trials.md#joint-repair-comparison) |
+| Catch layout failures before leaving each screen in a flow | [Feature checkpoints](docs/feature-workflow.md#review-each-screen-in-a-flow) and [public app results](docs/feature-pilot-results.md#checkpoints-across-a-feature) |
+| Review card use, list typography and the number of grid items in view | [List rows](docs/feature-workflow.md#review-repeated-list-rows) and [grid capacity](docs/feature-workflow.md#keep-grid-items-in-view) |
+| Check alignment, spacing, type and colors in repeated label/value rows | [Summary rows](docs/feature-workflow.md#check-repeated-labels-and-values) |
+| Check layout risks and reuse project styles before coding | [Prepare the first edit](docs/feature-workflow.md#prepare-the-first-edit) with `fp feature brief plan.json --json` |
+| Check the page behind a sheet at 2× and reduce builder input | [Opening screen checks](docs/feature-workflow.md#check-the-page-behind-a-sheet) and [source excerpts](tool/feature_team/README.md#limit-the-first-prompt-to-selected-lines) |
+| Catch actions hidden by a keyboard or larger text | [Review multiple layouts in one feature run](docs/feature-workflow.md#check-the-keyboard-and-large-text) |
+| Measure agent success across three public apps | [Reproducible benchmark](tool/feature_bench/README.md) |
+| Check repeated field edits or difficult states | [Verified plans](docs/fixtures/conversions-plan.json) and [fixtures](docs/fixtures/README.md) |
 | Inspect UI without changing the app | Connect the server without `fp_sdk`; only inspection tools are available |
 | Add integrations manually | Add `fp_sdk` and only the plugins your app uses |
 
@@ -60,6 +82,38 @@ parameters, and behavior. The [agent guide](skills/flutterpilot/SKILL.md)
 describes reliable workflows for using them.
 
 Current tool inventory: 67 tools; each app receives only the tools it supports.
+
+### Build and review a feature
+
+Request the `build_feature` MCP prompt with your feature and acceptance criteria.
+Clients without prompt support can follow the [same workflow](docs/feature-review.md).
+Use a matching server and debug SDK from this checkout for design checks.
+
+1. Inspect a reference screen with
+   `audit_screen_health(designQuality: true, preview: true)` before editing.
+2. Call `hot_reload(review: true)` after edits. Add `review: true` to
+   `execute_action_chain` to see the final screen, findings and frame timings
+   alongside the step results.
+3. Check approved project values with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+   On desktop, pass `viewports: ["320x640","phone","tablet","desktop"]`
+   and `preview: true` to see four layouts in one response.
+
+Review screenshots contain visible app data. Use safe test accounts. A passed
+action and a complete review have separate verdicts. Read the findings too.
+
+### Keep inspection responses short
+
+Use `assert_widget` to check a known target. To discover controls, try
+`get_interactive_elements(compact: true)`. It keeps labels, keys, state and
+validation messages, leaving out source paths and bounds. Filter with
+`types: ["ListTile"]` or `query: "Settings"` before repeated rows are grouped.
+Use `collapse: false` to see every match.
+
+Repeat the same request with `diff: true` to get just `unchanged` and the
+match count when the controls are identical. FlutterPilot checks the live
+app on every request. Omit `diff` to retrieve the list again.
+See the [runtime benchmarks](docs/performance.md) for measured costs and
+instructions to repeat them on your own screen.
 
 ## Packages
 

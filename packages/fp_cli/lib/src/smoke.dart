@@ -179,10 +179,11 @@ String routeFileName(String route) {
 
 /// A tool call's answer.
 class McpAnswer {
-  McpAnswer(this.isError, this.text, this.images);
+  McpAnswer(this.isError, this.text, this.images, [this.structured]);
   final bool isError;
   final String text;
   final List<List<int>> images;
+  final Map<String, dynamic>? structured;
 }
 
 /// A FlutterPilot server child process spoken to over MCP stdio.
@@ -192,12 +193,26 @@ class McpSession {
   StreamSubscription<String>? _stderr;
   final _pending = <int, Completer<Map>>{};
   var _id = 0;
+  final _disconnected = Completer<void>();
+  Future<void> get disconnected => _disconnected.future;
+
+  void _lost() {
+    if (_disconnected.isCompleted) return;
+    _disconnected.complete();
+    for (final reply in _pending.values) {
+      reply.complete({
+        'error': {'message': 'Server exited. Check the app before retrying.'},
+      });
+    }
+    _pending.clear();
+  }
 
   static Future<McpSession> start(
     String executable,
     List<String> args, {
     String? workingDirectory,
     IOSink? log,
+    String clientName = 'flutterpilot-smoke',
   }) async {
     final process = await Process.start(
       executable,
@@ -205,15 +220,21 @@ class McpSession {
       workingDirectory: workingDirectory,
     );
     final s = McpSession._(process);
+    process.exitCode.then((_) => s._lost());
+    process.stdin.done.catchError((_) => s._lost());
     process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
-        .listen((line) {
-          try {
-            final m = jsonDecode(line) as Map;
-            s._pending.remove(m['id'])?.complete(m);
-          } catch (_) {}
-        });
+        .listen(
+          (line) {
+            try {
+              final m = jsonDecode(line) as Map;
+              s._pending.remove(m['id'])?.complete(m);
+            } catch (_) {}
+          },
+          onError: (_) => s._lost(),
+          onDone: s._lost,
+        );
     s._stderr = process.stderr.transform(utf8.decoder).listen((t) {
       try {
         log?.write(t);
@@ -221,33 +242,70 @@ class McpSession {
         // The log was closed: the session is over.
       }
     });
-    await s._rpc('initialize', {
-      'protocolVersion': '2024-11-05',
+    final init = await s._rpc('initialize', {
+      'protocolVersion': '2025-11-25',
       'capabilities': <String, Object?>{},
-      'clientInfo': {'name': 'flutterpilot-smoke', 'version': '1'},
+      'clientInfo': {'name': clientName, 'version': '1'},
     }, const Duration(seconds: 120));
+    if (init['result'] is! Map || s._disconnected.isCompleted) {
+      await s.close();
+      throw StateError('Could not initialize FlutterPilot.');
+    }
     process.stdin.writeln(
       jsonEncode({'jsonrpc': '2.0', 'method': 'notifications/initialized'}),
     );
     return s;
   }
 
-  Future<Map> _rpc(String method, Map params, Duration timeout) {
-    final c = _pending[++_id] = Completer<Map>();
-    _process.stdin.writeln(
-      jsonEncode({
-        'jsonrpc': '2.0',
-        'id': _id,
-        'method': method,
-        'params': params,
-      }),
-    );
-    return c.future.timeout(
-      timeout,
-      onTimeout: () => {
-        'error': {'message': 'no answer to $method in ${timeout.inSeconds} s'},
-      },
-    );
+  Future<Map> _rpc(String method, Map params, Duration timeout) async {
+    if (_disconnected.isCompleted) {
+      return {
+        'error': {'message': 'The server is unavailable. Request not sent.'},
+      };
+    }
+    final id = ++_id;
+    final c = _pending[id] = Completer<Map>();
+    try {
+      _process.stdin.writeln(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': id,
+          'method': method,
+          'params': params,
+        }),
+      );
+      return await c.future.timeout(
+        timeout,
+        onTimeout: () {
+          _process.stdin.writeln(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'notifications/cancelled',
+              'params': {'requestId': id, 'reason': 'client deadline'},
+            }),
+          );
+          return {
+            'error': {
+              'message':
+                  'No answer to $method in ${timeout.inSeconds} s. Check the app before retrying.',
+            },
+          };
+        },
+      );
+    } finally {
+      _pending.remove(id);
+    }
+  }
+
+  /// FlutterPilot serves the active catalog in one response.
+  Future<Set<String>> tools() async {
+    final reply = await _rpc('tools/list', {}, const Duration(seconds: 30));
+    final tools = reply['result']?['tools'];
+    if (tools is! List) return {};
+    return {
+      for (final tool in tools.whereType<Map>())
+        if (tool['name'] is String) tool['name'] as String,
+    };
   }
 
   Future<McpAnswer> call(
@@ -272,15 +330,23 @@ class McpSession {
         text.writeln(c['text']);
       }
     }
-    return McpAnswer(result['isError'] == true, text.toString().trim(), images);
+    return McpAnswer(
+      result['isError'] == true,
+      text.toString().trim(),
+      images,
+      result['structuredContent'] as Map<String, dynamic>?,
+    );
   }
 
   Future<void> close() async {
-    await _stderr?.cancel();
     try {
       await _process.stdin.close();
-    } catch (_) {}
-    _process.kill();
+      await _process.exitCode.timeout(const Duration(seconds: 5));
+    } catch (_) {
+      _process.kill();
+    }
+    await _stderr?.cancel();
+    _lost();
   }
 }
 

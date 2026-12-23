@@ -1,7 +1,7 @@
-FlutterPilot inspects and drives a running Flutter app (flutter run, debug or profile build).
-- No app running: launch_app. Start with get_app_summary: route, what can be tapped (labels and keys), errors, logs. Only tools that work for the connected app are listed; without fp_sdk in the app it can be inspected but not driven, and the summary says so.
+FlutterPilot drives a running Flutter app in debug or profile mode.
+- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed. Without fp_sdk, inspection only.
 - <!-- include: finding-widgets -->
-- Actions (tap_widget, enter_text, press_key, fill_form, ...) report what they changed: route, widget diff, what is tappable now, new errors. Read that before taking a screenshot or reading the tree again.
 - <!-- include: batching -->
-- Check an outcome with assert_widget or wait_for (milliseconds, no sleeping) and layout with audit_screen_health.
-- After editing Dart code: hot_reload, then get_errors. hot_reload(restart: true) loads every changed Dart file and runs main() again: use it after a git checkout or for a stuck app. Keep the app running; launch_app(relaunch: true) rebuilds it (minutes): only for pubspec.yaml, assets or native code changes.
+- Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.
+- For UI work, match the brief and app theme. Inspect a related screen with audit_screen_health(designQuality: true, preview: true). Use hot_reload(review: true) or execute_action_chain(steps: [...], review: true) for visual feedback. Check hierarchy, spacing and usability at narrow widths and large type. Fix and retest before handoff.
+- Keep the app running. After Dart edits use hot_reload, then check errors. hot_reload(restart: true) resets state and reruns main(). Use launch_app(relaunch: true) for pubspec.yaml, assets or native changes.

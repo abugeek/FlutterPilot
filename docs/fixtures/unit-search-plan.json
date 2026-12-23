@@ -1,0 +1,111 @@
+{
+  "id": "unit-search",
+  "focus": "lib/pages/search_page.dart",
+  "brief": "Improve ConverterNOW's open unit search on a 360dp Android phone. Match names ignoring case and surrounding spaces. Show the original grid for a blank query. Keep matching suggestions tappable after the keyboard search action, with ValueKey('units.submitted') on the results view only in submitted mode. Replace a blank no-match list with a compact empty state for typing and submission, including a reset button keyed units.reset using the existing localized clearAll text. Reset clears the query, returns to live suggestions and restores the category grid. Preserve unit selection, back and the toolbar clear action. Use the existing theme, accessible targets and layouts that work with the keyboard open and double text size. Only edit lib/pages/search_page.dart.",
+  "visual": {
+    "preview": true,
+    "learn": "off",
+    "failOn": [
+      "textHeight"
+    ],
+    "checkpoints": {
+      "No match": {
+        "anchor": "units.reset",
+        "states": [
+          "largeText"
+        ]
+      },
+      "Restore grid": "gridtile-0",
+      "Keyboard search": "units.submitted"
+    }
+  },
+  "cases": [
+    {
+      "name": "No match",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "Search",
+            "text": "zzunlisted"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "units.reset",
+            "visibility": "actionable"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Restore grid",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "units.reset"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-0",
+            "visibility": "visible"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Trim query",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "Search",
+            "text": "  kiLOmeTers  "
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Kilometers",
+            "exact": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "Keyboard search",
+      "steps": [
+        {
+          "tool": "press_key",
+          "arguments": {
+            "key": "enter"
+          }
+        },
+        {
+          "tool": "wait_for",
+          "arguments": {
+            "key": "units.submitted"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "text": "Kilometers",
+            "exact": true
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "units.submitted",
+            "visibility": "visible"
+          }
+        }
+      ]
+    }
+  ]
+}

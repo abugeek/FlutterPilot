@@ -4,7 +4,7 @@ import 'package:mcp_dart/mcp_dart.dart'
 import 'package:test/test.dart';
 
 /// Task 17: curated workflow prompts. `prompts/list` must advertise the guide
-/// and the four workflows with titles and descriptions, and `prompts/get` must
+/// and the workflows with titles and descriptions, and `prompts/get` must
 /// return one actionable user message for each — with an error for an unknown
 /// name.
 void main() {
@@ -15,6 +15,7 @@ void main() {
       (result.messages.single.content as TextContent).text;
 
   const workflowNames = [
+    'build_feature',
     'debug_layout_overflow',
     'diagnose_exception',
     'create_integration_test',
@@ -43,6 +44,7 @@ void main() {
     test('the workflows declare their optional argument', () {
       final byName = {for (final p in server.promptListJson()) p['name']: p};
       const expected = {
+        'build_feature': 'feature',
         'debug_layout_overflow': 'widgetKey',
         'diagnose_exception': 'errorIndex',
         'create_integration_test': 'name',
@@ -73,6 +75,7 @@ void main() {
 
     test('each workflow returns actionable steps naming its tool', () {
       const primaryTool = {
+        'build_feature': 'get_app_summary',
         'debug_layout_overflow': 'inspect_widget',
         'diagnose_exception': 'get_errors',
         'create_integration_test': 'generate_test',
@@ -98,6 +101,23 @@ void main() {
         args: {'widgetKey': 'TotalRow'},
       );
       expect(textOf(result), contains('TotalRow'));
+    });
+
+    test('build_feature requires evidence beyond a clean reload', () {
+      final result = textOf(
+        server.getPromptForTest('build_feature', args: {'feature': 'Cart'}),
+      );
+      for (final phrase in [
+        'Cart',
+        'review: true',
+        'designSpec',
+        'failure path',
+        'assert_widget',
+        'profile_action',
+        'partial sweeps',
+      ]) {
+        expect(result, contains(phrase));
+      }
     });
 
     test('an unknown prompt is a methodNotFound error', () {

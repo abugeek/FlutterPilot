@@ -1,0 +1,94 @@
+{
+  "id": "notive-live",
+  "focus": "lib/widgets/dialogs/create_folder_dialog.dart",
+  "brief": "Improve the open create-folder dialog in Notive for a phone. Edit lib/widgets/dialogs/create_folder_dialog.dart and only the _buildEmptyState method of lib/widgets/common/word_style_editor.dart if needed to fix a background overflow. Put ValueKey('folder.name') on the existing name TextField and ValueKey('folder.commit') on the existing create/update button. Disable that button live for empty or whitespace-only names. Enable it for a real name and preserve save, cancel, editing and color/emoji selection behavior. Add an accessible 48dp clear button with key folder.clear when text is nonempty. Keep the dialog compact, adaptive and scrollable with keyboard open and at 2x text on a 411x923 Android phone. Fix existing dialog accessibility issues including 23dp emoji tiles and small swatches (use at least 48x48 touch areas and accessible labels) and poor text contrast. Keep current state class, theme and callbacks intact. Do not change unrelated features.",
+  "visual": {
+    "checkpoints": {
+      "Reject whitespace": "folder.name",
+      "Enable valid name": "folder.name",
+      "Clear and disable": {
+        "anchor": "folder.name",
+        "states": [
+          "largeText"
+        ]
+      }
+    },
+    "preview": true,
+    "learn": "off",
+    "failOn": [
+      "textHeight"
+    ]
+  },
+  "cases": [
+    {
+      "name": "Reject whitespace",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "folder.name",
+            "text": "   "
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "folder.commit",
+            "enabled": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "Enable valid name",
+      "steps": [
+        {
+          "tool": "enter_text",
+          "arguments": {
+            "key": "folder.name",
+            "text": "Weekend"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "folder.name",
+            "text": "Weekend"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "folder.commit",
+            "enabled": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "Clear and disable",
+      "steps": [
+        {
+          "tool": "tap_widget",
+          "arguments": {
+            "key": "folder.clear"
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "folder.name",
+            "text": ""
+          }
+        },
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "folder.commit",
+            "enabled": false
+          }
+        }
+      ]
+    }
+  ]
+}

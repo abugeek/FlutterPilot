@@ -29,7 +29,8 @@ tools that always work beat many tools that sometimes work.
   context menu, Enter-to-search. Launch it with
   `flutter run -d macos --vmservice-out-file=.dart_tool/flutterpilot_vm_uri`.
 - e2e passes on macOS, iOS simulator, Android emulator and web (Chrome);
-  all four run in CI. Field tests (real apps) so far on macOS only.
+  all four run in CI. See the [Windows public app trials](docs/public-app-trials.md)
+  for four additional apps, their setup requirements and measurements.
 - Plugins field-tested: riverpod, go_router, dio, sqflite, shared_preferences,
   connectivity (read-only) in `../hn_reader`; bloc, drift, hive_ce,
   secure_storage, supabase in `../notes_app`; firebase (Auth + Firestore,
@@ -475,10 +476,10 @@ Items 1–9 were re-checked on hn_reader on 2026-10-01; all are closed:
    private server the AI agent never talks to. VS Code agents use the
    `.vscode/mcp.json` config in the README, which §3.2 (`flutterpilot mcp
    install`) writes. Not yet verified inside VS Code itself.
-6. **CI:** done (`.github/workflows/ci.yml`): format + analyze + tests +
-   plugin-range check on Linux; `e2e_test.dart` on macOS, iOS simulator and
-   Chrome (macos runner) and Android emulator (Linux + KVM); weekly cron.
-   All five are required checks on `main`.
+6. **CI:** done. `unit.yml`: format + analyze + tests + plugin-range check on
+   Linux, server and CLI tests on Windows. `ci.yml`: `e2e_test.dart` on macOS
+   and Chrome (macos runner) and Android emulator (Linux + KVM), plus the iOS
+   simulator on `main` and the weekly cron only. `main` has no required checks.
 
 ## 3. Setup that "just works"
 

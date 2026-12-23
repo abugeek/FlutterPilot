@@ -1,0 +1,29 @@
+{
+  "id": "category-repairs",
+  "brief": "Check category captions on the open grid at both text scales and preserve the Length entry point.",
+  "cases": [
+    {
+      "name": "Categories",
+      "steps": [
+        {
+          "tool": "assert_widget",
+          "arguments": {
+            "key": "gridtile-0"
+          }
+        }
+      ]
+    }
+  ],
+  "visual": {
+    "checkpoints": true,
+    "states": [
+      "largeText"
+    ],
+    "preview": true,
+    "failOn": [
+      "textHeight",
+      "narrowText"
+    ]
+  },
+  "focus": "lib/pages/initial_page.dart"
+}

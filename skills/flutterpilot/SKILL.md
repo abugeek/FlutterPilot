@@ -7,12 +7,13 @@ description: Inspect, drive and debug a running Flutter app through FlutterPilot
 
 # FlutterPilot Agent Skill
 
-This skill guides AI coding agents (Antigravity, Claude, Cursor, Copilot, Cline, Windsurf, Devin) on orchestrating FlutterPilot MCP tools to inspect, test, debug, and develop Flutter applications autonomously with zero friction and minimal token overhead.
+Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
 - **Autonomous UI Driving**: Filling forms, tapping buttons, and navigating complex user journeys without requiring manual `ValueKey`s.
 - **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.
+- `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
 - **Crash Reports**: the exception, the failing source location, route and recent requests (`get_errors(report: true)`).
 - **Memory & Allocation Inspections**: Checking heap capacity, used bytes, and top Dart classes (`get_memory_details`, `classes: true`).
@@ -20,23 +21,20 @@ This skill guides AI coding agents (Antigravity, Claude, Cursor, Copilot, Cline,
 
 ---
 
-## Step-by-Step Autonomous Workflow
+## Building a feature
 
-```mermaid
-flowchart TD
-    A[Connect Session] --> B[get_app_summary]
-    B --> C[get_widget_tree / Scoped Tree]
-    C --> D{Perform Action}
-    D -->|Single Action| E[tap_widget / enter_text]
-    D -->|Tap then wait / form| F[tap_widget waitFor / fill_form]
-    D -->|Batch Sequence| G[execute_action_chain]
-    E & F & G --> I[Verify UI / State / Diff]
-    I --> J{Error or Crash?}
-    J -- Yes --> K[get_errors -> Fix Code -> hot_reload -> assert_widget]
-    J -- No --> L[Complete Task]
-```
-
----
+Define an observable outcome. On a related screen run
+`audit_screen_health(conventions: true, preview: true)` for repeated styles
+and sources. Reuse the theme and components in matching states.
+Check scales with `audit_screen_health(designSpec: {"spacing":[6,12,24]})`.
+Use `designSpec.composition` for relationships between visible keys,
+e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
+viewport with `at`. See `fp feature patterns` for fieldPair, emptyState,
+summaryRows, sectionStack and primaryAction. Review spacing and type hints first.
+Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
+for a screenshot and audit. Check narrow widths. Use audit condition
+`largeText` or `keyboardOpen` after typing. Verify fixes and measure with
+`profile_action` in profile mode.
 
 ## Tool Cheat Sheet for AI Agents
 

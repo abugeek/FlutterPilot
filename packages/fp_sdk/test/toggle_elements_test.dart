@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fp_sdk/fp_sdk.dart';
 
@@ -46,6 +46,24 @@ void main() {
         if (e['type'] == 'Checkbox') e['state'],
     ];
     expect(states, ['checked', 'mixed']);
+  });
+
+  testWidgets('a summary re-reads toggle state after a rebuild', (
+    tester,
+  ) async {
+    for (final checked in [false, true, false]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Checkbox(value: checked, onChanged: (_) {}),
+          ),
+        ),
+      );
+      final snapshot = FlutterPilot.getAppSnapshot();
+      final controls = snapshot['interactiveElements'] as List;
+      final toggle = controls.singleWhere((e) => e['type'] == 'Checkbox');
+      expect(toggle['state'], checked ? 'checked' : 'unchecked');
+    }
   });
 
   // Octana's AppButton: Semantics(label, excludeSemantics) around the real

@@ -88,7 +88,11 @@ class SmokeCommand extends Command<void> {
           p.join(project, 'flutterpilot', 'reports', 'smoke-$stamp'),
     )..createSync(recursive: true);
 
-    final server = await _serverCommand(project);
+    final server = await serverCommand(
+      project,
+      executable: argResults!['server'] as String?,
+      local: argResults!['local'] as String?,
+    );
     stdout.writeln('FlutterPilot smoke — $project');
     final log = File(p.join(out.path, 'server.log')).openWrite();
     final session = await McpSession.start(
@@ -272,22 +276,28 @@ class SmokeCommand extends Command<void> {
 
   /// How to start the server: --server, $FLUTTERPILOT_SERVER, the compiled
   /// one beside this CLI, else `dart run` of its source.
-  Future<({String executable, List<String> args, String? workingDirectory})>
-  _serverCommand(String project) async {
+  static Future<
+    ({String executable, List<String> args, String? workingDirectory})
+  >
+  serverCommand(String project, {String? executable, String? local}) async {
     final explicit =
-        argResults!['server'] as String? ??
-        Platform.environment['FLUTTERPILOT_SERVER'];
+        executable ??
+        (local == null ? Platform.environment['FLUTTERPILOT_SERVER'] : null);
     final args = ['-p', project];
     if (explicit != null) {
       return (executable: explicit, args: args, workingDirectory: null);
     }
-    final dir = await McpInstallCommand.serverPackage(
-      argResults!['local'] as String?,
-    );
+    final host = p.join(McpInstallCommand.homeDir, 'server');
+    final dir =
+        await McpInstallCommand.serverPackage(local) ??
+        (File(p.join(host, 'bin', 'fp_server.dart')).existsSync()
+            ? host
+            : null);
     if (dir == null) {
-      usageException(
+      throw UsageException(
         'No FlutterPilot server found beside this CLI. Pass --server '
-        '<fp_server executable> or --local <checkout>.',
+            '<fp_server executable> or --local <checkout>.',
+        '',
       );
     }
     final compiled = File(
