@@ -32,7 +32,10 @@ void main() {
       write('app/.dart_tool/flutterpilot/guard.log', 'log');
       write('app/flutterpilot/reports/test/1.png', 'image');
       expect(read().rebuild(base), false);
-      expect(read().changed(base), unorderedEquals([p.normalize(main.path), p.normalize(lib.path)]));
+      expect(
+        read().changed(base),
+        unorderedEquals([p.normalize(main.path), p.normalize(lib.path)]),
+      );
       write('app/flutterpilot/flows/test.json', '[]');
       expect(read().fixturesChanged(base), true);
       expect(read().rebuild(base), false);
