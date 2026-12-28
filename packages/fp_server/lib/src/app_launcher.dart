@@ -153,20 +153,24 @@ LaunchCommand launchCommandFor(
     if (!hasLaunchConfig(root)) {
       writeHeadlessEntrypoint(root, target ?? 'lib/main.dart');
       return LaunchCommand(
-        [...serverCommand, headlessFlag, root.absolute.path, device!],
+        const [headlessFlag],
         fromConfig: false,
         label: device,
       );
     }
-    // The project's own script decides the build (its dart-defines): it runs
-    // on the test shell as on any device, only without [runHeadlessApp]'s
-    // build cache.
     final base = launchCommandFor(root, device: headlessFlutterDevice);
-    return LaunchCommand(
-      headlessCommand(root, base.command),
-      fromConfig: true,
-      takesDevice: true,
-    );
+    final wrapped = headlessCommand(root, base.command);
+    final defines = cachedHeadlessDefines(wrapped);
+    if (defines != null) {
+      return LaunchCommand(
+        [headlessFlag, ...defines],
+        label: device,
+        fromConfig: true,
+        takesDevice: true,
+      );
+    }
+    // A script or other build options: let the project do the build.
+    return LaunchCommand(wrapped, fromConfig: true, takesDevice: true);
   }
   if (hasLaunchConfig(root)) {
     final config = _readLaunchConfig(root);
@@ -453,10 +457,29 @@ String launchLogTail(String log, {int lines = 30, int maxChars = 3000}) {
 /// process is still running.
 int? runningLaunchPid(Directory root, {String? device}) {
   final file = File(p.join(root.path, launchFileFor(launchPidFile, device)));
-  if (!file.existsSync()) return null;
-  final pid = int.tryParse(file.readAsStringSync().trim());
-  if (pid == null) return null;
-  return _isRunning(pid) ? pid : null;
+  try {
+    if (!file.existsSync()) return null;
+    final text = file.readAsStringSync().trim();
+    final locked = text.startsWith('locked ');
+    final child = int.tryParse(locked ? text.substring(7) : text);
+    if (child == null || child <= 0) return null;
+    // Windows and supervisors started by older servers use plain pids.
+    if (!locked) return child == pid || _isRunning(child) ? child : null;
+    // A sandbox can deny kill -0 even for our own launch. Check the
+    // supervisor's lock instead. A stale file (even a reused pid) has none.
+    final probe = file.openSync();
+    try {
+      probe.lockSync(FileLock.shared);
+      return null;
+    } on FileSystemException catch (e) {
+      // F_SETLK reports EACCES or EAGAIN for a conflicting lock.
+      return const {13, 11, 35}.contains(e.osError?.errorCode) ? child : null;
+    } finally {
+      probe.closeSync();
+    }
+  } on FileSystemException {
+    return null; // Exited while checking.
+  }
 }
 
 /// The logs of the launches in [root] that still run: the one on [device],
@@ -546,12 +569,6 @@ bool _isRunning(int pid) {
 
 bool get _compiled =>
     !p.basenameWithoutExtension(Platform.resolvedExecutable).startsWith('dart');
-
-/// What runs this server again, for its own subcommands.
-List<String> get serverCommand => [
-  Platform.resolvedExecutable,
-  if (!_compiled) Platform.script.toFilePath(),
-];
 
 /// Starts [command] in [root] under a supervisor (this same executable with
 /// `--supervise`) that is detached from the MCP server: the app keeps
@@ -683,7 +700,7 @@ void startLaunchLog(Directory root, {String? device}) {
   log.parent.createSync(recursive: true);
   try {
     if (log.existsSync() && log.lengthSync() > 0) {
-      log.copySync(
+      log.renameSync(
         p.join(root.path, launchFileFor(previousLaunchLogFile, device)),
       );
     }
@@ -714,21 +731,63 @@ Future<int> superviseLaunch(List<String> args) async {
   final log = File(p.join(root.path, launchFileFor(launchLogFile, slot)));
   final pidFile = File(p.join(root.path, launchFileFor(launchPidFile, slot)));
   log.parent.createSync(recursive: true);
+  // Keep the lock until all output (including the exit marker) is flushed.
+  final lease = Platform.isWindows
+      ? null
+      : pidFile.openSync(mode: FileMode.append);
+  lease?.lockSync();
   final sink = log.openWrite(mode: FileMode.append);
+  void recordPid(int child) {
+    if (lease == null) {
+      pidFile.writeAsStringSync('$child');
+    } else {
+      lease
+        ..truncateSync(0)
+        ..writeStringSync('locked $child');
+    }
+  }
+
   int code;
+  Directory? temp;
   try {
-    // `flutter` is `flutter.bat` on Windows: without a shell it is not found
-    // and the launch dies with code 127 (field test #327).
-    final process = await startProgram([
-      args[1],
-      ...args.sublist(2),
-    ], workingDirectory: root.path);
-    pidFile.writeAsStringSync('${process.pid}');
-    await Future.wait([
-      process.stdout.forEach(sink.add),
-      process.stderr.forEach(sink.add),
-    ]);
-    code = await process.exitCode;
+    if (isHeadless(slot)) {
+      temp = Directory.systemTemp.createTempSync('fp_tester.');
+    }
+    // A killed shell can leave its DevFS kernels in the system temp folder.
+    final environment = temp == null
+        ? null
+        : {
+            for (final key in ['TMPDIR', 'TEMP', 'TMP']) key: temp.path,
+          };
+    if (args[1] == headlessFlag && environment != null) {
+      // The supervisor is already detached. Starting another copy of the
+      // server here costs an entire Dart startup and compilation in a checkout.
+      recordPid(pid);
+      try {
+        code = await runHeadlessApp(
+          root,
+          slot!,
+          args.sublist(2),
+          sink,
+          environment,
+        );
+      } catch (e) {
+        sink.writeln('Headless launch failed: $e');
+        code = 1;
+      }
+    } else {
+      final process = await startProgram(
+        args.sublist(1),
+        workingDirectory: root.path,
+        environment: environment,
+      );
+      recordPid(process.pid);
+      await Future.wait([
+        process.stdout.forEach(sink.add),
+        process.stderr.forEach(sink.add),
+      ]);
+      code = await process.exitCode;
+    }
   } on ProcessException catch (e) {
     sink.writeln('Could not start "${args[1]}": ${e.message}');
     if (Platform.isWindows && args[1].endsWith('.sh')) {
@@ -738,6 +797,15 @@ Future<int> superviseLaunch(List<String> args) async {
       );
     }
     code = 127;
+  } finally {
+    if (temp != null) {
+      try {
+        if (args[1] != headlessFlag) cleanTesterBuild(root, temp);
+        temp.deleteSync(recursive: true);
+      } on FileSystemException {
+        // A failed cleanup must not hide the command's exit status.
+      }
+    }
   }
   sink.writeln('\n$_exitMarker$code');
   await sink.flush();
@@ -745,6 +813,7 @@ Future<int> superviseLaunch(List<String> args) async {
   try {
     pidFile.deleteSync();
   } catch (_) {}
+  lease?.closeSync();
   return code;
 }
 

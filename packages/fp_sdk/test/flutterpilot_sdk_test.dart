@@ -69,6 +69,16 @@ void main() {
       expect(message, contains('<redacted>'));
     });
 
+    test('no clean health or assumed pending await after startup throws', () {
+      FlutterPilot.initialize();
+      ErrorInspector.clear();
+      addTearDown(ErrorInspector.clear);
+      ErrorInspector.recordError('startup exception', null);
+      final snapshot = FlutterPilot.getAppSnapshot();
+      expect(snapshot['starting'], contains('get_errors'));
+      expect(snapshot['health'], isNull);
+    });
+
     test('getAppSnapshot returns complete unified telemetry bundle', () {
       FlutterPilot.initialize();
       final snapshot = FlutterPilot.getAppSnapshot();

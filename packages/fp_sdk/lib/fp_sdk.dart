@@ -457,6 +457,7 @@ class FlutterPilot {
       'errorCount': ErrorInspector.capturedCount,
       'lastError': ?recentErrors.lastOrNull?['exception'],
       'health': () {
+        if (WidgetsBinding.instance.rootElement == null) return null;
         try {
           final h = UiHealthAuditor.audit(
             interactiveElements: interactiveElements,
@@ -486,9 +487,13 @@ class FlutterPilot {
   static String? notOnScreenYet({bool firstFrame = true}) {
     final binding = WidgetsBinding.instance;
     if (binding.rootElement == null) {
-      return 'main() has not called runApp yet (it is still awaiting '
-          'something), so there is nothing on screen. get_debug_logs shows '
-          'how far it got; wait_for(key: ...) waits for the first screen.';
+      if (ErrorInspector.capturedCount > 0) {
+        return 'No app widget tree yet. Errors were captured before runApp. '
+            'Check get_errors before waiting.';
+      }
+      return 'No app widget tree yet. main() may still be waiting. '
+          'get_debug_logs shows how far it got. '
+          'wait_for(key: ...) waits for the first screen.';
     }
     if (firstFrame && !binding.firstFrameRasterized) {
       return 'The first frame has not been drawn yet; try again in a moment '

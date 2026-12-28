@@ -91,6 +91,69 @@ List<String> headlessCommand(Directory root, List<String> command) {
   return [...rest, '-t', _target(root)];
 }
 
+/// Only replace a plain Flutter debug run we can reproduce in full.
+/// [headlessCommand] already moved its wrapped target to the last two slots.
+List<String>? cachedHeadlessDefines(List<String> command) {
+  if (command.length < 5 || command[0] != 'flutter' || command[1] != 'run') {
+    return null;
+  }
+  final defines = <String>[];
+  var device = false;
+  final end = command.length - 2;
+  for (var i = 2; i < end; i++) {
+    final flag = command[i];
+    if (flag == '--debug' || flag == '--no-pub') continue;
+    if (!device &&
+        (flag == '-d' || flag == '--device-id') &&
+        i + 1 < end &&
+        command[i + 1] == headlessFlutterDevice) {
+      device = true;
+      i++;
+    } else if (!device && flag == '--device-id=$headlessFlutterDevice') {
+      device = true;
+    } else if ((flag == '--dart-define' || flag == '-D') && i + 1 < end) {
+      defines.add(command[++i]);
+    } else if (flag.startsWith('--dart-define=')) {
+      defines.add(flag.substring('--dart-define='.length));
+    } else {
+      return null;
+    }
+  }
+  return device && defines.every((d) => d.indexOf('=') > 0) ? defines : null;
+}
+
+/// flutter run builds the tester into a random temporary output folder.
+/// Only discard a generated build whose kernel went into *this* command's
+/// private temp folder. Never guess from timestamps or remove other builds.
+void cleanTesterBuild(Directory root, Directory temp) {
+  final builds = Directory(p.join(root.path, '.dart_tool', 'flutter_build'));
+  if (!builds.existsSync()) return;
+  for (final dir
+      in builds.listSync(followLinks: false).whereType<Directory>()) {
+    if (!RegExp(r'^[a-f0-9]{32}$').hasMatch(p.basename(dir.path))) continue;
+    try {
+      final stamp = File(p.join(dir.path, 'copy_flutter_bundle.stamp'));
+      if (!stamp.existsSync()) continue;
+      if (jsonDecode(stamp.readAsStringSync()) case {
+        'outputs': final List outputs,
+      }) {
+        if (outputs.whereType<String>().any(
+          (out) =>
+              p.basename(out) == 'kernel_blob.bin' &&
+              p.basename(p.dirname(out)).startsWith('flutter_tester.') &&
+              p.isWithin(temp.path, p.normalize(out)),
+        )) {
+          dir.deleteSync(recursive: true);
+        }
+      }
+    } on FormatException {
+      // Unknown stamp or a concurrent build in progress.
+    } on FileSystemException {
+      // A file may still be in use.
+    }
+  }
+}
+
 String _target(Directory root) =>
     p.relative(headlessEntrypointFile(root), from: root.absolute.path);
 
@@ -104,16 +167,20 @@ void writeHeadlessEntrypoint(Directory root, String target) {
     ..writeAsStringSync(source);
 }
 
-/// First argument of the invocation that is [runHeadlessApp].
+/// The supervisor runs [runHeadlessApp] itself for this command.
 const headlessFlag = '--run-headless';
 
-/// Builds and runs the app at `args[0]` as the headless run `args[1]`, until
-/// it ends: what `flutter run -d flutter-tester` does, in 3 s for an app
-/// built before where that takes 30. It builds into a random folder every
-/// time, so its build cache never matches (and grows by the size of the app).
-Future<int> runHeadlessApp(List<String> args) async {
-  final root = Directory(args[0]);
-  final data = headlessData(root, args[1]);
+/// Run the test shell with a stable output directory. Flutter run makes
+/// a random directory, giving every launch a different build cache key.
+Future<int> runHeadlessApp(
+  Directory root,
+  String device,
+  List<String> defines,
+  IOSink log,
+  Map<String, String> tempEnvironment,
+) async {
+  final data = headlessData(root, device);
+  final kernel = File(p.join(data, 'app.dill'));
   Directory(data).createSync(recursive: true);
   final flutter = _flutterRoot(root);
   final tool = p.join(
@@ -136,6 +203,7 @@ Future<int> runHeadlessApp(List<String> args) async {
     ),
   );
   final started = <Process>[];
+  final drains = <Future<void>>[];
   Future<Process> start(
     List<String> command, {
     Map<String, String>? environment,
@@ -146,7 +214,7 @@ Future<int> runHeadlessApp(List<String> args) async {
       environment: environment,
     );
     started.add(process);
-    unawaited(process.stderr.forEach(stderr.add));
+    drains.add(process.stderr.forEach(log.add));
     return process;
   }
 
@@ -162,7 +230,6 @@ Future<int> runHeadlessApp(List<String> args) async {
   ].map((s) => s.watch().listen((_) => stopAll())).toList();
   try {
     final bundle = p.join(_folderIn(root), 'bundle');
-    final kernel = p.join(data, 'app.dill');
     // One build at a time: every run writes the same bundle. The kernel is
     // copied, as a running shell has its own mapped into memory.
     final lock = File(
@@ -178,17 +245,19 @@ Future<int> runHeadlessApp(List<String> args) async {
         '-dTargetFile=${_target(root)}',
         '-dBuildMode=debug',
         '-dTrackWidgetCreation=true',
+        if (defines.isNotEmpty)
+          '-dDartDefines=${defines.map((d) => base64Encode(utf8.encode(d))).join(',')}',
         'copy_flutter_bundle',
       ]);
-      await build.stdout.forEach(stdout.add);
+      await build.stdout.forEach(log.add);
       final code = await build.exitCode;
       if (code != 0) return code;
-      File(p.join(bundle, 'kernel_blob.bin')).copySync(kernel);
+      File(p.join(bundle, 'kernel_blob.bin')).copySync(kernel.path);
     } finally {
       lock.closeSync();
     }
     if (!shell.existsSync()) {
-      stderr.writeln('${shell.path} is missing: run "flutter precache".');
+      log.writeln('${shell.path} is missing: run "flutter precache".');
       return 1;
     }
     final app = await start(
@@ -199,17 +268,17 @@ Future<int> runHeadlessApp(List<String> args) async {
         '--enable-dart-profiling',
         '--packages=${_packageConfig(root).path}',
         '--flutter-assets-dir=$bundle',
-        kernel,
+        kernel.path,
       ],
-      environment: {'FLUTTER_TEST': 'true'},
+      environment: {...tempEnvironment, 'FLUTTER_TEST': 'true'},
     );
     final uri = Completer<String?>();
-    unawaited(
+    drains.add(
       app.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .forEach((line) {
-            stdout.writeln(line);
+            log.writeln(line);
             final found = _shellUri.firstMatch(line)?.group(1);
             if (found != null && !uri.isCompleted) uri.complete(found);
           })
@@ -226,13 +295,22 @@ Future<int> runHeadlessApp(List<String> args) async {
       '-d',
       headlessFlutterDevice,
       '--debug-url=$address',
+      for (final define in defines) '--dart-define=$define',
       '-t',
       _target(root),
     ]);
-    unawaited(attach.stdout.forEach(stdout.add));
+    drains.add(attach.stdout.forEach(log.add));
     return await Future.any([app.exitCode, attach.exitCode]);
   } finally {
     stopAll();
+    await Future.wait(drains);
+    // This is a private copy, never a cache input. Preserve the bundle
+    // and the slot's preferences, not another full kernel per stopped app.
+    try {
+      if (kernel.existsSync()) kernel.deleteSync();
+    } on FileSystemException {
+      // Windows may still have the shell's mapping open.
+    }
     for (final signal in signals) {
       await signal.cancel();
     }
@@ -265,17 +343,37 @@ String headlessEntrypoint(Directory root, String target) {
   final sqflite =
       packages.containsKey('sqflite') &&
       packages.containsKey('sqflite_common_ffi');
+  // Foundation 2.6 uses Objective-C interop by default. The test shell has
+  // no native classes. Select the channel clients HeadlessPlugins answers,
+  // only for versions that ship the interop bindings.
+  final foundation = packages['shared_preferences_foundation'];
+  final channelPrefs =
+      Platform.isMacOS &&
+      foundation != null &&
+      File.fromUri(
+        foundation.resolve('src/messages.native_interop.g.dart'),
+      ).existsSync();
   return '''
 // Written by FlutterPilot's launch_app(device: "headless").
 // ignore_for_file: type=lint
 import 'package:fp_sdk/headless.dart';
-${sqflite ? '''
+${channelPrefs ? '''
+import 'package:shared_preferences_foundation/shared_preferences_foundation.dart';
+import 'package:shared_preferences_foundation/src/messages.g.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+''' : ''}${sqflite ? '''
 import 'package:sqflite/sqflite.dart' as sqflite;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart' as sqflite_ffi;
 ''' : ''}import ${_literal(import)} as app;
 
 Future<void> main() async {
-${sqflite ? '''
+${channelPrefs ? '''
+  SharedPreferencesStorePlatform.instance =
+      SharedPreferencesFoundation(api: LegacyUserDefaultsApi());
+  SharedPreferencesAsyncPlatform.instance =
+      SharedPreferencesAsyncFoundation(api: UserDefaultsApi());
+''' : ''}${sqflite ? '''
   sqflite.databaseFactoryOrNull = sqflite_ffi.databaseFactoryFfi;
   await sqflite.databaseFactory.setDatabasesPath('\$headlessDataDir/databases');
 ''' : ''}  runHeadless(app.main);

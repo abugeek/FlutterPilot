@@ -130,7 +130,12 @@ Future<void> main(List<String> args) async {
     if (zeroCode) {
       File('$app/lib/main.dart').writeAsStringSync(_plainMain);
     } else {
-      await sh('flutter', ['pub', 'add', 'dio'], cwd: app);
+      await sh('flutter', [
+        'pub',
+        'add',
+        'dio',
+        if (isHeadless) 'shared_preferences',
+      ], cwd: app);
       await sh('dart', [
         'run',
         '${repo}packages/fp_cli/bin/fp.dart',
@@ -138,7 +143,22 @@ Future<void> main(List<String> args) async {
         '--local',
         repo,
       ], cwd: app);
-      File('$app/lib/main.dart').writeAsStringSync(_fixtureMain);
+      // Exercise both preferences APIs before runApp: a missing native
+      // Foundation class used to leave the test shell up with no app.
+      final source = isHeadless
+          ? "import 'package:shared_preferences/shared_preferences.dart';\n"
+                "import 'package:fp_shared_preferences/fp_shared_preferences.dart';\n"
+                "${_fixtureMain.replaceFirst('void main() {', '''
+Future<void> main() async {
+  final prefs = await SharedPreferences.getInstance();
+  SharedPrefsPilotInspector.register(prefs);
+  await prefs.setString('pilot', 'ready');
+  final asyncPrefs = SharedPreferencesAsync();
+  await asyncPrefs.setBool('online', true);
+  if (await asyncPrefs.getBool('online') != true) throw StateError('prefs');
+''')}"
+          : _fixtureMain;
+      File('$app/lib/main.dart').writeAsStringSync(source);
       await sh('flutter', ['pub', 'get'], cwd: app);
       await sh('dart', [
         'run',
@@ -220,6 +240,9 @@ Future<void> main(List<String> args) async {
       'bin/fp_server.dart',
       '--uri',
       uri,
+      // Launch the second slot from this disposable fixture's launch.json.
+      // Scenario replay also restores the fixture's test preferences.
+      if (isHeadless && !zeroCode) ...['-p', app, '--allow-destructive'],
     ], workingDirectory: serverDir);
     final mcp = _Mcp(server);
     server.stderr
@@ -1008,6 +1031,29 @@ Future<void> main(List<String> args) async {
         'text': 'Task pending',
         'exact': true,
       });
+      await check(
+        'fill_form targets the checkbox and sets its value',
+        'fill_form',
+        {
+          'fields': {'taskRow': true},
+        },
+        ['Filled 1/1'],
+      );
+      await check(
+        'fill_form is idempotent',
+        'fill_form',
+        {
+          'fields': {'taskRow': true},
+        },
+        ['Filled 1/1'],
+      );
+      await check('task remains checked', 'assert_widget', {
+        'text': 'Task complete',
+        'exact': true,
+      });
+      await check('restore task', 'fill_form', {
+        'fields': {'taskRow': false},
+      });
       // ROADMAP §5.2: the tap runs inside a CPU profile and still happens
       // (the next check sees its result on screen).
       if (isWeb) {
@@ -1155,6 +1201,21 @@ Future<void> main(List<String> args) async {
       } else if (isHeadless) {
         await check(
           'window size on a headless run',
+          'set_app_settings',
+          {'windowSize': '800x600'},
+          ['✓ window 800x600'],
+        );
+        await check(
+          'reset restores headless viewport',
+          'set_app_settings',
+          {'reset': true},
+          ['✓ window 390x844'],
+        );
+        await check('app sees the default size', 'get_app_summary', {}, [
+          '390x844',
+        ]);
+        await check(
+          'restore fixture size',
           'set_app_settings',
           {'windowSize': '800x600'},
           ['✓ window 800x600'],
@@ -1628,6 +1689,63 @@ Future<void> main(List<String> args) async {
         true,
         const Duration(seconds: 3), // after the page transition ends
       );
+      await check(
+        'disabled text is not writable',
+        'enter_text',
+        {'key': 'locked', 'text': 'overwrite'},
+        ['read-only'],
+        true,
+      );
+      await check(
+        'disabled text cannot be cleared',
+        'enter_text',
+        {'key': 'locked', 'text': ''},
+        ['read-only'],
+        true,
+      );
+      await check(
+        'disabled field prevents submission',
+        'fill_form',
+        {
+          'fields': {'locked': 'overwrite'},
+          'submitWith': 'PIN',
+        },
+        ['Filled 0/1', 'read-only'],
+        true,
+      );
+      await check(
+        'typing respects input formatters',
+        'enter_text',
+        {'key': 'digits', 'text': 'abc23'},
+        ['input formatters'],
+        true,
+      );
+      await check(
+        'only the accepted digits remain',
+        'get_widget_properties',
+        {'key': 'digits'},
+        ['"text":"23"'],
+      );
+      await check(
+        'a refused checkbox is not counted',
+        'fill_form',
+        {
+          'fields': {'refuse': true},
+          'submitWith': 'PIN',
+        },
+        ['Filled 0/1', 'still false'],
+        true,
+      );
+      await check(
+        'disabled submit is refused',
+        'fill_form',
+        {
+          'fields': {'PIN': '123'},
+          'submitWith': 'disabledSubmit',
+        },
+        ['Filled 1/1', 'disabled'],
+        true,
+      );
       await checkAbsent(
         'password is not echoed',
         'enter_text',
@@ -1965,6 +2083,28 @@ Future<void> main(List<String> args) async {
       'Already running and connected',
       'relaunch:true',
     ], true);
+
+    if (isHeadless && !zeroCode) {
+      final config = File('$app/flutterpilot/launch.json')
+        ..createSync(recursive: true);
+      try {
+        config.writeAsStringSync(
+          r'{"command":["missing-launcher-for-test","${device}"]}',
+        );
+        await check(
+          'failed second slot launch',
+          'launch_app',
+          {'device': 'headless-2', 'relaunch': true},
+          ['exited with code'],
+          true,
+        );
+        await check('first slot survives', 'assert_widget', {
+          'text': 'Version B',
+        });
+      } finally {
+        config.deleteSync();
+      }
+    }
 
     // Fleet: name the app as flutter run prints its URI (http://.../), then
     // check that listing, switching and bad input are reported honestly.
@@ -2961,10 +3101,13 @@ class DetailsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Details page')),
-    body: const TextField(
-      obscureText: true,
-      decoration: InputDecoration(labelText: 'PIN'),
-    ),
+    body: Column(children: [
+      const TextField(obscureText: true, decoration: InputDecoration(labelText: 'PIN')),
+      const TextField(key: ValueKey('locked'), enabled: false),
+      const ElevatedButton(key: ValueKey('disabledSubmit'), onPressed: null, child: Text('Save')),
+      TextField(key: const ValueKey('digits'), inputFormatters: [FilteringTextInputFormatter.digitsOnly]),
+      Checkbox(key: const ValueKey('refuse'), value: false, onChanged: (_) {}),
+    ]),
   );
 }
 ''';

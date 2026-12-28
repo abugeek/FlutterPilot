@@ -225,6 +225,60 @@ void main() {
       expect(File('${tmp.path}/$launchLogFile').existsSync(), isFalse);
     });
 
+    test('a stale supervisor file cannot identify a reused pid', () {
+      File('${tmp.path}/$launchPidFile')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('locked $pid');
+      expect(runningLaunchPid(tmp), isNull);
+    }, skip: Platform.isWindows);
+
+    test('late exit output cannot enter the next launch log', () {
+      final file = File('${tmp.path}/$launchLogFile')
+        ..createSync(recursive: true);
+      final writer = file.openSync(mode: FileMode.append);
+      try {
+        writer.writeStringSync('old');
+        startLaunchLog(tmp);
+        writer.writeStringSync(' exited');
+      } finally {
+        writer.closeSync();
+      }
+      expect(file.readAsStringSync(), isEmpty);
+      expect(
+        File('${tmp.path}/$previousLaunchLogFile').readAsStringSync(),
+        'old exited',
+      );
+    }, skip: Platform.isWindows);
+
+    test('a locked pid is live even without kill -0 access', () async {
+      final file = File('${tmp.path}/$launchPidFile')
+        ..createSync(recursive: true);
+      final helper = File('${tmp.path}/hold.dart')
+        ..writeAsStringSync(r'''
+import 'dart:io';
+void main(List<String> args) {
+  final lock=File(args.single).openSync(mode:FileMode.write);
+  lock.lockSync();
+  lock.writeStringSync('locked 2147483647');
+  stdout.writeln('ready');
+  stdin.readLineSync();
+  lock.closeSync();
+}
+''');
+      final other = await Process.start(Platform.resolvedExecutable, [
+        helper.path,
+        file.path,
+      ]);
+      try {
+        await other.stdout.first;
+        expect(runningLaunchPid(tmp), 2147483647);
+      } finally {
+        await other.stdin.close();
+        await other.exitCode;
+      }
+      expect(runningLaunchPid(tmp), isNull);
+    }, skip: Platform.isWindows);
+
     test('a running launch is found per device', () {
       File('${tmp.path}/${launchFileFor(launchPidFile, 'ios')}')
         ..createSync(recursive: true)

@@ -297,7 +297,9 @@ class PilotWidgetInspector {
     bool partial = true,
     bool Function(Element)? accept,
     bool unique = false,
+    bool forTap = false,
   }) {
+    lastAmbiguity = null;
     lastMatchPartial = false;
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
@@ -321,6 +323,7 @@ class PilotWidgetInspector {
           partial,
           accept: index == parts.length - 1 ? accept : null,
           unique: unique,
+          forTap: forTap,
         );
       }
       return currentScope;
@@ -332,6 +335,7 @@ class PilotWidgetInspector {
       partial,
       accept: accept,
       unique: unique,
+      forTap: forTap,
     );
   }
 
@@ -341,6 +345,7 @@ class PilotWidgetInspector {
     bool partial, {
     bool Function(Element)? accept,
     required bool unique,
+    required bool forTap,
   }) {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
@@ -472,7 +477,9 @@ class PilotWidgetInspector {
 
       // Priority 80: Clickable Button Text Match
       if (_isButtonOrClickable(typeName) &&
-          (targetIndex != null || bestPriority < 80 + 5)) {
+          (targetIndex != null ||
+              bestPriority < 80 + 5 ||
+              (forTap && bestPriority == 80 + 5))) {
         final label = _describeDescendants(element);
         final text = label.text.toLowerCase();
         if (label.glyphOnly) {
@@ -604,7 +611,31 @@ class PilotWidgetInspector {
     final raw = bestPriority >= 5 && bestMatch != null && bestHittable
         ? bestPriority - 5
         : bestPriority;
-    lastAmbiguity = null;
+    if (forTap && raw == 80 && bestHittable && bestElements.length > 1) {
+      // A single Material button also builds an InkWell and a gesture
+      // detector with the same label. Count separate branches only.
+      final candidates = bestElements.toSet();
+      final buttons = candidates.where((element) {
+        var nested = false;
+        element.visitAncestorElements((parent) {
+          nested = candidates.contains(parent);
+          return !nested;
+        });
+        return !nested;
+      }).toList();
+      if (buttons.length > 1) {
+        final keys = buttons
+            .map((e) => extractCleanKey(e.widget.key))
+            .whereType<String>()
+            .take(5)
+            .join(', ');
+        lastAmbiguity =
+            '"$cleanQuery" matches ${buttons.length} controls. '
+            'Use a unique key${keys.isEmpty ? '' : ' ($keys)'}.';
+        lastMatchHittable = false;
+        return null;
+      }
+    }
     if (unique && bestElements.toSet().length > 1) {
       lastAmbiguity =
           '"$cleanQuery" matches multiple widgets. Use a unique key.';
@@ -612,6 +643,8 @@ class PilotWidgetInspector {
       return null;
     }
     final substringOnly = raw == 90 || raw == 69 || raw == 60 || raw == 50;
+    // Even several substring hits can be hiding an exact off-screen row.
+    lastMatchPartial = substringOnly && bestMatch != null;
     final bestTexts = substringOnly
         ? {for (final e in bestElements) _labelOf(e)}
         : const <String>{};
@@ -623,7 +656,6 @@ class PilotWidgetInspector {
       lastMatchHittable = false;
       return null;
     }
-    lastMatchPartial = substringOnly && bestMatch != null;
     lastMatchHittable = bestMatch != null && bestHittable;
     return bestMatch;
   }

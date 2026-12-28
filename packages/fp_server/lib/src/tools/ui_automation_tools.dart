@@ -1201,6 +1201,32 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             ? '\n⚠️ Form validation issues (${validationList.length}): ${validationList.join('; ')}'
             : '';
 
+        // Don't wait for a confirmation after a refused field or submit.
+        if (filled != total || (submit != null && !submitted)) {
+          final reason =
+              res.data?['failure'] ??
+              (failedField == null
+                  ? 'Submit was not tapped.'
+                  : 'Could not fill "$failedField".');
+          return withVerdict(
+            CallToolResult(
+              isError: true,
+              content: [
+                TextContent(
+                  text:
+                      'Filled $filled/$total fields${submitted ? ' and tapped submit' : ''}. $reason',
+                ),
+              ],
+            ),
+            fillFormVerdict(
+              submitted: submitted,
+              filledCount: filled,
+              totalFields: total,
+              failedField: failedField,
+              validationErrors: validationList,
+            ),
+          );
+        }
         final waitFor = p['waitFor']?.toString();
         final failureKey = p['failureKey']?.toString();
         final rawAnyOf = p['anyOf'];

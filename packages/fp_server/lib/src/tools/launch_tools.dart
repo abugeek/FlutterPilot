@@ -408,6 +408,18 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
         // It stays at the shell's 800x600, which the summary shows.
       }
     }
+    // A test shell can send a first frame without runApp. Keep the
+    // connection for diagnostics, but don't report a successful app start.
+    if (isHeadless(name) && _activeContext?.hasSdk == true) {
+      final ping = await _callExtensionRaw('ext.flutterpilot.ping', {});
+      if (ping.data?['startupError'] case final String error) {
+        return _launchResult(
+          'Connected to $name, but no app widget tree. Startup error: '
+          '${Redaction.text(error.split('\n').first)}. See get_errors.',
+          isError: true,
+        );
+      }
+    }
     if (guard != null) {
       try {
         final next = await _restartIdentity(root);
@@ -575,7 +587,9 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     checkCancelled();
     final uri = device == null ? _connectedUri : _uriRunningOn(device);
     final own = uri != null && uri != _connectedUri;
-    VmService? vm = own ? null : _vmService;
+    // A named slot with no URI has no VM to stop. The active app may
+    // belong to another slot and must survive even a failed relaunch.
+    VmService? vm = uri == null || own ? null : _vmService;
     if (guard != null &&
         (own || vm == null || call == null || !_writers.owns(guard))) {
       throw const FormatException(

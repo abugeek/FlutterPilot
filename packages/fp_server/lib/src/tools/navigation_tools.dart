@@ -448,8 +448,13 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
         }
         final lines = <String>[];
         var failed = false;
-        if (p['windowSize'] != null) {
-          final outcome = await _setWindowSize(p, '${p['windowSize']}');
+        final size =
+            p['windowSize'] ??
+            (isReset && _activeContext?.operatingSystem == headless
+                ? '${headlessDefaultSize.width}x${headlessDefaultSize.height}'
+                : null);
+        if (size != null) {
+          final outcome = await _setWindowSize(p, '$size');
           failed = failed || outcome.failed;
           lines.add(outcome.line);
         }
