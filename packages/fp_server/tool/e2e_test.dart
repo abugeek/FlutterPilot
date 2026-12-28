@@ -207,6 +207,27 @@ Future<void> main() async {
         flow.path,
         flow.path,
       ], cwd: app);
+      // Exercise the exploration assertion in a fresh phone-sized shell.
+      flow.writeAsStringSync(
+        jsonEncode([
+          {
+            'tool': 'tap_widget',
+            'arguments': {'key': 'taskRow'},
+          },
+          {
+            'tool': 'assert_recovered',
+            'arguments': {'kind': 'exception'},
+          },
+        ]),
+      );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'flows',
+        '--local',
+        repo,
+        flow.path,
+      ], cwd: app);
       config.deleteSync();
     }
 

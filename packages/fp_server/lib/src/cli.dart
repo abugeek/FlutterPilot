@@ -100,6 +100,9 @@ Future<void> runFlutterPilotServer(List<String> args) async {
           'list grows by ~1.3 KB.',
     )
     ..addOption('flow-workers', hide: true)
+    ..addOption('explore-seconds', hide: true)
+    ..addOption('explore-seed', hide: true)
+    ..addOption('explore-scenario', hide: true)
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
     ..addOption(
       'log-level',
@@ -125,6 +128,22 @@ Future<void> runFlutterPilotServer(List<String> args) async {
 
   if (results['flow-workers'] case final String workers) {
     try {
+      if (results['explore-seconds'] case final String seconds) {
+        if (uri != null || results.rest.isNotEmpty) {
+          throw const FormatException(
+            'Explore only starts private headless apps.',
+          );
+        }
+        exit(
+          await runExplore(
+            projectRoot ?? Directory.current,
+            workers: int.parse(workers),
+            seconds: int.parse(seconds),
+            seed: int.parse(results['explore-seed'] as String),
+            scenario: results['explore-scenario'] as String?,
+          ),
+        );
+      }
       exit(
         await runHeadlessFlows(
           projectRoot ?? Directory.current,

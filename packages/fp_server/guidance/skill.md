@@ -9,6 +9,7 @@ Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
 - Tap, type and navigate by label or key.
+- `fp explore [--scenario NAME] [--seconds 120] [--seed 1]` searches fresh headless copies of a trusted test app. SDK HTTP is mocked or blocked. Raw sockets and other isolates fall outside that guard. Confirmed findings include screenshots and regression flows.
 - `fp flows` replays `flutterpilot/flows/*.json` headless. See `docs/flows.md`.
 - **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.

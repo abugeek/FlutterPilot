@@ -13,6 +13,7 @@ import 'package:path/path.dart' as path_pkg;
 import 'package:vm_service/vm_service.dart';
 
 import 'src/action_chain.dart';
+import 'src/explore_plan.dart';
 import 'src/action_matrix.dart';
 import 'src/android_device.dart';
 import 'src/app_root.dart';
@@ -86,6 +87,8 @@ export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 part 'src/agent_session.dart';
 part 'src/constants.dart';
 part 'src/flows.dart';
+part 'src/explore.dart';
+part 'src/explore_probe.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';
 part 'src/tools/app_inspection_tools.dart';
@@ -1777,6 +1780,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
               // Subscribers get the new error list and summary pushed (task 27).
               _notifyErrorsChanged();
 
+              // Disposable flow shells read the error buffer directly.
+              // They have no MCP client to receive a proactive alert.
+              if (_flow != null) return;
               await _selfHealManager.handleCrash(
                 exception: exception,
                 severity: severity,

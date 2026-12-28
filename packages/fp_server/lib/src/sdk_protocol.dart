@@ -11,7 +11,7 @@ library;
 import 'dart:convert';
 
 /// What this server was built for.
-const sdkProtocol = 4;
+const sdkProtocol = 5;
 
 /// What each protocol added, for an app whose SDK is older.
 const protocolAdds = {
@@ -20,6 +20,7 @@ const protocolAdds = {
       'in the summary and screenshot error',
   3: 'design inventory, project scale checks and floating button overlaps',
   4: 'visibility checks, field assertions, lossless wait labels and stage timings',
+  5: 'headless exploration and regression checks',
 };
 
 /// One line when the app's SDK ([app]) and this server differ, else null.

@@ -38,6 +38,10 @@ void main() {
         client.getUrl(Uri.parse('https://example.invalid/path?secret=1')),
         throwsA(isA<SocketException>()),
       );
+      await expectLater(
+        client.postUrl(Uri.parse('https://example.invalid/write')),
+        throwsA(isA<SocketException>()),
+      );
       expect(
         File('${file.path}.unmocked').readAsStringSync(),
         'example.invalid',

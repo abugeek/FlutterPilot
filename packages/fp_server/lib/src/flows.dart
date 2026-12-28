@@ -22,12 +22,26 @@ class HeadlessFlow {
         'Expected non-empty steps and optional scenario, clock.',
       );
     }
-    if (!steps.any((s) => s is Map && s['tool'] == 'assert_widget')) {
+    final explore = chainStep(steps.last)?.tool == 'assert_recovered';
+    if (explore) {
+      _validateProbe(steps);
+    } else if (!steps.any((s) => s is Map && s['tool'] == 'assert_widget')) {
       throw const FormatException(
         'Include an assert_widget to verify the result.',
       );
     }
-    final clock = plan['clock'];
+    return HeadlessFlow(
+      path_pkg.basename(file.path),
+      steps,
+      seedFor(root, plan['scenario'], plan['clock']),
+    );
+  }
+
+  static Map<String, dynamic> seedFor(
+    Directory root,
+    Object? name, [
+    Object? clock,
+  ]) {
     if (clock != null &&
         (clock is! String ||
             !clock.endsWith('Z') ||
@@ -36,7 +50,6 @@ class HeadlessFlow {
         'Use a UTC clock such as 2026-01-01T12:00:00Z.',
       );
     }
-    final name = plan['scenario'];
     final seed = <String, dynamic>{'clock': ?clock};
     if (name != null) {
       if (name is! String || !RegExp(r'^[a-z0-9_-]+$').hasMatch(name)) {
@@ -74,7 +87,7 @@ class HeadlessFlow {
       seed['httpMocks'] = scenario.mocks;
       seed['channelMocks'] = scenario.channelMocks;
     }
-    return HeadlessFlow(path_pkg.basename(file.path), steps, seed);
+    return seed;
   }
 }
 
@@ -83,26 +96,35 @@ String _brief(Object? value) {
   return line.length <= 240 ? line : '${line.substring(0, 240)}…';
 }
 
+HeadlessShell _flowShell(
+  HeadlessBuild build,
+  Directory snapshot,
+  Directory data,
+) => HeadlessShell(
+  build,
+  snapshot.path,
+  path_pkg.join(snapshot.path, 'kernel_blob.bin'),
+  {
+    ...headlessEnvironment(build.root, path_pkg.basename(data.path)),
+    'FLUTTERPILOT_FLOW': path_pkg.join(data.path, 'flow.json'),
+    'HOME': data.path,
+    if (Platform.isWindows) 'USERPROFILE': data.path,
+    for (final key in ['TMPDIR', 'TMP', 'TEMP'])
+      key: path_pkg.join(data.path, 'tmp'),
+  },
+);
+
 Future<bool> _runFlow(
   HeadlessBuild build,
   Directory snapshot,
   HeadlessFlow flow,
   int index,
 ) async {
+  if (chainStep(flow.steps.last)?.tool == 'assert_recovered') {
+    return _replayProbe(build, snapshot, flow, index);
+  }
   final data = snapshot.parent.createTempSync('flow-');
-  final shell = HeadlessShell(
-    build,
-    snapshot.path,
-    path_pkg.join(snapshot.path, 'kernel_blob.bin'),
-    {
-      ...headlessEnvironment(build.root, path_pkg.basename(data.path)),
-      'FLUTTERPILOT_FLOW': path_pkg.join(data.path, 'flow.json'),
-      'HOME': data.path,
-      if (Platform.isWindows) 'USERPROFILE': data.path,
-      for (final key in ['TMPDIR', 'TMP', 'TEMP'])
-        key: path_pkg.join(data.path, 'tmp'),
-    },
-  );
+  final shell = _flowShell(build, snapshot, data);
   final server = FlutterPilotServer(
     projectRoot: build.root,
     callLog: false,

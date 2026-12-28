@@ -28,14 +28,20 @@ class AppCrawler {
     caseSensitive: false,
   );
 
+  static bool isNavigation(Map<String, dynamic> element) {
+    final label = element['text'] ?? element['label'] ?? element['key'] ?? '';
+    return _navigationTypes.contains(element['type']) &&
+        label.toString().isNotEmpty &&
+        !_actionWords.hasMatch('$label');
+  }
+
   static Map<String, dynamic> inspectScreenForCrawl() {
     final interactive = PilotWidgetInspector.getInteractiveElements();
     final candidates = <Map<String, dynamic>>[];
     for (final el in interactive) {
       final type = (el['type'] ?? '').toString();
       final label = (el['text'] ?? el['label'] ?? el['key'] ?? '').toString();
-      if (!_navigationTypes.contains(type) || label.isEmpty) continue;
-      if (_actionWords.hasMatch(label)) continue;
+      if (!isNavigation(el)) continue;
       candidates.add({
         'label': label,
         'type': type,
