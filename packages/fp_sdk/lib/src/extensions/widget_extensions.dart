@@ -2679,39 +2679,10 @@ extension _WidgetExtensions on FlutterPilot {
       final condition = parameters['condition'];
       Future<Map<String, dynamic>> measure() async {
         final designQuality = parameters['designQuality'] == 'true';
-        final wantPreview =
-            condition != null && parameters['conditionPreview'] == 'true';
-        // When the preview's target pixelRatio matches AccessibilityAuditor's
-        // 1.0 capture (e.g. 2x Retina/mobile displays at scale: 0.5), encode
-        // PNG directly from the same ui.Image to avoid a second GPU raster.
-        final baseDpr =
-            (primaryView ??
-                    WidgetsBinding
-                        .instance
-                        .platformDispatcher
-                        .views
-                        .firstOrNull)
-                ?.devicePixelRatio ??
-            1.0;
-        final canReusePreview =
-            wantPreview && ((baseDpr * 0.5) - 1.0).abs() < 0.01;
-        String? reusedPreviewBase64;
-        // The contrast pass waits for resize animations. Read geometry and
-        // component styles afterwards so moving controls aren't sampled early.
-        final a11y = await AccessibilityAuditor.audit(
-          onCapturedImage: canReusePreview
-              ? (image) async {
-                  final png = await image.toByteData(
-                    format: ui.ImageByteFormat.png,
-                  );
-                  if (png != null) {
-                    reusedPreviewBase64 = base64Encode(
-                      png.buffer.asUint8List(),
-                    );
-                  }
-                }
-              : null,
-        );
+        // Sample and locate the anchor in this layout before yielding
+        // back to the app for the next capture or the settings restore.
+        final wantPreview = parameters['conditionPreview'] == 'true';
+        final a11y = await AccessibilityAuditor.audit(preview: wantPreview);
         final auditReport = UiHealthAuditor.audit(
           designQuality: designQuality,
           conventions: parameters['conventions'] == 'true',
@@ -2732,31 +2703,20 @@ extension _WidgetExtensions on FlutterPilot {
         // Check the screen identity inside the same temporary layout as
         // the geometry. A responsive breakpoint may replace a whole pane.
         final anchor = parameters['anchor'];
-        Element? locate() =>
-            _findTarget(anchor!, 'visible', exact: true, unique: true);
         if (anchor != null) {
-          final target = locate();
+          final target = _findTarget(
+            anchor,
+            'visible',
+            exact: true,
+            unique: true,
+          );
           auditReport['anchorVisible'] = target != null;
           if (target != null && condition != null && designQuality) {
             final grid = gridCapacity(target);
             if (grid != null) auditReport['grid'] = grid;
           }
         }
-        if (wantPreview) {
-          if (reusedPreviewBase64 != null) {
-            auditReport['conditionPreview'] = reusedPreviewBase64;
-          } else {
-            final shot = await FlutterPilot._captureScreenshotData(scale: 0.5);
-            if (shot != null) {
-              auditReport['conditionPreview'] = base64Encode(shot.bytes);
-            }
-          }
-          if (auditReport['conditionPreview'] != null &&
-              anchor != null &&
-              locate() == null) {
-            auditReport['anchorVisible'] = false;
-          }
-        }
+        await Future<void>.delayed(Duration.zero);
         return auditReport;
       }
 

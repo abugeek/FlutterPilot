@@ -460,6 +460,7 @@ class FlutterPilot {
         if (WidgetsBinding.instance.rootElement == null) return null;
         try {
           final h = UiHealthAuditor.audit(
+            summary: true,
             interactiveElements: interactiveElements,
           );
           return {
@@ -1338,21 +1339,17 @@ class FlutterPilot {
     _ActionTrace? trace,
   }) async {
     trace?.stage('capture');
+    final basePixelRatio = primaryView?.devicePixelRatio ?? 1.0;
+    final targetPixelRatio = (basePixelRatio * scale).clamp(
+      0.2,
+      basePixelRatio,
+    );
+    final captured = await ScreenCapture.image(pixelRatio: targetPixelRatio);
+    if (captured == null) return null;
+    var image = captured;
     try {
-      final basePixelRatio =
-          WidgetsBinding
-              .instance
-              .platformDispatcher
-              .implicitView
-              ?.devicePixelRatio ??
-          1.0;
-      final targetPixelRatio = (basePixelRatio * scale).clamp(
-        0.2,
-        basePixelRatio,
-      );
-      var image = await ScreenCapture.image(pixelRatio: targetPixelRatio);
       var marks = <Map<String, dynamic>>[];
-      if (image != null && labeled) {
+      if (labeled) {
         final interactive = PilotWidgetInspector.getInteractiveElements();
         final markedImage = await SetOfMark.overlayMarks(
           image,
@@ -1363,18 +1360,12 @@ class FlutterPilot {
         image = markedImage;
         marks = List.of(SetOfMark.activeMarks);
       }
-      if (image != null) {
-        trace?.stage('encode');
-        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-        image.dispose();
-        final bytes = byteData?.buffer.asUint8List();
-        if (bytes != null) {
-          return (bytes: bytes, marks: marks);
-        }
-      }
-    } catch (e) {
-      debugPrint('Screenshot error: $e');
+      trace?.stage('encode');
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) throw StateError('PNG encoding failed.');
+      return (bytes: Uint8List.sublistView(byteData), marks: marks);
+    } finally {
+      image.dispose();
     }
-    return null;
   }
 }

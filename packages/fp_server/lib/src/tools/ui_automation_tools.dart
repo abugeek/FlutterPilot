@@ -1773,7 +1773,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final auditParams = {
           'anchor': ?anchor as String?,
           'condition': ?condition,
-          if (condition != null && preview) 'conditionPreview': 'true',
+          if (preview) 'conditionPreview': 'true',
           if (designQuality) 'designQuality': 'true',
           if (learn) 'conventions': 'true',
           if (spec != null) 'designSpec': jsonEncode(spec),
@@ -1801,21 +1801,26 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               gaps.add('$label: $reason during $condition.');
             }
             conditions.add(proof);
-            if (!preview) return;
-            final png = data['conditionPreview'];
-            if (png is! String || png.isEmpty) {
-              gaps.add('$label: no preview under $condition.');
+          }
+          if (!preview) return;
+          final pixels = data['conditionPreview'];
+          if (condition != null || pixels != null) {
+            final image = auditPreview(pixels);
+            final name = condition == null
+                ? '$label preview'
+                : '$label · $condition';
+            if (image == null) {
+              gaps.add('$name: no preview.');
             } else {
+              final scale = image.capped ? 'size limited' : '0.5×';
+              previewContent.add(TextContent(text: '$name ($scale)'));
               previewContent.add(
-                TextContent(text: '$label · $condition (0.5×)'),
-              );
-              previewContent.add(
-                ImageContent(data: png, mimeType: 'image/png'),
+                ImageContent(data: image.png, mimeType: 'image/png'),
               );
             }
             return;
           }
-          if (!preview) return;
+          // Older SDKs only return an inline preview under a condition.
           final shot = await _callExtensionRaw(
             'ext.flutterpilot.captureScreenshot',
             {'scale': '0.5'},
