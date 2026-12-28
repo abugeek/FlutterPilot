@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `launch_app(device: "headless")` runs the app without a window or a native
+  build, in 5-7 s once built; `headless-2` and so on run beside it, each with
+  its own stored data.
 - A frozen phone or emulator no longer hangs a call for good: the answer comes
   within about 20 s and says that the device is frozen.
 - `launch_app` runs a shell script named in `launch.json` on Windows, with the

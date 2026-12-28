@@ -85,7 +85,10 @@ class DeviceRuntimeContext {
   final InteractiveElements interactiveElements = InteractiveElements();
   ScreenshotFrame? previousScreenshot;
 
-  /// The VM's `operatingSystem` (`ios`, `android`, `macos`, ...).
+  /// The viewport a headless app was given.
+  ({int width, int height})? headlessSize;
+
+  /// `headless`, or the VM's `operatingSystem` (`ios`, `android`, `macos`, ...).
   String? operatingSystem;
 
   /// The VM's `targetCPU` (`Web`, `x64`, `arm64`, ...).

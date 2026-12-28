@@ -1,5 +1,8 @@
 ## Unreleased
 
+- `headless.dart`: what a headless `launch_app` wraps the app's `main` in, with
+  stand-ins for shared_preferences, secure storage, connectivity and
+  package_info.
 - Design audits recognize a 4dp grid that the app scales to the screen (×0.96)
   and no longer list every gap of it.
 - An action does not call errors new that `get_errors` has shown.

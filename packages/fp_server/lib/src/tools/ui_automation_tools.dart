@@ -2513,7 +2513,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               : null;
           // Windows resizes the client area directly. macOS resizes the
           // outer window, so restoring its client area would lose the title bar.
-          final restoreSize = context?.operatingSystem == 'windows'
+          final restoreSize =
+              const {'windows', headless}.contains(context?.operatingSystem)
               ? initialSize
               : initialOs;
           if (restore &&
@@ -2522,6 +2523,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                       const {
                         'macos',
                         'windows',
+                        headless,
                       }.contains(context?.operatingSystem) &&
                       restoreSize == null))) {
             return invalid(
@@ -2578,6 +2580,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   const {
                     'macos',
                     'windows',
+                    headless,
                   }.contains(context?.operatingSystem)) {
                 usedOsResize = true;
               }
@@ -2587,6 +2590,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                     const {
                       'macos',
                       'windows',
+                      headless,
                     }.contains(context?.operatingSystem)) {
                   matrixBuffer.writeln(
                     '• $vp ($dim) resize failed. ${osResized.line}',

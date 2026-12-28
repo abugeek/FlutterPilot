@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:fp_server/src/app_launcher.dart' show browserFlagsFor;
 import 'package:fp_server/src/dtd_discovery.dart';
+import 'package:fp_server/src/headless.dart';
 import 'package:fp_server/src/web_limits.dart';
 import 'package:fp_server/src/zero_code.dart';
 
@@ -31,7 +32,8 @@ Future<void> main(List<String> args) async {
   final verbose = args.contains('--verbose');
   final isDesktop = const {'macos', 'linux', 'windows'}.contains(device);
   final isWeb = device == 'chrome' || device == 'web-server';
-  final isMobile = !isDesktop && !isWeb;
+  final isHeadless = device == headless;
+  final isMobile = !isDesktop && !isWeb && !isHeadless;
   final isIos = isMobile && !device.startsWith('emulator');
   final repo = Directory.fromUri(Platform.script.resolve('../../..')).path;
   final serverDir = '${repo}packages/fp_server';
@@ -151,6 +153,9 @@ Future<void> main(List<String> args) async {
     }
 
     print('▶ flutter run -d $device (first build can take a few minutes)');
+    if (isHeadless) {
+      writeHeadlessEntrypoint(Directory(app), 'lib/main.dart');
+    }
     flutter = await Process.start(
       'flutter',
       [
@@ -159,7 +164,8 @@ Future<void> main(List<String> args) async {
         // What `flutterpilot dev` passes; lets a server find the app (§3.1).
         '--vmservice-out-file=.dart_tool/flutterpilot_vm_uri',
         '-d',
-        device,
+        isHeadless ? headlessFlutterDevice : device,
+        if (isHeadless) ...['-t', headlessEntrypointFile(Directory(app))],
         ...browserFlagsFor(device),
       ],
       workingDirectory: app,
@@ -1145,6 +1151,13 @@ Future<void> main(List<String> args) async {
           // The size flutter create's runner opens with.
           {'windowSize': device == 'windows' ? '1280x720' : '800x600'},
           [device == 'windows' ? 'viewport now 1280x720' : 'viewport now 800x'],
+        );
+      } else if (isHeadless) {
+        await check(
+          'window size on a headless run',
+          'set_app_settings',
+          {'windowSize': '800x600'},
+          ['✓ window 800x600'],
         );
       } else if (device != 'macos') {
         await check(

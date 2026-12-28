@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
+import 'headless.dart';
 import 'start_command.dart';
 import 'vm_discovery.dart';
 
@@ -62,6 +63,7 @@ class LaunchCommand {
     this.command, {
     required this.fromConfig,
     this.takesDevice = false,
+    this.label,
   });
 
   final List<String> command;
@@ -74,8 +76,11 @@ class LaunchCommand {
   /// was put in.
   final bool takesDevice;
 
+  /// What to call the command in messages, when its arguments say little.
+  final String? label;
+
   @override
-  String toString() => command.join(' ');
+  String toString() => label ?? command.join(' ');
 }
 
 /// Whether [root] starts its app its own way ([launchConfigFile]): `target`
@@ -135,6 +140,34 @@ LaunchCommand launchCommandFor(
   String? target,
   String? mode,
 }) {
+  if (isHeadless(device)) {
+    if (mode == 'profile') {
+      throw const FormatException('A headless run is a debug build only.');
+    }
+    if (hasLaunchConfig(root) && !launchConfigTakesDevice(root)) {
+      throw const FormatException(
+        '$launchConfigFile starts the app on its own device: put \${device} '
+        'in its command to run it headless.',
+      );
+    }
+    if (!hasLaunchConfig(root)) {
+      writeHeadlessEntrypoint(root, target ?? 'lib/main.dart');
+      return LaunchCommand(
+        [...serverCommand, headlessFlag, root.absolute.path, device!],
+        fromConfig: false,
+        label: device,
+      );
+    }
+    // The project's own script decides the build (its dart-defines): it runs
+    // on the test shell as on any device, only without [runHeadlessApp]'s
+    // build cache.
+    final base = launchCommandFor(root, device: headlessFlutterDevice);
+    return LaunchCommand(
+      headlessCommand(root, base.command),
+      fromConfig: true,
+      takesDevice: true,
+    );
+  }
   if (hasLaunchConfig(root)) {
     final config = _readLaunchConfig(root);
     final takesDevice = config.command.any(
@@ -450,6 +483,17 @@ List<File> runningLaunchLogs(Directory root, {String? device}) {
   }
 }
 
+/// The headless runs going on in [root] and where each answers, from their own
+/// logs: the platform is the same for all, so it cannot tell them apart.
+Map<String, String> runningHeadless(Directory root) => {
+  for (final log in runningLaunchLogs(root))
+    if (RegExp(
+          r'^flutterpilot_run\.(.+)\.log$',
+        ).firstMatch(p.basename(log.path))?.group(1)
+        case final name? when isHeadless(name))
+      name: ?vmServiceUriIn(log.readAsStringSync()),
+};
+
 final _winKernel32 = Platform.isWindows ? _WinKernel32() : null;
 
 class _WinKernel32 {
@@ -500,6 +544,15 @@ bool _isRunning(int pid) {
   }
 }
 
+bool get _compiled =>
+    !p.basenameWithoutExtension(Platform.resolvedExecutable).startsWith('dart');
+
+/// What runs this server again, for its own subcommands.
+List<String> get serverCommand => [
+  Platform.resolvedExecutable,
+  if (!_compiled) Platform.script.toFilePath(),
+];
+
 /// Starts [command] in [root] under a supervisor (this same executable with
 /// `--supervise`) that is detached from the MCP server: the app keeps
 /// running when the agent's session ends, and the next one finds it.
@@ -517,7 +570,7 @@ Future<void> startSupervised(
   startLaunchLog(root, device: device);
   final slot = launchSlot(device);
   final exe = Platform.resolvedExecutable;
-  final compiled = !p.basenameWithoutExtension(exe).startsWith('dart');
+  final compiled = _compiled;
   if (Platform.isMacOS && compiled) {
     final app = await macLauncherApp(exe);
     if (app != null) {

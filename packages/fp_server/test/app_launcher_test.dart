@@ -248,6 +248,25 @@ void main() {
       expect(logs('ios'), ['flutterpilot_run.ios.log']);
     });
 
+    test('headless runs are told apart by their own logs', () {
+      for (final (name, uri) in [
+        ('headless', 'http://127.0.0.1:1/a=/'),
+        ('headless-2', 'http://127.0.0.1:2/b=/'),
+        ('macos', 'http://127.0.0.1:3/c=/'),
+      ]) {
+        File('${tmp.path}/${launchFileFor(launchLogFile, name)}')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('A Dart VM Service on x is available at: $uri');
+        File(
+          '${tmp.path}/${launchFileFor(launchPidFile, name)}',
+        ).writeAsStringSync('$pid');
+      }
+      expect(runningHeadless(tmp), {
+        'headless': 'http://127.0.0.1:1/a=/',
+        'headless-2': 'http://127.0.0.1:2/b=/',
+      });
+    });
+
     test('a new log keeps the previous one per device', () {
       File('${tmp.path}/${launchFileFor(launchLogFile, 'ios')}')
         ..createSync(recursive: true)

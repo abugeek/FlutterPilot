@@ -1,5 +1,5 @@
 FlutterPilot drives a running Flutter app in debug or profile mode.
-- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed. Without fp_sdk, inspection only.
+- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed ("headless": no window). Without fp_sdk, inspection only.
 - <!-- include: finding-widgets -->
 - <!-- include: batching -->
 - Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.

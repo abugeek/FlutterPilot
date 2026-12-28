@@ -4,6 +4,7 @@ import 'package:logging/logging.dart' as logging;
 
 import '../fp_server.dart';
 import 'app_launcher.dart';
+import 'headless.dart';
 import 'tool_profiles.dart';
 
 /// The `fp_server` command: parses [args], starts the MCP server
@@ -15,6 +16,9 @@ Future<void> runFlutterPilotServer(List<String> args) async {
   // its output and pid on disk (app_launcher.dart).
   if (args.isNotEmpty && args.first == superviseFlag) {
     exit(await superviseLaunch(args.sublist(1)));
+  }
+  if (args.length == 3 && args.first == headlessFlag) {
+    exit(await runHeadlessApp(args.sublist(1)));
   }
   final parser = ArgParser()
     ..addOption(

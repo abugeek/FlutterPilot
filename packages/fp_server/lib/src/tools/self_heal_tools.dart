@@ -155,6 +155,13 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
           ],
         );
       }
+      if (service == 'hotRestart' && context.headlessSize != null) {
+        try {
+          await _resizeHeadless(context, context.headlessSize!);
+        } catch (_) {
+          // The restart itself worked; the summary shows the viewport.
+        }
+      }
       if (service == 'reloadSources' &&
           !verifySettled &&
           p['waitForSettled'] != false) {
@@ -323,7 +330,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
     try {
       for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
         final isolate = await vm.getIsolate(ref.id!);
-        var uri = isolate.rootLib?.uri;
+        var uri = appRootLibrary(isolate);
         if (uri != null && uri.startsWith('package:')) {
           uri = (await vm.lookupResolvedPackageUris(ref.id!, [
             uri,

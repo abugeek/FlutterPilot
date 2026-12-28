@@ -7,7 +7,7 @@ library;
 /// repeat. What a single tool does belongs in its description.
 const serverInstructions = '''
 FlutterPilot drives a running Flutter app in debug or profile mode.
-- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed. Without fp_sdk, inspection only.
+- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed ("headless": no window). Without fp_sdk, inspection only.
 - Find a widget by its key, a selector ("ElevatedButton['Log in']") or its visible text.
 - When the steps are known, send them in one call: fill_form, execute_action_chain, tap_widget(waitFor: ...).
 - Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.

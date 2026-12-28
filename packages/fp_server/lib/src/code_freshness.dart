@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:vm_service/vm_service.dart';
 
+import 'headless.dart';
 import 'reload_failure.dart';
 
 typedef AppSource = ({
@@ -49,7 +50,7 @@ class FreshnessSource {
       final id = ref.id;
       if (id == null) continue;
       final isolate = await vm.getIsolate(id);
-      var uri = isolate.rootLib?.uri;
+      var uri = appRootLibrary(isolate);
       if (uri != null && uri.startsWith('package:')) {
         uri = (await vm.lookupResolvedPackageUris(id, [uri])).uris?.firstOrNull;
       }

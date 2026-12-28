@@ -718,6 +718,14 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
         context?.isWeb == false) {
       return (line: '✓ $label (already at $before)', failed: false);
     }
+    if (context?.operatingSystem == headless) {
+      try {
+        await _resizeHeadless(context!, size);
+      } catch (e) {
+        return (line: '✗ $label: $e', failed: true);
+      }
+      return (line: '✓ $label', failed: false);
+    }
     final problem = await resizeAppWindow(
       // A web app's VM reports the host's OS; the browser owns its window.
       operatingSystem: context?.isWeb ?? false
@@ -769,6 +777,26 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
       );
     }
     return (line: '✓ $label (viewport now $after)', failed: false);
+  }
+
+  /// Resizes a headless app and remembers the size: a hot restart goes back
+  /// to the shell's own.
+  @override
+  Future<void> _resizeHeadless(
+    DeviceRuntimeContext context,
+    ({int width, int height}) size,
+  ) async {
+    final service = context.service!;
+    await resizeHeadless(
+      service,
+      (await _uiIsolateId(service, null))!,
+      width: size.width,
+      height: size.height,
+    );
+    context.headlessSize = size;
+    await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
+      'timeoutMs': '500',
+    });
   }
 
   List<String> _extractRoutePaths(Object? data, [String parent = '']) {

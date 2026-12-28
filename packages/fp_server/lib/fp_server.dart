@@ -34,6 +34,7 @@ import 'src/generated/guidance.g.dart';
 import 'src/gesture.dart';
 import 'src/golden_test_source.dart';
 import 'src/hang_diagnosis.dart';
+import 'src/headless.dart';
 import 'src/source_span.dart';
 import 'src/design_reference.dart';
 import 'src/failure_guard.dart';
@@ -265,7 +266,7 @@ abstract class _FlutterPilotServerBase {
     VmService vm,
     String isolateId,
   ) async {
-    var uri = (await vm.getIsolate(isolateId)).rootLib?.uri;
+    final uri = appRootLibrary(await vm.getIsolate(isolateId));
     if (uri == null) return null;
     if (uri.startsWith('package:')) {
       final resolved = (await vm.lookupResolvedPackageUris(isolateId, [
@@ -279,10 +280,15 @@ abstract class _FlutterPilotServerBase {
     if (!uri.startsWith('file:')) return null;
     final path = Uri.parse(uri).path;
     final lib = path.lastIndexOf('/lib/');
-    if (lib < 0) return null;
-    final root = fileSystemPath(path.substring(0, lib));
+    final root = lib < 0 ? null : fileSystemPath(path.substring(0, lib));
     final pubspec = File('$root/pubspec.yaml');
-    if (!pubspec.existsSync()) return null;
+    if (root == null || !pubspec.existsSync()) {
+      // Started from outside lib/: a tool/ entrypoint or a headless run.
+      final file = Uri.parse(uri).toFilePath();
+      final folder = projectRootOfFile(file);
+      if (folder == null) return null;
+      return (root: fileSystemPath(folder), mainImport: uri);
+    }
     final name = RegExp(
       r'^name:\s*([A-Za-z0-9_]+)',
       multiLine: true,
@@ -576,7 +582,7 @@ abstract class _FlutterPilotServerBase {
           }
           final rpcs = isolate.extensionRPCs ?? const <String>[];
           if (!rpcs.any((r) => r.startsWith('ext.flutter.'))) continue;
-          final root = isolate.rootLib?.uri ?? '';
+          final root = appRootLibrary(isolate) ?? '';
           final package = RegExp(r'^package:[^/]+/').stringMatch(root);
           return diagnoseNoAnswer(
             vm,
@@ -913,6 +919,11 @@ abstract class _FlutterPilotServerBase {
   /// An error result when [name] would draw the screen of a phone that is
   /// off or locked, else null.
   Future<CallToolResult?> _hiddenPhoneRefusal();
+
+  Future<void> _resizeHeadless(
+    DeviceRuntimeContext context,
+    ({int width, int height}) size,
+  );
 
   /// Resizes the desktop app window to `WIDTHxHEIGHT` via the host OS.
   Future<({String line, bool failed})> _setWindowSize(
@@ -1456,7 +1467,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     try {
       _nativeCrash = null;
       final vm = await _vmService!.getVM();
-      activeContext.operatingSystem = vm.operatingSystem;
+      final platform = await appPlatform(_vmService!, vm);
+      activeContext.operatingSystem = platform;
       activeContext.identify(vm);
       activeContext.targetCPU = vm.targetCPU;
       try {
@@ -1465,12 +1477,12 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         );
         _scheduleToolVisibility();
       } catch (_) {}
-      await _updateNativeToolVisibility(vm.operatingSystem, pid: vm.pid);
-      _crashTarget = vm.pid == null || vm.operatingSystem == null
+      await _updateNativeToolVisibility(platform, pid: vm.pid);
+      _crashTarget = vm.pid == null || platform == null
           ? null
           : CrashTarget(
               pid: vm.pid!,
-              operatingSystem: vm.operatingSystem!,
+              operatingSystem: platform,
               since: DateTime.now(),
               simulatorUdid: _simulatorApp?.udid,
               iosDevice: _iosDeviceApp?.device,
@@ -2339,7 +2351,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       final vm = await service.getVM();
       context
         ..identify(vm)
-        ..operatingSystem = vm.operatingSystem
+        ..operatingSystem = await appPlatform(service, vm)
         ..targetCPU = vm.targetCPU
         ..connectionGeneration = _connectionGeneration
         ..hasSdk = await _waitForSdkExtensions(service);
@@ -2513,7 +2525,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (root == null) {
       var resolved = creationLocationRoot(_projectRoot.absolute.path);
       try {
-        var uri = (await vm.getIsolate(isolateId)).rootLib?.uri;
+        var uri = appRootLibrary(await vm.getIsolate(isolateId));
         if (uri != null && uri.startsWith('package:')) {
           uri = (await vm.lookupResolvedPackageUris(isolateId, [
             uri,
@@ -2522,7 +2534,13 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (uri != null && uri.startsWith('file:')) {
           final path = Uri.parse(uri).path;
           final lib = path.lastIndexOf('/lib/');
-          if (lib > 0) resolved = path.substring(0, lib);
+          if (lib > 0) {
+            resolved = path.substring(0, lib);
+          } else if (projectRootOfFile(Uri.parse(uri).toFilePath())
+              case final folder?) {
+            // A tool/ entrypoint.
+            resolved = creationLocationRoot(folder);
+          }
         }
       } catch (_) {}
       root = _appRootByIsolate[isolateId] = resolved;

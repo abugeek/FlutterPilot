@@ -135,6 +135,7 @@ Future<ProcessResult> runProgram(
 Future<Process> startProgram(
   List<String> command, {
   String? workingDirectory,
+  Map<String, String>? environment,
   ProcessStartMode mode = ProcessStartMode.normal,
 }) {
   final start = startCommandFor(command, workingDirectory: workingDirectory);
@@ -142,6 +143,7 @@ Future<Process> startProgram(
     start.executable,
     start.arguments,
     workingDirectory: workingDirectory,
+    environment: environment,
     runInShell: start.runInShell,
     mode: mode,
   );

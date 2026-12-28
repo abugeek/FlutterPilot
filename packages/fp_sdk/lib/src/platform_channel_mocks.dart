@@ -44,6 +44,10 @@ class PlatformChannelMocks {
   static const _maxCalls = 200;
   static const _pigeon = 'dev.flutter.pigeon.';
 
+  /// Answers for a native side that does not exist (a headless run), after
+  /// the mocks; null for a channel it does not cover.
+  static ByteData? Function(String channel, ByteData? message)? standIn;
+
   static bool _installed = false;
   static final _mocks = <String, Map<String, Object?>>{};
   static final _calls = ListQueue<PlatformCall>();
@@ -261,6 +265,11 @@ class _Messenger extends BinaryMessenger {
     final hit = PlatformChannelMocks._intercept(channel, message);
     if (hit.mocked) return Future.value(hit.reply);
     final call = hit.call;
+    if (PlatformChannelMocks.standIn?.call(channel, message)
+        case final reply?) {
+      call?.outcome = 'answered';
+      return Future.value(reply);
+    }
     final sent = _inner.send(channel, message);
     if (call == null || sent == null) return sent;
     return sent.then((reply) {
