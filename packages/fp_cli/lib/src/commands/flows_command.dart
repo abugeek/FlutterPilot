@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:args/args.dart';
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
@@ -39,6 +40,18 @@ class FlowsCommand extends Command<void> {
     if (workers == null || workers < 1) {
       usageException('Choose a positive --workers count.');
     }
+    await runHeadlessCommand(project, args, [
+      '--flow-workers=$workers',
+      '--',
+      for (final path in args.rest) p.absolute(path),
+    ]);
+  }
+
+  static Future<void> runHeadlessCommand(
+    String project,
+    ArgResults args,
+    List<String> options,
+  ) async {
     final server = await SmokeCommand.serverCommand(
       project,
       executable: args['server'] as String?,
@@ -47,12 +60,7 @@ class FlowsCommand extends Command<void> {
     // One server owns the build, all the shells and their VM connections.
     final process = await Process.start(
       server.executable,
-      [
-        ...server.args,
-        '--flow-workers=$workers',
-        '--',
-        for (final path in args.rest) p.absolute(path),
-      ],
+      [...server.args, ...options],
       workingDirectory: server.workingDirectory,
       mode: ProcessStartMode.inheritStdio,
     );

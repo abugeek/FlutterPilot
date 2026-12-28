@@ -1,5 +1,6 @@
 import 'package:mcp_dart/mcp_dart.dart';
 
+import 'redaction.dart';
 import 'retired_tools.dart';
 
 /// execute_action_chain: steps in the shape every tool that runs other tools
@@ -373,7 +374,10 @@ ChainPreflight preflightChain(
 /// The SDK must additionally approve every actual destination of enter_text.
 bool recordableStep(ChainStep step) {
   final a = step.arguments;
-  if (a.containsKey('ref') ||
+  // A selector, assertion or route may carry the same credentials as
+  // typed input. Masking it would silently change the recorded action.
+  if (Redaction.text('$a') != '$a' ||
+      a.containsKey('ref') ||
       a.containsKey('mark') ||
       RegExp(
         r'^(?:#|mark:?)\d+$',

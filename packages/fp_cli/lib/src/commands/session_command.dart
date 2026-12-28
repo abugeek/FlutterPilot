@@ -323,6 +323,16 @@ bool approvedRecording(Object? verdict, int count) =>
     verdict['completedSteps'] == count &&
     verdict['totalSteps'] == count;
 
+// Session arguments are saved locally, before MCP output redaction.
+// Reject recognizable credentials even in route queries and mock bodies.
+final _credential = RegExp(
+  r'\b(bearer|basic|token)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+|'
+  r"""(passw(or)?d|passcode|passphrase|pwd|secret|token|api[_-]?key|"""
+  r"""access[_-]?key|private[_-]?key|authorization|cookie|session[_-]?id|"""
+  r"""credential|jwt|\b(pin|otp|cvv|cvc))["']?\s*[:=]""",
+  caseSensitive: false,
+);
+
 /// Refuse unsupported step shapes before dispatch.
 List recordingSteps(String tool, Map arguments) {
   final steps = tool == 'execute_action_chain'
@@ -357,6 +367,11 @@ List recordingSteps(String tool, Map arguments) {
       throw StateError('Record simple chain steps without forms.');
     }
     final a = step['arguments'] as Map;
+    if (_credential.hasMatch('$a')) {
+      throw StateError(
+        'Use synthetic data without credentials in recorded flows.',
+      );
+    }
     if (a['screenshot'] == true ||
         a.containsKey('ref') ||
         a.containsKey('mark') ||

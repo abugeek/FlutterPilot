@@ -22,7 +22,13 @@ not verify the feature.
 }
 ```
 
-Both setup fields are optional. This example reads
+All setup fields are optional. Add `"windowSize": "800x600"` at the top level
+to keep the old shell layout. Both `fp check` and `fp flows` now default to
+390×844, including for older files. For a bare array, wrap it as
+`{"windowSize":"800x600","steps":[...]}`. No file is migrated. Previously
+passing cases may expose overflows or need to scroll to a control.
+
+This example reads
 `flutterpilot/scenarios/empty.json` before the first request.
 
 ```json
@@ -62,6 +68,41 @@ reported step and JSON line, any Dart location from the SDK and the
 screenshot in `flutterpilot/reports/`. A compiler failure prevents replay
 and has no screenshot.
 
+## Find regression cases
+
+Run `fp explore` in a trusted test app. For network data, pass the name
+of a mocks-only scenario, for example `fp explore --scenario local`.
+The same HTTP guard and isolation limits described below apply from
+startup. The explorer can press any visible button, including Submit.
+Use only apps whose requests go through that guard. Never point other
+clients, background isolates or native code at real services.
+
+The defaults are `--workers 3 --seconds 120 --seed 1`. The budget covers
+search and confirmation after building. Every attempt uses a new headless
+process and data directory. It lays out the render tree and MediaQuery at
+390×844, with landscape and large-text probes. The engine's raw FlutterView
+metrics remain those of the shell. The seed shuffles candidate actions.
+With several workers, the first to finish can add more actions. Timing
+and app data can change the paths tried before the cutoff.
+
+The report under `flutterpilot/reports/` lists observed controls and
+untried ones. It cannot count controls on screens it never saw. The search
+tries paths up to seven steps. For each source location and cause, it tries
+shorter subsequences in order of length and saves a case only after two
+more independent reproductions. The screenshot for a hang precedes the
+action. A spinner lasting ten seconds or a forward button with no visible
+effect for two seconds is an observation, not proof of intent.
+
+Each generated `flutterpilot/flows/explore-*.json` ends with the flow-only
+check `{"tool":"assert_recovered","arguments":{"kind":"overflow"}}` (kind varies) in place of `assert_widget`. Run `fp flows` after a
+fix. The check repeats the probes without relying on the old line number.
+Missing targets, unmocked HTTP or another detected failure can still fail
+the flow. Keep reports local and review selectors before sharing a flow.
+
+Exit 1 means confirmed findings. Exit 2 indicates an inconclusive run
+such as missing mocks, incomplete attempts or an unconfirmed candidate. Exit 0 means no
+confirmed findings in the coverage reported.
+
 ## Record while driving
 
 Add `saveFlow: "search"` to `execute_action_chain` with an `assert_widget`.
@@ -100,8 +141,8 @@ bodies can contain data the SDK cannot classify.
   Flows refuse scripts and unsupported build options.
 - For `fp flows`, Flutter assembles once per command. A bounded queue starts a fresh
   Flutter test shell per file from the same snapshot without hot reload.
-  Workers keep the shell's default 800×600 viewport. Phone resizing
-  requires an interactive launch with the expression compiler.
+  The render tree and root MediaQuery use the flow size. Code that reads
+  FlutterView directly still sees the underlying test shell.
   Each has temporary home, temp and plugin data directories. This does
   not sandbox native code, arbitrary files or shared external services.
 - A wired DioPilotInterceptor serves the mocks. Unmatched HTTP reaching

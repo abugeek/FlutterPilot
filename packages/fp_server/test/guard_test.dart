@@ -90,6 +90,12 @@ void main() {
       expect(accepts('enter_text', {'text': 'x', 'submit': true}), false);
       expect(accepts('tap_widget', {'ref': 'e1'}), false);
       expect(accepts('tap_widget', {'key': '#1'}), false);
+      expect(accepts('navigate_to', {'route': '/go?token=example'}), false);
+      expect(accepts('assert_widget', {'text': 'Bearer synthetic'}), false);
+      expect(
+        accepts('enter_text', {'key': 'notes', 'text': 'password=example'}),
+        false,
+      );
     },
   );
 }

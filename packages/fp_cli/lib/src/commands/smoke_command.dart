@@ -160,6 +160,7 @@ class SmokeCommand extends Command<void> {
     if (!routes.contains(start)) routes.insert(0, start);
 
     final screens = <ScreenResult>[];
+    final history = SmokeErrors();
     // A large-text pass per screen: the app's own scale and 2. Off when
     // --no-text-scale, or once an app has shown it cannot set the scale.
     var largeText = argResults!['text-scale'] as bool;
@@ -223,12 +224,7 @@ class SmokeCommand extends Command<void> {
         }
       }
       final errors = await s.call('get_errors', {});
-      final errorText =
-          errors.isError ||
-              errors.text.startsWith('No recent errors') ||
-              errors.text.startsWith('No errors')
-          ? ''
-          : errors.text;
+      final errorText = history.read(errors);
       final result = ScreenResult(
         route,
         audit: audit.isError ? 'Audit failed: ${audit.text}' : audit.text,

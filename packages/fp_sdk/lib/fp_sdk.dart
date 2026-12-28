@@ -37,6 +37,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'src/explore_screen.dart';
 import 'src/keep_awake.dart';
 import 'src/app_nap_stub.dart'
     if (dart.library.ffi) 'src/app_nap_ffi.dart'
@@ -273,7 +274,7 @@ class FlutterPilot {
   /// The contract with the FlutterPilot server, as a number both carry (see
   /// the server's sdk_protocol.dart): raised together whenever the server
   /// starts relying on something new here.
-  static const protocol = 4;
+  static const protocol = 5;
 
   /// Set by the app to describe work in progress that should survive (or not)
   /// navigation: `() => 'cart: 3 items, customer Acme'`, null when there is

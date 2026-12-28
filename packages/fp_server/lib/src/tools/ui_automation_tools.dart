@@ -3175,7 +3175,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             if (steps.length != inApp.length ||
                 steps.any((s) => !recordableStep(s))) {
               return error(
-                'Use stable in-app steps, simple enter_text and named control keys.',
+                'Use synthetic values, stable in-app steps, simple enter_text and named control keys.',
               );
             }
             final vm = (await _deviceContextForParameters(const {}))?.service;

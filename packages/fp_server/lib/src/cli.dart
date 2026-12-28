@@ -4,6 +4,7 @@ import 'package:logging/logging.dart' as logging;
 
 import '../fp_server.dart';
 import 'app_launcher.dart';
+import 'redaction.dart';
 import 'tool_profiles.dart';
 
 /// The `fp_server` command: parses [args], starts the MCP server
@@ -101,6 +102,9 @@ Future<void> runFlutterPilotServer(List<String> args) async {
     )
     ..addFlag('flow-guard', hide: true, negatable: false)
     ..addOption('flow-workers', hide: true)
+    ..addOption('explore-seconds', hide: true)
+    ..addOption('explore-seed', hide: true)
+    ..addOption('explore-scenario', hide: true)
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
     ..addOption(
       'log-level',
@@ -130,6 +134,22 @@ Future<void> runFlutterPilotServer(List<String> args) async {
   }
   if (results['flow-workers'] case final String workers) {
     try {
+      if (results['explore-seconds'] case final String seconds) {
+        if (uri != null || results.rest.isNotEmpty) {
+          throw const FormatException(
+            'Explore only starts private headless apps.',
+          );
+        }
+        exit(
+          await runExplore(
+            projectRoot ?? Directory.current,
+            workers: int.parse(workers),
+            seconds: int.parse(seconds),
+            seed: int.parse(results['explore-seed'] as String),
+            scenario: results['explore-scenario'] as String?,
+          ),
+        );
+      }
       exit(
         await runHeadlessFlows(
           projectRoot ?? Directory.current,
@@ -138,8 +158,11 @@ Future<void> runFlutterPilotServer(List<String> args) async {
         ),
       );
     } catch (e) {
-      stderr.writeln('Flow run failed: $e');
-      exit(1);
+      final explore = results['explore-seconds'] != null;
+      stderr.writeln(
+        '${explore ? "Exploration incomplete" : "Flow run failed"}: ${Redaction.text('$e')}',
+      );
+      exit(explore ? 2 : 1);
     }
   }
 

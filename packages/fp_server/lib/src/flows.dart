@@ -3,7 +3,15 @@ part of '../fp_server.dart';
 /// Same input as a session plan, optionally with a scenario and UTC clock.
 /// Reject unsupported state instead of silently running against an empty DB.
 class HeadlessFlow {
-  HeadlessFlow(this.name, this.steps, this.seed, this._source, this._path);
+  HeadlessFlow(
+    this.name,
+    this.steps,
+    this.seed,
+    this.windowSize,
+    this._source,
+    this._path,
+  );
+  final String windowSize;
   final String _path;
   final String _source;
 
@@ -55,20 +63,50 @@ class HeadlessFlow {
     final plan = raw is List ? {'steps': raw} : raw as Map;
     final steps = plan['steps'];
     if (plan.keys.any(
-          (k) => !const {'steps', 'scenario', 'clock'}.contains(k),
+          (k) =>
+              !const {'steps', 'scenario', 'clock', 'windowSize'}.contains(k),
         ) ||
         steps is! List ||
         steps.isEmpty) {
       throw const FormatException(
-        'Expected non-empty steps and optional scenario, clock.',
+        'Expected non-empty steps and optional scenario, clock, windowSize.',
       );
     }
-    if (!steps.any((s) => s is Map && s['tool'] == 'assert_widget')) {
+    final size = plan.containsKey('windowSize')
+        ? parseWindowSize('${plan["windowSize"]}')
+        : headlessDefaultSize;
+    if (size == null ||
+        size.width < 1 ||
+        size.height < 1 ||
+        size.width > 4096 ||
+        size.height > 4096) {
+      throw const FormatException(
+        'Use windowSize like "390x844" (up to 4096 per side).',
+      );
+    }
+    final explore = chainStep(steps.last)?.tool == 'assert_recovered';
+    if (explore) {
+      _validateProbe(steps);
+    } else if (!steps.any((s) => s is Map && s['tool'] == 'assert_widget')) {
       throw const FormatException(
         'Include an assert_widget to verify the result.',
       );
     }
-    final clock = plan['clock'];
+    return HeadlessFlow(
+      path_pkg.basename(file.path),
+      steps,
+      seedFor(root, plan['scenario'], plan['clock']),
+      '${size.width}x${size.height}',
+      source,
+      path_pkg.relative(file.absolute.path, from: root.absolute.path),
+    );
+  }
+
+  static Map<String, dynamic> seedFor(
+    Directory root,
+    Object? name, [
+    Object? clock,
+  ]) {
     if (clock != null &&
         (clock is! String ||
             !clock.endsWith('Z') ||
@@ -77,7 +115,6 @@ class HeadlessFlow {
         'Use a UTC clock such as 2026-01-01T12:00:00Z.',
       );
     }
-    final name = plan['scenario'];
     final seed = <String, dynamic>{'clock': ?clock};
     if (name != null) {
       if (name is! String || !RegExp(r'^[a-z0-9_-]+$').hasMatch(name)) {
@@ -115,13 +152,7 @@ class HeadlessFlow {
       seed['httpMocks'] = scenario.mocks;
       seed['channelMocks'] = scenario.channelMocks;
     }
-    return HeadlessFlow(
-      path_pkg.basename(file.path),
-      steps,
-      seed,
-      source,
-      path_pkg.relative(file.absolute.path, from: root.absolute.path),
-    );
+    return seed;
   }
 }
 
@@ -139,6 +170,84 @@ Map<String, String> _flowEnvironment(Directory root, Directory data) => {
     key: path_pkg.join(data.path, 'tmp'),
 };
 
+/// One private app per attempt. A warm worker waits at the restart gate
+/// while the previous attempt's data is deleted.
+class _FlowRun {
+  _FlowRun(this.build, this.snapshot, [this.warm]);
+  final HeadlessBuild build;
+  final Directory snapshot;
+  final _GuardShell? warm;
+  late final data = warm?.data ?? snapshot.parent.createTempSync('flow-');
+  late final shell =
+      warm ??
+      HeadlessShell(
+        build,
+        snapshot.path,
+        path_pkg.join(snapshot.path, 'kernel_blob.bin'),
+        _flowEnvironment(build.root, data),
+      );
+  late final server = FlutterPilotServer(
+    projectRoot: build.root,
+    callLog: false,
+    staticTools: true,
+  ).._flow = shell;
+  late final missed = File('${data.path}/flow.json.unmocked');
+  int? ready;
+
+  Future<CallToolResult> call(
+    String name, [
+    Map<String, dynamic> args = const {},
+  ]) => Future.sync(
+    () => server._toolCallbacks[name]!(args, FlutterPilotServer._localExtra),
+  );
+
+  Future<void> start(Map seed, String size) async {
+    File(
+      '${data.path}/flow.json',
+    ).writeAsStringSync(jsonEncode({...seed, 'windowSize': size}));
+    final launch = await call('launch_app', {'device': headless});
+    if (launch.isError) throw StateError('Headless launch failed.');
+    await server._resizeFlow(size);
+    ready = shell.timer.elapsedMilliseconds;
+  }
+
+  /// Read the HTTP marker *after* the app has stopped making requests.
+  Future<String?> close({required bool passed}) async {
+    try {
+      if (passed && warm != null && !warm!.retire) {
+        try {
+          await warm!
+              .park(server._vmService!)
+              .timeout(const Duration(seconds: 5));
+        } catch (_) {
+          await shell.stop();
+          rethrow;
+        }
+      } else {
+        await shell.stop();
+      }
+      return missed.existsSync() ? _brief(missed.readAsStringSync()) : null;
+    } finally {
+      try {
+        await server.stop();
+      } finally {
+        data.deleteSync(recursive: true);
+      }
+    }
+  }
+}
+
+extension on _FlutterPilotServerBase {
+  Future<void> _resizeFlow(String size) async {
+    final result = await _callExtensionRaw('ext.flutterpilot.crawlScreen', {
+      'size': size,
+    });
+    if (result.isError || result.data?['windowSize'] != size) {
+      throw StateError('Cannot verify $size layout. Update fp_sdk.');
+    }
+  }
+}
+
 Future<bool> _runFlow(
   HeadlessBuild build,
   Directory snapshot,
@@ -148,38 +257,20 @@ Future<bool> _runFlow(
   void Function(String) emit,
   _GuardShell? warm,
 ) async {
-  final data = warm?.data ?? snapshot.parent.createTempSync('flow-');
-  final shell =
-      warm ??
-      HeadlessShell(
-        build,
-        snapshot.path,
-        path_pkg.join(snapshot.path, 'kernel_blob.bin'),
-        _flowEnvironment(build.root, data),
-      );
-  final server = FlutterPilotServer(
-    projectRoot: build.root,
-    callLog: false,
-    staticTools: true,
-  ).._flow = shell;
-  Future<CallToolResult> call(
-    String name, [
-    Map<String, dynamic> args = const {},
-  ]) => Future.sync(
-    () => server._toolCallbacks[name]!(args, FlutterPilotServer._localExtra),
-  );
+  final run = _FlowRun(build, snapshot, warm);
+  if (chainStep(flow.steps.last)?.tool == 'assert_recovered') {
+    return _replayProbe(run, flow, index, reportName, emit);
+  }
+  final call = run.call;
+  final server = run.server;
+  final shell = run.shell;
   final failures = <String>[];
-  int? ready, failedStep;
+  int? failedStep;
   var completed = false;
   try {
-    File(
-      path_pkg.join(data.path, 'flow.json'),
-    ).writeAsStringSync(jsonEncode(flow.seed));
-    final launch = await call('launch_app', {
-      'device': headless,
-    }).timeout(const Duration(seconds: 60));
-    if (launch.isError == true) throw StateError('Headless launch failed.');
-    ready = shell.timer.elapsedMilliseconds;
+    await run
+        .start(flow.seed, flow.windowSize)
+        .timeout(const Duration(seconds: 60));
     final chain = await call('execute_action_chain', {'steps': flow.steps});
     final verdict = chain.structuredContent;
     if (chain.isError == true ||
@@ -234,9 +325,8 @@ Future<bool> _runFlow(
   } catch (e) {
     failures.add(_brief(e));
   }
-  final missed = File('${data.path}/flow.json.unmocked');
   try {
-    if ((failures.isNotEmpty || missed.existsSync()) &&
+    if ((failures.isNotEmpty || run.missed.existsSync()) &&
         server._vmService != null) {
       final shot = await call('capture_screenshot');
       final image = shot.content.whereType<ImageContent>().first;
@@ -251,27 +341,12 @@ Future<bool> _runFlow(
     failures.add('Screenshot unavailable: ${_brief(e)}');
   }
   try {
-    try {
-      if (warm != null && ready != null && !warm.retire) {
-        await warm.park(server._vmService!).timeout(const Duration(seconds: 5));
-      } else {
-        await shell.stop();
-      }
-    } catch (e) {
-      await shell.stop();
-      failures.add('Restart: ${_brief(e)}');
-    }
-    // A request can arrive between the last error check and shell exit.
-    if (missed.existsSync()) {
-      failures.add('Unmocked HTTP: ${_brief(missed.readAsStringSync())}');
-    }
-  } finally {
-    try {
-      await server.stop();
-    } finally {
-      data.deleteSync(recursive: true);
-    }
+    final missed = await run.close(passed: failures.isEmpty);
+    if (missed != null) failures.add('Unmocked HTTP: $missed');
+  } catch (e) {
+    failures.add('Cleanup: ${_brief(e)}');
   }
+  final ready = run.ready;
   if (warm?.trace case final trace?) emit(trace);
   if (failures.isNotEmpty && completed) {
     failedStep = flow.steps.length;
@@ -387,7 +462,7 @@ Future<int> _runFlows(
 
     final count = min(workers, flows.length);
     emit(
-      'Build + snapshot ${timer.elapsedMilliseconds}ms, $count worker(s), shell viewport',
+      'Build + snapshot ${timer.elapsedMilliseconds}ms, $count worker(s), layout ${flows.map((f) => f.windowSize).toSet().join(", ")}',
     );
     await Future.wait(List.generate(count, worker));
     if (inputs != null) {

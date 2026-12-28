@@ -224,7 +224,7 @@ void main() {
     }
   });
 
-  test('a shell exit discards only the private kernel', () async {
+  test('live shell sees a private snapshot and releases it on exit', () async {
     packages(['fp_sdk', 'flutter']);
     final bin = p.join(app.path, 'bin');
     final engine = Platform.isMacOS
@@ -246,7 +246,14 @@ void main() {
     script(p.join(bin, 'flutter'), r'echo "$@"');
     script(
       p.join(bin, 'cache/artifacts/engine', engine, 'flutter_tester'),
-      r'echo "$TMPDIR" > shell-temp; exit 17',
+      r'''echo "$TMPDIR" > shell-temp
+for arg in "$@"; do
+  case "$arg" in --flutter-assets-dir=*) assets=${arg#*=} ;; esac
+done
+echo "$assets" > shell-assets
+echo newer > .dart_tool/flutterpilot/bundle/kernel_blob.bin
+test "$(cat "$assets/kernel_blob.bin")" = bundle || exit 18
+exit 17''',
     );
     final data = headlessData(app, 'headless');
     final store = File('$data/plugins.bin')..createSync(recursive: true);
@@ -271,9 +278,12 @@ void main() {
     final temp = File(p.join(app.path, 'shell-temp')).readAsStringSync().trim();
     expect(p.basename(temp), startsWith('fp_tester.'));
     expect(Directory(temp).existsSync(), isFalse);
-    expect(File('$data/app.dill').existsSync(), isFalse);
+    final assets = File(
+      p.join(app.path, 'shell-assets'),
+    ).readAsStringSync().trim();
+    expect(Directory(assets).existsSync(), isFalse);
     expect(store.existsSync(), isTrue);
-    expect(bundle.readAsStringSync(), 'bundle');
+    expect(bundle.readAsStringSync().trim(), 'newer');
   }, skip: Platform.isWindows);
 
   test('sqflite runs on its FFI build when the app has it', () {

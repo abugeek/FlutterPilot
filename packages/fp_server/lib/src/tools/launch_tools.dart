@@ -130,8 +130,6 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
       if (!await _SelfHealToolsMixin._waitForRestartedApp(vm, sdk: true)) {
         throw StateError('No first frame with fp_sdk.');
       }
-      // Without flutter attach there is no VM expression compiler. Keep
-      // the test shell viewport instead of evaluating a dart:ui resize.
       await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
         'timeoutMs': '500',
       });

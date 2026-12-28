@@ -10,10 +10,10 @@ description: Inspect, drive and debug a running Flutter app through FlutterPilot
 Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
-- Tap, type and navigate by label or key.
-- `fp check` replays saved flows headlessly after edits. Use `fp check --install` for a Stop hook. See `docs/flows.md`.
-- **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
-- **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.
+- Tap or type by label or key.
+- `fp check` replays saved flows after edits. Use `fp check --install` for a Stop hook. See `docs/flows.md`.
+- `fp explore [--scenario NAME]` searches trusted test apps for failures and saves flows. Only SDK HTTP is guarded.
+- `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
 - **Crash Reports**: the exception, the failing source location, route and recent requests (`get_errors(report: true)`).

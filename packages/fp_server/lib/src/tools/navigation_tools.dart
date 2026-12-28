@@ -702,6 +702,14 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
       );
     }
     final label = 'window ${size.width}x${size.height}';
+    if (_flow != null) {
+      try {
+        await _resizeFlow('${size.width}x${size.height}');
+        return (line: '✓ $label', failed: false);
+      } catch (e) {
+        return (line: '✗ $label: $e', failed: true);
+      }
+    }
     final context = await _deviceContextForParameters(p);
     final vm = context?.service;
     final pid = vm == null ? null : (await vm.getVM()).pid;

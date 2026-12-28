@@ -5,6 +5,19 @@ import 'package:fp_cli/src/commands/session_command.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('recording refuses credential values outside typed fields', () {
+    for (final args in [
+      {'route': '/go?token=synthetic'},
+      {'body': '{"api_key":"synthetic"}'},
+      {'text': 'Bearer synthetic'},
+    ]) {
+      expect(
+        () => recordingSteps('mock_http_response', args),
+        throwsStateError,
+      );
+    }
+  });
+
   test('unsupported inputs are refused before any plan step', () {
     final tap = {
       'tool': 'tap_widget',

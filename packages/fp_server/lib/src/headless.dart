@@ -269,8 +269,8 @@ class HeadlessBuild {
 
   Future<int> assemble(
     IOSink log, {
-    String? kernel,
-    Directory? snapshot,
+    required Directory snapshot,
+    bool flow = true,
   }) async {
     _watchSignals();
     // One build at a time: every run writes the same bundle. The kernel is
@@ -280,7 +280,7 @@ class HeadlessBuild {
     ).openSync(mode: FileMode.write);
     try {
       await lock.lock(FileLock.blockingExclusive);
-      if (snapshot != null) {
+      if (flow) {
         if (!File.fromUri(
           _packages(root)['fp_sdk']!.resolve('src/headless_flow.dart'),
         ).existsSync()) {
@@ -305,20 +305,16 @@ class HeadlessBuild {
       ]);
       final code = await build.exitCode;
       if (code != 0) return code;
-      if (snapshot != null) {
-        // A later interactive launch may rebuild while workers are running.
-        for (final file in Directory(
-          bundle,
-        ).listSync(recursive: true, followLinks: false)) {
-          if (file is! File) continue;
-          final dest = File(
-            p.join(snapshot.path, p.relative(file.path, from: bundle)),
-          );
-          dest.parent.createSync(recursive: true);
-          file.copySync(dest.path);
-        }
-      } else {
-        File(p.join(bundle, 'kernel_blob.bin')).copySync(kernel!);
+      // Another command can rebuild while this app is still reading assets.
+      for (final file in Directory(
+        bundle,
+      ).listSync(recursive: true, followLinks: false)) {
+        if (file is! File) continue;
+        final dest = File(
+          p.join(snapshot.path, p.relative(file.path, from: bundle)),
+        );
+        dest.parent.createSync(recursive: true);
+        file.copySync(dest.path);
       }
     } finally {
       lock.closeSync();
@@ -407,14 +403,19 @@ Future<int> runHeadlessApp(
   IOSink log,
   Map<String, String> tempEnvironment,
 ) async {
-  final data = headlessData(root, device);
-  final kernel = File(p.join(data, 'app.dill'));
-  Directory(data).createSync(recursive: true);
+  final snapshot = Directory(headlessData(root, device))
+    ..createSync(recursive: true);
+  final assets = snapshot.createTempSync('assets-');
   final build = HeadlessBuild(root, target, defines);
-  final app = HeadlessShell(build, build.bundle, kernel.path, tempEnvironment);
+  final app = HeadlessShell(
+    build,
+    assets.path,
+    p.join(assets.path, 'kernel_blob.bin'),
+    tempEnvironment,
+  );
   final drains = <Future<void>>[];
   try {
-    final code = await build.assemble(log, kernel: kernel.path);
+    final code = await build.assemble(log, snapshot: assets, flow: false);
     if (code != 0) return code;
     final address = await app.start(log: log);
     if (address == null) return await app.process.exitCode;
@@ -439,7 +440,7 @@ Future<int> runHeadlessApp(
     } finally {
       // Private copy, never a cache input. Preserve the slot's plugin data.
       try {
-        if (kernel.existsSync()) kernel.deleteSync();
+        assets.deleteSync(recursive: true);
       } on FileSystemException {
         // Windows may still have the shell's mapping open.
       }
@@ -466,7 +467,7 @@ String headlessEntrypoint(Directory root, String target) {
   // Under lib/ a file must be imported as package:, or the app would have
   // two copies of it.
   final import = p.isWithin(lib, main)
-      ? 'package:${_appName(root)}/${p.url.joinAll(p.split(p.relative(main, from: lib)))}'
+      ? 'package:${headlessAppName(root)}/${p.url.joinAll(p.split(p.relative(main, from: lib)))}'
       : p.url.joinAll(p.split(p.relative(main, from: _folderIn(root))));
   final sqflite =
       packages.containsKey('sqflite') &&
@@ -576,7 +577,7 @@ Future<void> resizeHeadless(
 String _literal(String text) =>
     "'${text.replaceAll(r'\', r'\\').replaceAll("'", r"\'").replaceAll(r'$', r'\$')}'";
 
-String _appName(Directory root) =>
+String headlessAppName(Directory root) =>
     RegExp(r'^name:\s*([\w]+)', multiLine: true)
         .firstMatch(File(p.join(root.path, 'pubspec.yaml')).readAsStringSync())
         ?.group(1) ??

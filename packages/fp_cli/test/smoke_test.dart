@@ -2,6 +2,18 @@ import 'package:fp_cli/src/smoke.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('only new error blocks follow navigation, unreadable is not clean', () {
+    final history = SmokeErrors();
+    String read(String text) => history.read(McpAnswer(false, text, []));
+    const first = '--- Error (x1) ---\nOverflow\nLatest: 1';
+    const next = '--- Error (x2) ---\nOverflow\nLatest: 2';
+    expect(read(first), first);
+    expect(read(first), isEmpty);
+    expect(read('$first\n\n$next'), next);
+    expect(history.read(McpAnswer(true, 'Unavailable', [])), isNotEmpty);
+    expect(read(''), isNotEmpty);
+  });
+
   test('routePaths joins nested go_router paths, drops parameters', () {
     // The `get_navigation_stack(routes: true)` answer around the table, as
     // the server writes it: the `Path params:` map comes first.

@@ -192,7 +192,7 @@ Future<void> main() async {
               "import 'dart:io' show File, Platform;\nimport ",
             )
             .replaceFirst('Future<void> main() async {', r"""
-class Dirty { static bool ran = false; }
+class Dirty { static bool ran = false; static double? initialWidth; }
 
 Future<void> main() async {
   final channel = const OptionalMethodChannel('e2e/battery');
@@ -207,7 +207,8 @@ Future<void> main() async {
 """)
             .replaceFirst(
               "Text('Version A')",
-              "Text(String.fromEnvironment('FLOW_TITLE'))",
+              "Text(String.fromEnvironment('FLOW_TITLE')), "
+                  r"LayoutBuilder(builder: (c, box) => Text('Width ${box.maxWidth} / ${MediaQuery.sizeOf(c).width} / ${Dirty.initialWidth ??= MediaQuery.sizeOf(c).width}'))",
             ),
       );
       final config = File('$app/flutterpilot/launch.json')
@@ -223,7 +224,23 @@ Future<void> main() async {
               'tool': 'assert_widget',
               'arguments': {'text': 'Alternate', 'exact': true},
             },
+            {
+              'tool': 'assert_widget',
+              'arguments': {
+                'text': 'Width 390.0 / 390.0 / 390.0',
+                'exact': true,
+              },
+            },
           ]),
+        );
+      final wide = File('$app/wide.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            'windowSize': '800x600',
+            'steps': jsonDecode(
+              flow.readAsStringSync().replaceAll('390.0', '800.0'),
+            ),
+          }),
         );
       await sh('dart', [
         'run',
@@ -234,7 +251,7 @@ Future<void> main() async {
         '--workers',
         '2',
         flow.path,
-        flow.path,
+        wide.path,
       ], cwd: app);
       // The first flow dirties a static, preferences and a channel mock.
       // The same worker must see none of them, and run the edited code.
@@ -288,9 +305,30 @@ Future<void> main() async {
         );
       } finally {
         await sh('dart', [...check, '--stop'], cwd: app);
-        flow.deleteSync();
         config.deleteSync();
       }
+      // Exercise the exploration assertion in a fresh phone-sized shell.
+      flow.writeAsStringSync(
+        jsonEncode([
+          {
+            'tool': 'tap_widget',
+            'arguments': {'key': 'taskRow'},
+          },
+          {
+            'tool': 'assert_recovered',
+            'arguments': {'kind': 'exception'},
+          },
+        ]),
+      );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'flows',
+        '--local',
+        repo,
+        flow.path,
+      ], cwd: app);
+      flow.deleteSync();
     }
 
     print('▶ flutter run -d $device (first build can take a few minutes)');

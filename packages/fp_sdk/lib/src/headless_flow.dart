@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:clock/clock.dart';
 
+import 'explore_screen.dart';
 import 'network_simulation_io.dart';
 import 'restart_store.dart';
 
@@ -10,6 +11,9 @@ import 'restart_store.dart';
 void startHeadlessFlow(File file, void Function() start) {
   final seed = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
   final time = seed.remove('clock') as String?;
+  if (seed.remove('windowSize') case final String size) {
+    ExploreScreen.prepare(size);
+  }
   RestartStore.save(seed);
   guardFlowHttp(
     () {

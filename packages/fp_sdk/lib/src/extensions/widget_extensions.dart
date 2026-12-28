@@ -2740,7 +2740,14 @@ extension _WidgetExtensions on FlutterPilot {
       method,
       parameters,
     ) async {
-      final result = AppCrawler.inspectScreenForCrawl();
+      final result = switch (parameters) {
+        {'size': final String size} when ExploreScreen.enabled =>
+          await ExploreScreen.resize(size),
+        {'explore': 'true'} when ExploreScreen.enabled => ExploreScreen.inspect(
+          loading: FlutterPilot._progressShowing(),
+        ),
+        _ => AppCrawler.inspectScreenForCrawl(),
+      };
       return ServiceExtensionResponse.result(json.encode(result));
     });
 

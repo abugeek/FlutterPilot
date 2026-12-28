@@ -23,6 +23,17 @@ void main() {
         },
       ];
       expect(read(steps).steps, steps);
+      expect(read(steps).windowSize, '390x844');
+      expect(
+        read({'steps': steps, 'windowSize': '800 × 600'}).windowSize,
+        '800x600',
+      );
+      for (final size in [null, 123, '0x90', '320x00', '9000x400', 'wide']) {
+        expect(
+          () => read({'steps': steps, 'windowSize': size}),
+          throwsFormatException,
+        );
+      }
       expect(
         () => read([
           {'tool': 'tap_widget'},

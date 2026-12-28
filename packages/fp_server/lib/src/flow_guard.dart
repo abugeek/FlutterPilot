@@ -155,11 +155,11 @@ class _Guard {
       final target = _guardTarget(root, candidate.target);
       build = HeadlessBuild(root, target, candidate.defines);
       snapshot = owner.parent.createTempSync('guard-');
-      final logFile = File('${owner.parent.path}/guard.log');
+      final logFile = File('${snapshot!.path}/guard.log');
       final log = logFile.openWrite();
       int code;
       try {
-        code = await build!.assemble(log, snapshot: snapshot);
+        code = await build!.assemble(log, snapshot: snapshot!);
       } finally {
         await log.close();
       }
@@ -170,6 +170,7 @@ class _Guard {
           'Build failed. ${lines.skip(max(0, error)).take(10).join("\n")}',
         );
       }
+      logFile.deleteSync();
       compiler = GuardCompiler(build!, snapshot!);
       await compiler.compile([]);
       emit('Built guard');
