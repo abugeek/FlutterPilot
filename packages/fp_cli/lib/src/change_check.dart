@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 /// What `fp check` remembers of a project between runs: the edits it has
@@ -24,24 +25,27 @@ class ChangeCheck {
     }
   }
 
-  /// When the app's Dart code last changed: its own and that of the packages
-  /// it takes from a folder (a monorepo). Null without any.
-  int? lastEdit() {
-    int? newest;
+  /// Fingerprint Dart file names, sizes and modification times across the
+  /// app and its local packages without starting a server or reading sources.
+  String lastEdit() {
+    final files = <String>[];
     for (final root in [project, ..._localPackages()]) {
       final lib = Directory(p.join(root, 'lib'));
       if (!lib.existsSync()) continue;
       try {
         for (final f in lib.listSync(recursive: true, followLinks: false)) {
           if (f is! File || !f.path.endsWith('.dart')) continue;
-          final at = f.lastModifiedSync().millisecondsSinceEpoch;
-          if (newest == null || at > newest) newest = at;
+          final stat = f.statSync();
+          files.add(
+            '${f.path}:${stat.modified.microsecondsSinceEpoch}:${stat.size}',
+          );
         }
       } on FileSystemException {
         // A file deleted during the scan: what was read still counts.
       }
     }
-    return newest;
+    // The newest mtime alone misses deletions and checkouts of older files.
+    return sha256.convert(utf8.encode(jsonEncode(files..sort()))).toString();
   }
 
   /// pub writes a path relative to the app for folder packages, and a
@@ -65,11 +69,11 @@ class ChangeCheck {
   }
 
   /// Whether [edit] is not what the last run checked.
-  bool isNew(int? edit) => edit != null && edit != _read()['checked'];
+  bool isNew(String edit) => edit != _read()['checked'];
 
   int get blocks => _read()['blocks'] as int? ?? 0;
 
-  void done(int? edit, {int blocks = 0}) {
+  void done(String edit, {int blocks = 0}) {
     _stamp.parent.createSync(recursive: true);
     _stamp.writeAsStringSync(jsonEncode({'checked': edit, 'blocks': blocks}));
   }

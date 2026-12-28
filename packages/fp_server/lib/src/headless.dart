@@ -196,6 +196,7 @@ class HeadlessBuild {
   final Directory root;
   late final bundle = p.join(_folderIn(root), 'bundle');
   late final flutter = _flutterRoot(root);
+  late final packageConfig = headlessPackageConfig(root);
   late final tool = p.join(
     flutter,
     'bin',
@@ -213,7 +214,7 @@ class HeadlessBuild {
   final _children = <Process>{};
   bool cancelled = false;
 
-  Future<Process> _start(
+  Future<Process> startChild(
     List<String> command, {
     Map<String, String>? environment,
   }) async {
@@ -259,6 +260,7 @@ class HeadlessBuild {
   );
 
   Future<void> close() async {
+    cancelled = true;
     await Future.wait(_children.toList().map(_stop));
     for (final signal in _signals) {
       await signal.cancel();
@@ -285,7 +287,7 @@ class HeadlessBuild {
           throw const FormatException('Update fp_sdk before running flows.');
         }
       }
-      final build = await _start([
+      final build = await startChild([
         tool,
         'assemble',
         '--output=$bundle',
@@ -346,13 +348,13 @@ class HeadlessShell {
   String lastLine = '';
 
   Future<String?> start({IOSink? log}) async {
-    _starting = build._start(
+    _starting = build.startChild(
       [
         build.shell.path,
         '--run-forever',
         '--non-interactive',
         '--enable-dart-profiling',
-        '--packages=${_packageConfig(build.root).path}',
+        '--packages=${build.packageConfig.path}',
         '--flutter-assets-dir=$assets',
         kernel,
       ],
@@ -416,7 +418,7 @@ Future<int> runHeadlessApp(
     if (code != 0) return code;
     final address = await app.start(log: log);
     if (address == null) return await app.process.exitCode;
-    final attach = await build._start([
+    final attach = await build.startChild([
       build.tool,
       'attach',
       '-d',
@@ -583,7 +585,7 @@ String _appName(Directory root) =>
 /// Each package the app resolves, with its lib folder. A workspace member's
 /// packages are resolved in a folder above it.
 Map<String, Uri> _packages(Directory root) {
-  final file = _packageConfig(root);
+  final file = headlessPackageConfig(root);
   final json = jsonDecode(file.readAsStringSync()) as Map;
   return {
     for (final package in (json['packages'] as List).cast<Map>())
@@ -603,7 +605,7 @@ String _flutterRoot(Directory root) {
   return p.normalize(p.join(flutter.toFilePath(), '..', '..', '..'));
 }
 
-File _packageConfig(Directory root) {
+File headlessPackageConfig(Directory root) {
   for (var dir = root.absolute; ; dir = dir.parent) {
     final file = File(p.join(dir.path, '.dart_tool', 'package_config.json'));
     if (file.existsSync()) return file;

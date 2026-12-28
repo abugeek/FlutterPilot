@@ -370,6 +370,7 @@ final structuredContracts = <String, StructuredSpec>{
     ),
   }),
   'execute_action_chain': StructuredSpec.object({
+    'recordableText': _opt(StructuredSpec.boolean()),
     'failureKind': _opt(StructuredSpec.string(oneOf: assertionFailures)),
     'passed': _req(StructuredSpec.boolean()),
     'completedSteps': _req(StructuredSpec.integer()),
@@ -979,6 +980,7 @@ Map<String, dynamic> appSummaryVerdict({
 /// `"unavailable"` when the app did not carry the chain out; it is absent on a
 /// normal run.
 Map<String, dynamic> actionChainVerdict({
+  bool? recordableText,
   required bool passed,
   String? failureKind,
   required int completedSteps,
@@ -989,6 +991,7 @@ Map<String, dynamic> actionChainVerdict({
 }) => {
   'passed': passed,
   if (!passed) 'failureKind': ?assertionFailureKind(failureKind),
+  'recordableText': ?recordableText,
   'completedSteps': completedSteps,
   'totalSteps': totalSteps,
   'failedStep': ?failedStep,

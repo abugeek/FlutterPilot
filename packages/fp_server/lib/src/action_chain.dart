@@ -368,3 +368,26 @@ ChainPreflight preflightChain(
   if (steps.isEmpty) return ChainPreflight.invalid(emptyProblem, null);
   return ChainPreflight.ready(steps);
 }
+
+/// A ref, mark or typed character is not a stable, reviewable flow step.
+/// The SDK must additionally approve every actual destination of enter_text.
+bool recordableStep(ChainStep step) {
+  final a = step.arguments;
+  if (a.containsKey('ref') ||
+      a.containsKey('mark') ||
+      RegExp(
+        r'^(?:#|mark:?)\d+$',
+        caseSensitive: false,
+      ).hasMatch('${a['key']}')) {
+    return false;
+  }
+  return switch (step.tool) {
+    'enter_text' =>
+      a['text'] is String && a.keys.every((k) => k == 'key' || k == 'text'),
+    'press_key' =>
+      a.length == 1 &&
+          const {'enter', 'tab', 'escape', 'back'}.contains(a['key']),
+    'fill_form' => false,
+    _ => true,
+  };
+}

@@ -62,17 +62,24 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  Future<void> sh(String exe, List<String> a, {String? cwd}) async {
+  Future<String> sh(
+    String exe,
+    List<String> a, {
+    String? cwd,
+    Map<String, String>? environment,
+  }) async {
     // On Windows `flutter` is flutter.bat: only a shell finds it.
     final r = await Process.run(
       exe,
       a,
       workingDirectory: cwd,
+      environment: environment,
       runInShell: Platform.isWindows,
     );
     if (r.exitCode != 0) {
       throw 'FAILED: $exe ${a.join(' ')}\n${r.stdout}\n${r.stderr}';
     }
+    return r.stdout as String;
   }
 
   /// What the Dart Tooling Daemon side looked like when discovery failed.
@@ -176,10 +183,30 @@ Future<void> main() async {
       print('▶ fp flows (two isolated headless apps)');
       // Neither a default target nor a missing define can pass this check.
       File('$app/lib/alternate.dart').writeAsStringSync(
-        File('$app/lib/main.dart').readAsStringSync().replaceFirst(
-          "Text('Version A')",
-          "Text(String.fromEnvironment('FLOW_TITLE'))",
-        ),
+        File('$app/lib/main.dart')
+            .readAsStringSync()
+            .replaceFirst(
+              "import ",
+              "import 'dart:io' show File, Platform;\nimport ",
+            )
+            .replaceFirst('Future<void> main() async {', r"""
+class Dirty { static bool ran = false; }
+
+Future<void> main() async {
+  final channel = const OptionalMethodChannel('e2e/battery');
+  final marker = File('${Platform.environment['FLUTTERPILOT_DATA_DIR']!}/dirty');
+  if (Dirty.ran || marker.existsSync() ||
+      (await SharedPreferences.getInstance()).containsKey('pilot') ||
+      await channel.invokeMethod<int>('level') != null) {
+    throw StateError('A previous flow leaked state');
+  }
+  Dirty.ran = true;
+  marker.writeAsStringSync('dirty');
+""")
+            .replaceFirst(
+              "Text('Version A')",
+              "Text(String.fromEnvironment('FLOW_TITLE'))",
+            ),
       );
       final config = File('$app/flutterpilot/launch.json')
         ..createSync(recursive: true)
@@ -207,7 +234,61 @@ Future<void> main() async {
         flow.path,
         flow.path,
       ], cwd: app);
-      config.deleteSync();
+      // The first flow dirties a static, preferences and a channel mock.
+      // The same worker must see none of them, and run the edited code.
+      final steps = jsonDecode(flow.readAsStringSync()) as List;
+      steps.add({
+        'tool': 'mock_platform_channel',
+        'arguments': {
+          'channel': 'e2e/battery',
+          'method': 'level',
+          'result': 87,
+        },
+      });
+
+      steps.add({
+        'tool': 'tap_widget',
+        'arguments': {'key': 'Battery', 'waitFor': 'Battery 87%'},
+      });
+      steps.add({
+        'tool': 'assert_widget',
+        'arguments': {'text': 'Battery 87%', 'exact': true},
+      });
+      flow.writeAsStringSync(jsonEncode(steps));
+      final check = ['run', '${repo}packages/fp_cli/bin/fp.dart', 'check'];
+      Future<String> worker(int use) async {
+        final output = await sh(
+          'dart',
+          check,
+          cwd: app,
+          environment: {'FP_GUARD_TRACE': '1'},
+        );
+        final id = RegExp('pid ([0-9]+), use $use,').firstMatch(output)?[1];
+        if (id == null) throw 'No warm worker trace: $output';
+        return id;
+      }
+
+      try {
+        final first = await worker(1);
+        final alternate = File('$app/lib/alternate.dart');
+        alternate.writeAsStringSync(
+          alternate.readAsStringSync().replaceFirst(
+            "Text(String.fromEnvironment('FLOW_TITLE'))",
+            "Text('Edited')",
+          ),
+        );
+        flow.writeAsStringSync(
+          flow.readAsStringSync().replaceFirst('Alternate', 'Edited'),
+        );
+        if (await worker(2) != first) throw 'Shell was replaced between edits';
+        print(
+          '✅ fp check replays edited code with clean static, storage and mocks',
+        );
+      } finally {
+        await sh('dart', [...check, '--stop'], cwd: app);
+        flow.deleteSync();
+        config.deleteSync();
+      }
     }
 
     print('▶ flutter run -d $device (first build can take a few minutes)');
@@ -1459,6 +1540,7 @@ Future<void> main() async {
         'verified text edit has no extra quiet watch',
         'execute_action_chain',
         {
+          if (isHeadless) 'saveFlow': 'typed',
           'steps': [
             {
               'tool': 'enter_text',
@@ -1470,13 +1552,17 @@ Future<void> main() async {
             },
           ],
         },
-        ['2/2 steps done'],
+        [
+          '2/2 steps done',
+          if (isHeadless) 'Saved flutterpilot/flows/typed.json',
+        ],
         false,
         Duration.zero,
         null,
         false,
         ['Nothing changed in the 0.'],
       );
+      if (isHeadless) File('$app/flutterpilot/flows/typed.json').deleteSync();
       await check(
         'mixed chain reports the controls hidden by intermediate feedback',
         'execute_action_chain',

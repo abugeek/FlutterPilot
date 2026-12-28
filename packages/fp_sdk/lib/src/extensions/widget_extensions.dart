@@ -647,6 +647,7 @@ extension _WidgetExtensions on FlutterPilot {
     String text, {
     Duration appearWithin = Duration.zero,
     bool verifiedEdit = false,
+    void Function(bool)? onRecordable,
     _ActionTrace? trace,
   }) async {
     trace?.stage('lookup');
@@ -725,7 +726,10 @@ extension _WidgetExtensions on FlutterPilot {
         error: '"${target ?? 'Focused field'}" is disabled or read-only.',
       );
     }
-    _lastFieldObscured = state.widget.obscureText;
+    var sensitive =
+        TestRecorder.privateField(state, target) ||
+        Redaction.text(text) != text;
+    _lastFieldObscured = sensitive;
     // A focused field in an exact edit + check batch doesn't need to
     // acquire focus again. Never trim the two frames *after* the edit:
     // dependent fields can be rebuilt by the first frame's callbacks.
@@ -757,6 +761,7 @@ extension _WidgetExtensions on FlutterPilot {
       }
     }
     trace?.stage('dispatch');
+    sensitive |= TestRecorder.privateField(state, target);
     final typed = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
@@ -788,12 +793,15 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
     }
+    sensitive |= TestRecorder.privateField(state, target);
+    _lastFieldObscured = sensitive;
+    onRecordable?.call(!sensitive);
     if (TestRecorder.active && state.mounted) {
       TestRecorder.add(
         'enterText',
         element: state.context as Element,
         field: true,
-        data: TestRecorder.typed(text, obscured: _lastFieldObscured),
+        data: TestRecorder.typed(text, obscured: sensitive),
       );
     }
     return (status: 'ok', error: null);
@@ -1558,6 +1566,11 @@ extension _WidgetExtensions on FlutterPilot {
       // Enter often submits: say what that changed, like a tap does.
       final treeBefore = PilotWidgetInspector.captureWidgetTree();
       try {
+        final editable = KeyboardSimulator.focusedEditable();
+        final hideKey =
+            key.runes.length == 1 &&
+            editable != null &&
+            TestRecorder.privateField(editable, null);
         final field = await _keyboardSimulator.pressKey(
           key,
           modifiers: modifiers,
@@ -1566,7 +1579,7 @@ extension _WidgetExtensions on FlutterPilot {
         TestRecorder.add(
           'pressKey',
           data: {
-            'key': key,
+            if (!hideKey) 'key': key,
             'modifiers': modifiers.toList(),
             'inField': field != null,
           },
@@ -2798,6 +2811,7 @@ extension _WidgetExtensions on FlutterPilot {
         final exactEdit = InteractionManager.exactEditPairs(decoded);
         final treeBefore = PilotWidgetInspector.captureWidgetTree();
         int executedCount = 0;
+        var approvedEdits = 0, edits = 0;
         final steps = <Map<String, dynamic>>[];
         String? failure, failureKind;
         for (var i = 0; i < decoded.length; i++) {
@@ -2835,10 +2849,14 @@ extension _WidgetExtensions on FlutterPilot {
                 appearWithin: i == 0 ? Duration.zero : _chainStepAppearWithin,
               );
             case 'enter_text' || 'enterText' || 'type':
+              edits++;
               r = await _enterTextInto(
                 target,
                 item['text']?.toString() ?? '',
                 trace: trace,
+                onRecordable: (safe) {
+                  if (safe) approvedEdits++;
+                },
                 verifiedEdit:
                     exactEdit && NavigationTracker.currentRoute == routeBefore,
                 appearWithin: i == 0 ? Duration.zero : _chainStepAppearWithin,
@@ -2999,6 +3017,13 @@ extension _WidgetExtensions on FlutterPilot {
                     '"clear_text".',
               );
           }
+          // Flows always start in a fresh isolate. Stop at the first
+          // observed error instead of waiting on a screen it may prevent.
+          if (r.status == 'ok' &&
+              parameters['failOnError'] == 'true' &&
+              ErrorInspector.capturedCount != 0) {
+            r = (status: 'appError', error: 'App error detected by this step.');
+          }
           if (r.status == 'ok') {
             executedCount++;
           } else {
@@ -3059,6 +3084,7 @@ extension _WidgetExtensions on FlutterPilot {
         return ServiceExtensionResponse.result(
           json.encode({
             'status': 'success',
+            if (edits > 0) 'recordableText': edits == approvedEdits,
             'executedCount': executedCount,
             'totalActions': decoded.length,
             'steps': steps,

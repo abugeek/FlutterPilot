@@ -48,9 +48,10 @@ the app's FlutterPilot packages. `fp upgrade --check` only looks.
   does not start the MCP server.
 - `fp doctor` checks for a newer version, SDK and plugin wiring, MCP
   configuration, and connected devices.
-- `fp check` hot reloads the running app and reports compile errors, new
-  exceptions and overflows. `fp check --install` has Claude Code or Codex run it
-  whenever it is about to finish, and go on if its changes broke the app.
+- `fp check` runs saved flows headlessly and hot reloads a live app if
+  available. `fp check --stop` releases the warm workers.
+  `fp check --install` has Claude Code or Codex run it before finishing
+  and continue if the changes broke the app.
 - `fp smoke` checks app routes for layout, accessibility, and runtime errors.
 - `fp flows --workers 2` runs saved JSON action chains in isolated headless
   apps. Use `fp session --record-flow NAME` with `call` or `plan` to record

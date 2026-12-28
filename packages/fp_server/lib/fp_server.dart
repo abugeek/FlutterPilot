@@ -35,6 +35,7 @@ import 'src/gesture.dart';
 import 'src/golden_test_source.dart';
 import 'src/hang_diagnosis.dart';
 import 'src/headless.dart';
+import 'src/guard_compiler.dart';
 import 'src/source_span.dart';
 import 'src/design_reference.dart';
 import 'src/failure_guard.dart';
@@ -86,6 +87,7 @@ export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 part 'src/agent_session.dart';
 part 'src/constants.dart';
 part 'src/flows.dart';
+part 'src/flow_guard.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';
 part 'src/tools/app_inspection_tools.dart';
@@ -118,6 +120,9 @@ typedef _ArgGate =
 
 /// Base class exposing the members that tool mixins need.
 abstract class _FlutterPilotServerBase {
+  // Only set on a private, in-process server with a prebuilt bundle.
+  HeadlessShell? _flow;
+
   bool get staticTools;
 
   /// Which tools are listed (`--tools core|all`).

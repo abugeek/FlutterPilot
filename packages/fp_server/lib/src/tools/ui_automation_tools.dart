@@ -3071,7 +3071,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'execute_action_chain',
-      description: 'Run to first failure. Return outcomes and final screen.',
+      description: 'Run steps until failure.',
       inputSchema: ToolInputSchema(
         properties: {
           'screenshot': JsonSchema.boolean(),
@@ -3086,13 +3086,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             items: JsonSchema.object(),
             description: 'Repeat field edits + checks with {{column}} text.',
           ),
-          'exportAsTest': JsonSchema.boolean(
-            description: 'Write integration test.',
+          'saveFlow': JsonSchema.string(
+            description: 'Name for fp check. Include assert_widget.',
           ),
-          'testName': JsonSchema.string(description: 'Generated test name.'),
-          'testFilePath': JsonSchema.string(
-            description: 'Output test file path.',
-          ),
+          'scenario': JsonSchema.string(description: 'Mocks for saveFlow.'),
+          'exportAsTest': JsonSchema.boolean(),
+          'testName': JsonSchema.string(),
+          'testFilePath': JsonSchema.string(),
         },
         required: ['steps'],
       ),
@@ -3109,6 +3109,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             status: 'refused',
           ),
         );
+        final save = p['saveFlow'] as String?;
+        if (p['scenario'] != null && save == null) {
+          return error('scenario needs saveFlow.');
+        }
+        if (save != null && (p['rows'] != null || p['exportAsTest'] == true)) {
+          return error('Save one plain chain without rows or exportAsTest.');
+        }
         if (p['rows'] case final List rows) {
           if (p['exportAsTest'] == true) {
             return error('Row plans write local evidence. Omit exportAsTest.');
@@ -3143,6 +3150,49 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           return error(preflight.problem!, failedStep: preflight.problemStep);
         }
         final steps = preflight.steps;
+
+        final inApp = [for (final step in steps) ?inAppChainAction(step)];
+        final typing = steps.any((s) => s.tool == 'enter_text');
+        if (p['exportAsTest'] == true &&
+            (typing && inApp.length != steps.length ||
+                steps.any((s) => !recordableStep(s)))) {
+          return error(
+            'Use generate_test for forms, mixed text entry or character keys.',
+          );
+        }
+        File? flow;
+        String? source;
+        if (save != null) {
+          try {
+            if (!RegExp(r'^[a-z0-9_-]+$').hasMatch(save)) {
+              return error('Use a lower_case flow name.');
+            }
+            if (steps.length != inApp.length ||
+                steps.any((s) => !recordableStep(s))) {
+              return error(
+                'Use stable in-app steps, simple enter_text and named control keys.',
+              );
+            }
+            final vm = (await _deviceContextForParameters(const {}))?.service;
+            final id = vm == null ? null : await _uiIsolateId(vm, null);
+            final entry = id == null ? null : await _appEntrypoint(vm!, id);
+            if (entry == null) return error('Cannot locate the running app.');
+            flow = File('${entry.root}/flutterpilot/flows/$save.json');
+            if (flow.existsSync()) {
+              return error('$save.json exists. Use a new name.');
+            }
+            source = const JsonEncoder.withIndent('  ').convert({
+              'scenario': ?p['scenario'],
+              'steps': [
+                for (final s in steps)
+                  {'tool': s.tool, 'arguments': s.arguments},
+              ],
+            });
+            HeadlessFlow.parse(Directory(entry.root), flow, source);
+          } catch (e) {
+            return error('Cannot save flow: ${_brief(e)}');
+          }
+        }
 
         // Taps and text entries alone run inside the app, in one round trip.
         Future<String?> exportJourney({required bool passed}) async {
@@ -3215,11 +3265,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
         }
 
-        final inApp = [for (final step in steps) ?inAppChainAction(step)];
         if (inApp.length == steps.length) {
           final res = await _callExtensionRaw(
             'ext.flutterpilot.executeActionChain',
-            {'actions': json.encode(inApp)},
+            {
+              'actions': json.encode(inApp),
+              if (_flow != null) 'failOnError': 'true',
+            },
           );
           if (res.isError) {
             return withVerdict(
@@ -3281,7 +3333,34 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             }
           }
           buffer.write(_formatActionFeedback('Chain finished', const {}, res));
-          final exported = await exportJourney(passed: failure == null);
+          final approved = !typing || res.data?['recordableText'] == true;
+          String? refused;
+          if (failure == null && !approved && p['exportAsTest'] == true) {
+            refused = 'Nothing exported. SDK did not approve all text fields.';
+          }
+          if (failure == null && flow != null) {
+            if (!approved ||
+                executed != steps.length ||
+                total != steps.length) {
+              refused =
+                  'Nothing saved. Incomplete chain or SDK did not approve all text fields.';
+            } else {
+              try {
+                flow.createSync(recursive: true, exclusive: true);
+                flow.writeAsStringSync('$source\n');
+                buffer.write(
+                  '\nSaved flutterpilot/flows/$save.json. Run fp check to verify from startup.',
+                );
+              } on FileSystemException {
+                refused =
+                    'Steps ran, but writing $save.json failed. Inspect the file before retrying.';
+              }
+            }
+          }
+          if (refused != null) buffer.write('\n$refused');
+          final exported = await exportJourney(
+            passed: failure == null && approved,
+          );
           if (exported != null) {
             buffer.writeln(
               '\n✓ Exported journey to runnable integration test: $exported',
@@ -3289,15 +3368,16 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           return withVerdict(
             CallToolResult(
-              isError: failure != null,
+              isError: failure != null || refused != null,
               content: [TextContent(text: buffer.toString())],
             ),
             actionChainVerdict(
-              passed: failure == null,
+              passed: failure == null && refused == null,
+              recordableText: typing ? approved : null,
               completedSteps: executed,
               totalSteps: total,
               failedStep: failure == null ? null : executed + 1,
-              failureReason: failure,
+              failureReason: failure ?? refused,
               failureKind:
                   failure != null && steps[executed].tool == 'assert_widget'
                   ? assertionFailureKind(res.data?['failureKind'])
@@ -3450,7 +3530,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           outcomes,
           failed: failed,
         );
-        final exported = await exportJourney(passed: !failed);
+        final exported = await exportJourney(passed: !failed && !typing);
         final fullText = exported != null
             ? '$chainDesc\n\n✓ Exported journey to runnable integration test: $exported'
             : chainDesc;

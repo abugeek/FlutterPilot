@@ -99,6 +99,7 @@ Future<void> runFlutterPilotServer(List<String> args) async {
           'The model-facing tool-list projection is unchanged; the client wire '
           'list grows by ~1.3 KB.',
     )
+    ..addFlag('flow-guard', hide: true, negatable: false)
     ..addOption('flow-workers', hide: true)
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
     ..addOption(
@@ -123,6 +124,10 @@ Future<void> runFlutterPilotServer(List<String> args) async {
   final projectRootArg = results['project-root'] as String?;
   final projectRoot = projectRootArg != null ? Directory(projectRootArg) : null;
 
+  if (results['flow-guard'] as bool) {
+    await serveFlowGuard(projectRoot ?? Directory.current);
+    exit(0);
+  }
   if (results['flow-workers'] case final String workers) {
     try {
       exit(

@@ -3,14 +3,55 @@ part of '../fp_server.dart';
 /// Same input as a session plan, optionally with a scenario and UTC clock.
 /// Reject unsupported state instead of silently running against an empty DB.
 class HeadlessFlow {
-  HeadlessFlow(this.name, this.steps, this.seed);
+  HeadlessFlow(this.name, this.steps, this.seed, this._source, this._path);
+  final String _path;
+  final String _source;
+
+  String location(int step) {
+    final tools = RegExp(r'"tool"\s*:').allMatches(_source).toList();
+    if (tools.length != steps.length || step < 1 || step > steps.length) {
+      return name;
+    }
+    final line =
+        '\n'.allMatches(_source.substring(0, tools[step - 1].start)).length + 1;
+    return '$_path:$line';
+  }
+
+  /// Cheap ordering hint only. Missing or generated strings never exclude
+  /// a flow. Avoid single-character substrings and ubiquitous route slashes.
+  int priority(Set<String> failed, String edited) {
+    if (failed.contains(name)) return 0;
+    if (edited.isNotEmpty) {
+      for (final raw in steps) {
+        final step = chainStep(raw);
+        if (step == null || step.tool == 'press_key') continue;
+        final a = step.arguments;
+        for (final value in [
+          a['key'],
+          if (step.tool != 'enter_text') a['text'],
+          a['route'],
+        ]) {
+          if (value is String &&
+              value.length >= 3 &&
+              (edited.contains("'$value'") || edited.contains('"$value"'))) {
+            return 1;
+          }
+        }
+      }
+    }
+    return 2;
+  }
 
   final String name;
   final List steps;
   final Map<String, dynamic> seed;
 
   factory HeadlessFlow.read(Directory root, File file) {
-    final raw = jsonDecode(file.readAsStringSync());
+    return HeadlessFlow.parse(root, file, file.readAsStringSync());
+  }
+
+  factory HeadlessFlow.parse(Directory root, File file, String source) {
+    final raw = jsonDecode(source);
     final plan = raw is List ? {'steps': raw} : raw as Map;
     final steps = plan['steps'];
     if (plan.keys.any(
@@ -74,7 +115,13 @@ class HeadlessFlow {
       seed['httpMocks'] = scenario.mocks;
       seed['channelMocks'] = scenario.channelMocks;
     }
-    return HeadlessFlow(path_pkg.basename(file.path), steps, seed);
+    return HeadlessFlow(
+      path_pkg.basename(file.path),
+      steps,
+      seed,
+      source,
+      path_pkg.relative(file.absolute.path, from: root.absolute.path),
+    );
   }
 }
 
@@ -83,26 +130,33 @@ String _brief(Object? value) {
   return line.length <= 240 ? line : '${line.substring(0, 240)}…';
 }
 
+Map<String, String> _flowEnvironment(Directory root, Directory data) => {
+  ...headlessEnvironment(root, path_pkg.basename(data.path)),
+  'FLUTTERPILOT_FLOW': path_pkg.join(data.path, 'flow.json'),
+  'HOME': data.path,
+  if (Platform.isWindows) 'USERPROFILE': data.path,
+  for (final key in ['TMPDIR', 'TMP', 'TEMP'])
+    key: path_pkg.join(data.path, 'tmp'),
+};
+
 Future<bool> _runFlow(
   HeadlessBuild build,
   Directory snapshot,
   HeadlessFlow flow,
   int index,
+  String reportName,
+  void Function(String) emit,
+  _GuardShell? warm,
 ) async {
-  final data = snapshot.parent.createTempSync('flow-');
-  final shell = HeadlessShell(
-    build,
-    snapshot.path,
-    path_pkg.join(snapshot.path, 'kernel_blob.bin'),
-    {
-      ...headlessEnvironment(build.root, path_pkg.basename(data.path)),
-      'FLUTTERPILOT_FLOW': path_pkg.join(data.path, 'flow.json'),
-      'HOME': data.path,
-      if (Platform.isWindows) 'USERPROFILE': data.path,
-      for (final key in ['TMPDIR', 'TMP', 'TEMP'])
-        key: path_pkg.join(data.path, 'tmp'),
-    },
-  );
+  final data = warm?.data ?? snapshot.parent.createTempSync('flow-');
+  final shell =
+      warm ??
+      HeadlessShell(
+        build,
+        snapshot.path,
+        path_pkg.join(snapshot.path, 'kernel_blob.bin'),
+        _flowEnvironment(build.root, data),
+      );
   final server = FlutterPilotServer(
     projectRoot: build.root,
     callLog: false,
@@ -115,7 +169,8 @@ Future<bool> _runFlow(
     () => server._toolCallbacks[name]!(args, FlutterPilotServer._localExtra),
   );
   final failures = <String>[];
-  int? ready;
+  int? ready, failedStep;
+  var completed = false;
   try {
     File(
       path_pkg.join(data.path, 'flow.json'),
@@ -132,66 +187,98 @@ Future<bool> _runFlow(
         verdict?['completedSteps'] != flow.steps.length ||
         verdict?['totalSteps'] != flow.steps.length) {
       final step = verdict?['failedStep'];
+      if (step is int) failedStep = step;
       final tool = step is int && step > 0 && step <= flow.steps.length
           ? chainStep(flow.steps[step - 1])?.tool
+          : null;
+      final expected = tool == 'assert_widget'
+          ? chainStep(flow.steps[(step as int) - 1])?.arguments['text']
           : null;
       final reason =
           verdict?['failureReason'] ??
           chain.content.whereType<TextContent>().firstOrNull?.text ??
           'Incomplete action chain';
       failures.add(
-        '${step == null ? "chain" : "step $step ${tool ?? ""}"}: ${_brief(reason)}',
+        '${step == null ? "chain" : "step $step ${tool ?? ""}"}: ${_brief(reason)}${expected == null ? "" : " Expected ${_brief(expected)}."}',
       );
     }
+    completed = failures.isEmpty;
     // There is no next tool call on a disposable VM to report late
     // failures. Cover the SDK's quiet window even for read-only chains.
-    if (failures.isEmpty) {
+    if (completed) {
       await Future<void>.delayed(const Duration(milliseconds: 300));
-    }
-    final errors = await call('get_errors');
-    final report = errors.structuredContent;
-    if (errors.isError == true ||
-        report?['status'] == 'unavailable' ||
-        report?['hasErrors'] != false) {
-      failures.add(
-        _brief(
-          errors.content.whereType<TextContent>().firstOrNull?.text ??
-              'Cannot read errors',
-        ),
-      );
     }
   } catch (e) {
     failures.add(_brief(e));
-  } finally {
-    final missed = File('${data.path}/flow.json.unmocked');
+  }
+  try {
+    if (server._vmService != null) {
+      final errors = await call('get_errors');
+      final report = errors.structuredContent;
+      if (errors.isError == true ||
+          report?['status'] == 'unavailable' ||
+          report?['hasErrors'] != false) {
+        final first = (report?['errors'] as List?)?.firstOrNull;
+        failures.add(
+          first is Map
+              ? '${_brief(first["message"])} ${first["location"] ?? ""}'
+              : _brief(
+                  errors.content.whereType<TextContent>().firstOrNull?.text ??
+                      'Cannot read errors',
+                ),
+        );
+      }
+    } else if (failures.isEmpty) {
+      failures.add('Lost connection before reading errors.');
+    }
+  } catch (e) {
+    failures.add(_brief(e));
+  }
+  final missed = File('${data.path}/flow.json.unmocked');
+  try {
+    if ((failures.isNotEmpty || missed.existsSync()) &&
+        server._vmService != null) {
+      final shot = await call('capture_screenshot');
+      final image = shot.content.whereType<ImageContent>().first;
+      final dir = Directory(
+        '${build.root.path}/flutterpilot/reports/$reportName',
+      )..createSync(recursive: true);
+      final file = File('${dir.path}/$index.png')
+        ..writeAsBytesSync(base64Decode(image.data));
+      failures.add(path_pkg.relative(file.path, from: build.root.path));
+    }
+  } catch (e) {
+    failures.add('Screenshot unavailable: ${_brief(e)}');
+  }
+  try {
     try {
-      if ((failures.isNotEmpty || missed.existsSync()) &&
-          server._vmService != null) {
-        final shot = await call('capture_screenshot');
-        final image = shot.content.whereType<ImageContent>().first;
-        final dir = Directory(
-          '${build.root.path}/flutterpilot/reports/${path_pkg.basename(snapshot.path)}',
-        )..createSync(recursive: true);
-        final file = File('${dir.path}/$index.png')
-          ..writeAsBytesSync(base64Decode(image.data));
-        failures.add(path_pkg.relative(file.path, from: build.root.path));
+      if (warm != null && ready != null && !warm.retire) {
+        await warm.park(server._vmService!).timeout(const Duration(seconds: 5));
+      } else {
+        await shell.stop();
       }
     } catch (e) {
-      failures.add('Screenshot unavailable: ${_brief(e)}');
+      await shell.stop();
+      failures.add('Restart: ${_brief(e)}');
+    }
+    // A request can arrive between the last error check and shell exit.
+    if (missed.existsSync()) {
+      failures.add('Unmocked HTTP: ${_brief(missed.readAsStringSync())}');
+    }
+  } finally {
+    try {
+      await server.stop();
     } finally {
-      try {
-        await Future.wait([shell.stop(), server.stop()]);
-        // A request can arrive between the last error check and shell exit.
-        if (missed.existsSync()) {
-          failures.add('Unmocked HTTP: ${_brief(missed.readAsStringSync())}');
-        }
-      } finally {
-        data.deleteSync(recursive: true);
-      }
+      data.deleteSync(recursive: true);
     }
   }
-  stdout.writeln(
-    '${failures.isEmpty ? "PASS" : "FAIL"} ${flow.name} '
+  if (warm?.trace case final trace?) emit(trace);
+  if (failures.isNotEmpty && completed) {
+    failedStep = flow.steps.length;
+    failures.insert(0, 'errors after step ${flow.steps.length}');
+  }
+  emit(
+    '${failures.isEmpty ? "PASS" : "FAIL"} ${failedStep == null ? flow.name : flow.location(failedStep)} '
             '(${shell.timer.elapsedMilliseconds}ms'
             '${shell.vmMs == null ? "" : ", VM ${shell.vmMs}ms"}'
             '${ready == null ? "" : ", ready ${ready}ms"}) ${failures.join(" | ")}'
@@ -202,14 +289,23 @@ Future<bool> _runFlow(
 
 /// Validate once through Flutter, then share an immutable snapshot across
 /// short-lived VMs. No flutter attach, discovery, or detached supervisors.
-Future<int> runHeadlessFlows(
+Future<int> runHeadlessFlows(Directory root, int workers, List<String> paths) =>
+    _runFlows(root, workers, paths, stdout.writeln);
+
+Future<int> _runFlows(
   Directory root,
   int workers,
   List<String> paths,
-) async {
+  void Function(String) emit, [
+  _Guard? guard,
+]) async {
   if (workers < 1) throw const FormatException('Use a positive worker count.');
   root = root.absolute;
   final timer = Stopwatch()..start();
+  // Include the fixtures and launch command we actually read in this run.
+  final inputs = guard == null
+      ? null
+      : GuardInputs(root, headlessPackageConfig(root));
   final dir = Directory('${root.path}/flutterpilot/flows');
   final files = paths.isNotEmpty
       ? paths.map(File.new).toList()
@@ -225,11 +321,11 @@ Future<int> runHeadlessFlows(
     try {
       flows.add(HeadlessFlow.read(root, file));
     } catch (e) {
-      stdout.writeln('FAIL ${path_pkg.basename(file.path)}: ${_brief(e)}');
+      emit('FAIL ${path_pkg.basename(file.path)}: ${_brief(e)}');
     }
   }
   if (flows.isEmpty) {
-    stdout.writeln('0/${files.length} passed');
+    emit('0/${files.length} passed');
     return 1;
   }
   final command = launchCommandFor(root, device: headless).command;
@@ -239,32 +335,77 @@ Future<int> runHeadlessFlows(
       'inline --dart-define values in launch.json.',
     );
   }
-  final build = HeadlessBuild(root, command[1], command.sublist(2));
+  final candidate = HeadlessBuild(root, command[1], command.sublist(2));
   final parent = File(headlessEntrypointFile(root)).parent
     ..createSync(recursive: true);
-  final snapshot = parent.createTempSync('flows-');
+  if (guard != null) {
+    await guard.prepare(candidate, inputs!, emit);
+    final order = {
+      for (final flow in flows)
+        flow: flow.priority(guard.failed, guard.editedSource),
+    };
+    flows.sort((a, b) {
+      final priority = order[a]!.compareTo(order[b]!);
+      return priority != 0 ? priority : a.name.compareTo(b.name);
+    });
+    guard.failed.clear();
+  }
+  final build = guard?.build ?? candidate;
+  final snapshot = guard?.snapshot ?? parent.createTempSync('flows-');
+  final reportName = 'flows-${DateTime.now().microsecondsSinceEpoch}';
   try {
-    final code = await build.assemble(stdout, snapshot: snapshot);
-    if (code != 0) return 1;
+    if (guard == null) {
+      final code = await build.assemble(stdout, snapshot: snapshot);
+      if (code != 0) return 1;
+    }
     var next = 0, passed = 0;
-    Future<void> worker() async {
+    Future<void> worker(int slot) async {
       while (!build.cancelled && next < flows.length) {
         final index = next++;
-        if (await _runFlow(build, snapshot, flows[index], index + 1)) passed++;
+        final flow = flows[index];
+        final warm = guard?.shell(slot);
+        final ok = await _runFlow(
+          build,
+          snapshot,
+          flow,
+          index + 1,
+          reportName,
+          emit,
+          warm,
+        );
+        if (ok) {
+          passed++;
+        } else {
+          guard?.failed.add(flow.name);
+        }
+        if (warm != null && (warm.retire || !ok)) {
+          await warm.stop();
+          guard!.slots[slot] = null;
+        }
       }
     }
 
     final count = min(workers, flows.length);
-    stdout.writeln(
+    emit(
       'Build + snapshot ${timer.elapsedMilliseconds}ms, $count worker(s), shell viewport',
     );
-    await Future.wait(List.generate(count, (_) => worker()));
-    stdout.writeln(
+    await Future.wait(List.generate(count, worker));
+    if (inputs != null) {
+      final after = GuardInputs(root, headlessPackageConfig(root));
+      if (after.rebuild(inputs) ||
+          after.changed(inputs).isNotEmpty ||
+          after.fixturesChanged(inputs)) {
+        throw StateError('Inputs changed during check. Run fp check again.');
+      }
+    }
+    emit(
       '$passed/${files.length} passed in ${timer.elapsedMilliseconds}ms${build.cancelled ? " (cancelled)" : ""}',
     );
     return !build.cancelled && passed == files.length ? 0 : 1;
   } finally {
-    await build.close();
-    snapshot.deleteSync(recursive: true);
+    if (guard == null) {
+      await build.close();
+      snapshot.deleteSync(recursive: true);
+    }
   }
 }

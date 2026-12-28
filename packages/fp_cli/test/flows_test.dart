@@ -5,7 +5,7 @@ import 'package:fp_cli/src/commands/session_command.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('recording refuses typing before a direct call or any plan step', () {
+  test('unsupported inputs are refused before any plan step', () {
     final tap = {
       'tool': 'tap_widget',
       'arguments': {'key': 'Open'},
@@ -16,7 +16,7 @@ void main() {
       }),
       [tap],
     );
-    for (final tool in ['enter_text', 'press_key', 'fill_form', 'enterText']) {
+    for (final tool in ['press_key', 'fill_form', 'enterText']) {
       final args = {'key': 'x', 'text': 'private'};
       expect(() => recordingSteps(tool, args), throwsStateError);
       expect(
@@ -29,6 +29,25 @@ void main() {
         throwsStateError,
       );
     }
+  });
+
+  test('typing requires explicit SDK approval of the whole chain', () {
+    final args = {'key': 'Search', 'text': 'sample'};
+    expect(recordingSteps('enter_text', args), hasLength(1));
+    expect(recordingSteps('press_key', {'key': 'enter'}), hasLength(1));
+    expect(() => recordingSteps('press_key', {'key': 'x'}), throwsStateError);
+    expect(
+      () => recordingSteps('enter_text', {...args, 'submit': true}),
+      throwsStateError,
+    );
+    final verdict = {'completedSteps': 1, 'totalSteps': 1, 'passed': true};
+    expect(approvedRecording(verdict, 1), isFalse);
+    expect(
+      approvedRecording({...verdict, 'recordableText': false}, 1),
+      isFalse,
+    );
+    expect(approvedRecording({...verdict, 'recordableText': true}, 2), isFalse);
+    expect(approvedRecording({...verdict, 'recordableText': true}, 1), isTrue);
   });
 
   test('session appends in order and preserves scenario metadata', () {

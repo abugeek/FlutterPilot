@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42560 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 42565 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -272,7 +272,7 @@ Audit layout, accessibility and design.
 
 ## `execute_action_chain`
 
-Run to first failure. Return outcomes and final screen.
+Run steps until failure.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
@@ -280,11 +280,13 @@ Run to first failure. Return outcomes and final screen.
 | `steps` | array | yes | Ordered {tool, arguments} steps. |
 | `review` | boolean | no | Screenshot and design audit. |
 | `rows` | array | no | Repeat field edits + checks with {{column}} text. |
-| `exportAsTest` | boolean | no | Write integration test. |
-| `testName` | string | no | Generated test name. |
-| `testFilePath` | string | no | Output test file path. |
+| `saveFlow` | string | no | Name for fp check. Include assert_widget. |
+| `scenario` | string | no | Mocks for saveFlow. |
+| `exportAsTest` | boolean | no |  |
+| `testName` | string | no |  |
+| `testFilePath` | string | no |  |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, completedSteps: int, completedRows?: int, totalRows?: int, report?: string, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, layoutFailed?: int, clippedElements?: int, coveredControls?: int, fixedText?: int, textSizes?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, panelGutters?: int, panelAlignment?: int, nestedPanels?: int, sectionSpacing?: int, peerDrift?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{recordableText?: bool, failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, completedSteps: int, completedRows?: int, totalRows?: int, report?: string, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, layoutFailed?: int, clippedElements?: int, coveredControls?: int, fixedText?: int, textSizes?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, panelGutters?: int, panelAlignment?: int, nestedPanels?: int, sectionSpacing?: int, peerDrift?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
 
 ## `native_screenshot`
 

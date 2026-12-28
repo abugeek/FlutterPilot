@@ -35,7 +35,7 @@ class SessionCommand extends Command<void> {
       ..addOption(
         'record-flow',
         help:
-            'Append successful call/plan steps to flutterpilot/flows/NAME.json. Typing and forms excluded. Use test data only.',
+            'Append successful call/plan steps to flutterpilot/flows/NAME.json. Typing requires SDK approval. Use test data only.',
       )
       ..addOption('server', help: 'Server executable to use at start.')
       ..addOption('local', help: 'FlutterPilot checkout to use at start.')
@@ -152,13 +152,20 @@ class SessionCommand extends Command<void> {
     }
     Future<SessionJson> call(String tool, Map arguments) async {
       final steps = record == null ? null : recordingSteps(tool, arguments);
+      final typing = steps?.any((s) => s['tool'] == 'enter_text') ?? false;
+      // Use the same SDK approval for a single field as for a plan.
       final response = await files.request({
         'action': 'call',
-        'tool': tool,
-        'arguments': arguments,
+        'tool': typing ? 'execute_action_chain' : tool,
+        'arguments': typing ? {'steps': steps} : arguments,
       });
       if (steps != null && response['ok'] == true) {
         final verdict = response['result'];
+        if (typing && !approvedRecording(verdict, steps.length)) {
+          throw StateError(
+            'Call ran. Nothing saved because the SDK did not approve all edits.',
+          );
+        }
         if ((tool == 'wait_for' &&
                 (verdict is! Map || verdict['met'] != true)) ||
             (tool == 'execute_action_chain' &&
@@ -294,7 +301,7 @@ class SessionCommand extends Command<void> {
         announced = true;
       });
     } catch (e) {
-      if (!announced)
+      if (!announced) {
         stdout.writeln(
           jsonEncode({
             'ok': false,
@@ -303,12 +310,20 @@ class SessionCommand extends Command<void> {
                 : 'Could not start the session. Verify the server executable and permissions.',
           }),
         );
+      }
     }
   }
 }
 
-/// Check the entire plan before dispatch. The CLI has no trustworthy
-/// indication of which field received an edit (including character keys).
+/// Old SDKs, mixed batches and incomplete responses fail closed.
+bool approvedRecording(Object? verdict, int count) =>
+    verdict is Map &&
+    verdict['recordableText'] == true &&
+    verdict['passed'] == true &&
+    verdict['completedSteps'] == count &&
+    verdict['totalSteps'] == count;
+
+/// Refuse unsupported step shapes before dispatch.
 List recordingSteps(String tool, Map arguments) {
   final steps = tool == 'execute_action_chain'
       ? (arguments.length == 1 ? arguments['steps'] : null)
@@ -325,6 +340,8 @@ List recordingSteps(String tool, Map arguments) {
         step.keys.any((k) => k != 'tool' && k != 'arguments') ||
         !const {
           'tap_widget',
+          'enter_text',
+          'press_key',
           'scroll_into_view',
           'gesture_widget',
           'toggle_checkbox',
@@ -336,10 +353,25 @@ List recordingSteps(String tool, Map arguments) {
           'simulate_network',
           'set_app_settings',
         }.contains(step['tool']) ||
-        (step['arguments'] is Map && step['arguments']['screenshot'] == true)) {
+        step['arguments'] is! Map) {
+      throw StateError('Record simple chain steps without forms.');
+    }
+    final a = step['arguments'] as Map;
+    if (a['screenshot'] == true ||
+        a.containsKey('ref') ||
+        a.containsKey('mark') ||
+        RegExp(
+          r'^(?:#|mark:?)\d+$',
+          caseSensitive: false,
+        ).hasMatch('${a['key']}') ||
+        step['tool'] == 'enter_text' &&
+            (a['text'] is! String ||
+                a.keys.any((k) => k != 'key' && k != 'text')) ||
+        step['tool'] == 'press_key' &&
+            (a.length != 1 ||
+                !const {'enter', 'tab', 'escape', 'back'}.contains(a['key']))) {
       throw StateError(
-        'Cannot record this step. Use chain steps without text entry, key '
-        'presses, forms or screenshots. Add synthetic input by hand.',
+        'Use stable selectors, simple enter_text and named control keys.',
       );
     }
   }

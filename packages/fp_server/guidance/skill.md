@@ -9,7 +9,7 @@ Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
 - Tap, type and navigate by label or key.
-- `fp flows` replays `flutterpilot/flows/*.json` headless. See `docs/flows.md`.
+- `fp check` replays saved flows headlessly after edits. Use `fp check --install` for a Stop hook. See `docs/flows.md`.
 - **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
@@ -51,13 +51,14 @@ call_tool("fill_form", {
   "submitWith": "Button['Continue']"
 })
 
-// A known sequence of steps in one call, with a check at the end
+// Save a passing chain with synthetic data for fp check
 call_tool("execute_action_chain", {
+  "saveFlow": "search",
   "steps": [
-    {"tool": "enter_text", "arguments": {"key": "TextField['Username']", "text": "alice"}},
-    {"tool": "enter_text", "arguments": {"key": "TextField['Password']", "text": "secret123"}},
-    {"tool": "tap_widget", "arguments": {"key": "Button['Sign In']"}},
-    {"tool": "wait_for", "arguments": {"route": "/home"}}
+    {"tool": "enter_text", "arguments": {"key": "Search", "text": "sample"}},
+    {"tool": "press_key", "arguments": {"key": "enter"}},
+    {"tool": "wait_for", "arguments": {"key": "Sample result"}},
+    {"tool": "assert_widget", "arguments": {"text": "Sample result", "exact": true}}
   ]
 })
 ```

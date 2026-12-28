@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 
+import 'redaction.dart';
 import 'ring_buffer.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
@@ -144,6 +145,49 @@ class TestRecorder {
           'Radio',
           'TextField',
         }.contains(name);
+  }
+
+  // Split identifier words too, so pinInput, OTPField and user_pin are
+  // treated like their labels without mistaking "spin" for a PIN.
+  static final _capital = RegExp(r'[A-Z]+(?=[A-Z][a-z])|[A-Z]+');
+  static final _credential = RegExp(
+    r'one.?time.?code|credit.?card|card.?number|security.?code|\b(pin|otp|cvv2?|cvc)\b',
+    caseSensitive: false,
+  );
+
+  /// Inspect the actual destination even for a focused field or a neutral
+  /// selector. Unidentified fields cannot opt in to recording.
+  static bool privateField(EditableTextState state, String? target) {
+    if (!state.mounted || state.widget.obscureText) return true;
+    final names = <String>[];
+    void inspect(Widget w) {
+      if (w.key case ValueKey<String>(:final value)) names.add(value);
+      if (w is InputDecorator) {
+        final d = w.decoration;
+        names.addAll([
+          ?d.labelText,
+          ?d.hintText,
+          if (d.label case Text(:final data)) ?data,
+        ]);
+      }
+    }
+
+    inspect(state.widget);
+    state.context.visitAncestorElements((element) {
+      inspect(element.widget);
+      return element.widget is! Scrollable || names.isEmpty;
+    });
+    if (names.isEmpty) return true;
+    names.addAll([?target, ...?state.widget.autofillHints]);
+    return names.any(
+      (name) =>
+          Redaction.isSecret(name.replaceAll(' ', '_')) ||
+          _credential.hasMatch(
+            name
+                .replaceAll('_', ' ')
+                .replaceAllMapped(_capital, (m) => ' ${m[0]}'),
+          ),
+    );
   }
 
   /// Text typed into a field; obscured text becomes secret number N.

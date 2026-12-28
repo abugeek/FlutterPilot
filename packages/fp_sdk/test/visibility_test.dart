@@ -29,6 +29,54 @@ void main() {
     return jsonDecode(r.result!) as Map;
   }
 
+  testWidgets('recording approval covers every actual field, even by focus', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              TextField(
+                key: ValueKey('first'),
+                decoration: InputDecoration(labelText: 'Search'),
+              ),
+              TextField(key: ValueKey('second'), obscureText: true),
+              TextField(
+                key: ValueKey('third'),
+                decoration: InputDecoration(hintText: 'API Key'),
+              ),
+              TextField(key: ValueKey('user_pin')),
+              TextField(key: ValueKey('pinInput')),
+              TextField(key: ValueKey('otp_input')),
+              TextField(key: ValueKey('cardNumber')),
+            ],
+          ),
+        ),
+      ),
+    );
+    Map<String, Object> type(String key) => {
+      'action': 'enter_text',
+      'target': key,
+      'text': 'example',
+    };
+    expect((await chain([type('first')]))['recordableText'], true);
+    for (final key in [
+      'second',
+      'third',
+      'user_pin',
+      'pinInput',
+      'otp_input',
+      'cardNumber',
+    ]) {
+      final result = await chain([type(key), type('first')]);
+      expect(result['failure'], isNull);
+      expect(result['recordableText'], false, reason: key);
+    }
+    await t.showKeyboard(find.byKey(const ValueKey('third')));
+    expect((await chain([type('focused')]))['recordableText'], false);
+  });
+
   testWidgets('trace is per request, numeric and opt-in', (t) async {
     await t.pumpWidget(
       const MaterialApp(
