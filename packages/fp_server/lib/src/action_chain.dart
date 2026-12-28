@@ -305,6 +305,12 @@ String listedTools(
   if (problem != null) {
     return (step: null, problem: '$path.arguments: $problem');
   }
+  if (coerced['screenshot'] == true) {
+    return (
+      step: null,
+      problem: '$path: screenshot belongs on the top-level tool, not a step.',
+    );
+  }
   return (step: (tool: translated.tool, arguments: coerced), problem: null);
 }
 

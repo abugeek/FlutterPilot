@@ -31,8 +31,8 @@ call_tool("get_widget_tree", {"compact": true})
 // Only one dialog, form, or bottom sheet
 call_tool("get_widget_tree", {"rootKey": "login_form", "compact": true})
 
-// Quick visual screenshot
-call_tool("capture_screenshot", {})
+// After a full PNG, skip duplicates (0) or wait for a change (ms)
+call_tool("capture_screenshot", {"waitForChangeMs": 0})
 ```
 
 ### 2. High-Speed UI Driving & Composite Macros

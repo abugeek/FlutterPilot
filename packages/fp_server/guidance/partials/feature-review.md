@@ -8,7 +8,8 @@ Use `designSpec.composition` for relationships between visible keys,
 e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
 viewport with `at`. See `fp feature patterns` for fieldPair, emptyState,
 summaryRows, sectionStack and primaryAction. Review spacing and type hints first.
-Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
-for a screenshot and audit. Check narrow widths. Use audit condition
+Use `screenshot: true` on `tap_widget`, `navigate_to`, `hot_reload` or
+`execute_action_chain`. For an audit too use `review: true` on reloads or
+chains. Check narrow widths. Use audit condition
 `largeText` or `keyboardOpen` after typing. Verify fixes and measure with
 `profile_action` in profile mode.

@@ -6,6 +6,22 @@ import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
 void main() {
+  test('visual waits compare decoded pixels and treat resizing as change', () {
+    final image = img.Image(width: 8, height: 8, numChannels: 4);
+    final baseline = ScreenshotFrame(img.encodePng(image));
+    final reencoded = ScreenshotFrame(img.encodePng(image, level: 0));
+    expect(baseline.matches(reencoded), isFalse);
+    expect(baseline.samePixels(reencoded), isTrue);
+    image.setPixelRgba(2, 3, 0, 0, 0, 1);
+    expect(baseline.samePixels(ScreenshotFrame(img.encodePng(image))), isFalse);
+    final resized = img.Image(width: 9, height: 8, numChannels: 4);
+    expect(
+      baseline.samePixels(ScreenshotFrame(img.encodePng(resized))),
+      isFalse,
+    );
+    expect(baseline.samePixels(ScreenshotFrame(Uint8List(4))), isNull);
+  });
+
   test('only the most recent named baseline fits in spare budget', () {
     final cache = BaselinePixels();
     final bytes = img.encodePng(img.Image(width: 8, height: 8, numChannels: 4));
