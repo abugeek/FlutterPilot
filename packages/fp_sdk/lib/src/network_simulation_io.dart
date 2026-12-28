@@ -14,6 +14,10 @@ void installHttpOverrides() {
 
 bool get httpOverridesActive => HttpOverrides.current is _SimulatedOverrides;
 
+/// Disposable headless flows require a mock even for requests whose
+/// errors are handled by the app. Dio mocks resolve before reaching here.
+void Function(Uri)? onUnmockedRequest;
+
 class _SimulatedOverrides extends HttpOverrides {
   _SimulatedOverrides(this._previous);
 
@@ -37,6 +41,7 @@ class _SimulatedClient implements HttpClient {
 
   /// Waits the simulated latency, or fails as a phone with no network does.
   Future<T> _through<T>(Uri url, Future<T> Function() send) async {
+    onUnmockedRequest?.call(url);
     if (NetworkSimulation.offline) {
       throw const SocketException(
         '[FlutterPilot] Network simulated offline',

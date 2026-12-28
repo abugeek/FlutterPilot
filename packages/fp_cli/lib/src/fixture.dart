@@ -36,7 +36,7 @@ const assertionAdvice = {
       'The expected text was not visible. Check the screen, locale and exact text.',
 };
 
-const _actions = {
+const fixtureActions = {
   'tap_widget',
   'enter_text',
   'press_key',
@@ -213,7 +213,7 @@ List<_Phase> _parse(Object? input) {
     for (final item in steps) {
       final step = _object(item, {'tool', 'arguments'}, 'fixture step');
       _require(
-        _actions.contains(step['tool']) && step['arguments'] is _Json,
+        fixtureActions.contains(step['tool']) && step['arguments'] is _Json,
         'Use UI actions or checks with an arguments object.',
       );
     }

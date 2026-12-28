@@ -11,6 +11,7 @@ Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
 - **Autonomous UI Driving**: Filling forms, tapping buttons, and navigating complex user journeys without requiring manual `ValueKey`s.
+- `fp flows` replays `flutterpilot/flows/*.json` headless. See `docs/flows.md`.
 - **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.

@@ -107,21 +107,18 @@ void writeHeadlessEntrypoint(Directory root, String target) {
 /// First argument of the invocation that is [runHeadlessApp].
 const headlessFlag = '--run-headless';
 
-/// Builds and runs the app at `args[0]` as the headless run `args[1]`, until
-/// it ends: what `flutter run -d flutter-tester` does, in 3 s for an app
-/// built before where that takes 30. It builds into a random folder every
-/// time, so its build cache never matches (and grows by the size of the app).
-Future<int> runHeadlessApp(List<String> args) async {
-  final root = Directory(args[0]);
-  final data = headlessData(root, args[1]);
-  Directory(data).createSync(recursive: true);
-  final flutter = _flutterRoot(root);
-  final tool = p.join(
+/// One Flutter build for interactive launches and disposable flow shells.
+class HeadlessBuild {
+  HeadlessBuild(this.root);
+  final Directory root;
+  late final bundle = p.join(_folderIn(root), 'bundle');
+  late final flutter = _flutterRoot(root);
+  late final tool = p.join(
     flutter,
     'bin',
     Platform.isWindows ? 'flutter.bat' : 'flutter',
   );
-  final shell = File(
+  late final shell = File(
     p.join(
       flutter,
       'bin/cache/artifacts/engine',
@@ -135,6 +132,86 @@ Future<int> runHeadlessApp(List<String> args) async {
       Platform.isWindows ? 'flutter_tester.exe' : 'flutter_tester',
     ),
   );
+
+  Future<int> assemble(
+    Future<Process> Function(List<String>) start, {
+    String? kernel,
+    Directory? snapshot,
+  }) async {
+    // One build at a time: every run writes the same bundle. The kernel is
+    // copied, as a running shell has its own mapped into memory.
+    final lock = File(
+      p.join(_folderIn(root), 'build.lock'),
+    ).openSync(mode: FileMode.write);
+    try {
+      await lock.lock(FileLock.blockingExclusive);
+      if (snapshot != null) {
+        writeHeadlessEntrypoint(root, 'lib/main.dart');
+        if (!File.fromUri(
+          _packages(root)['fp_sdk']!.resolve('src/headless_flow.dart'),
+        ).existsSync()) {
+          throw const FormatException('Update fp_sdk before running flows.');
+        }
+      }
+      final build = await start([
+        tool,
+        'assemble',
+        '--output=$bundle',
+        '-dTargetPlatform=$headlessFlutterDevice',
+        '-dTargetFile=${_target(root)}',
+        '-dBuildMode=debug',
+        '-dTrackWidgetCreation=true',
+        'copy_flutter_bundle',
+      ]);
+      await build.stdout.forEach(stdout.add);
+      final code = await build.exitCode;
+      if (code != 0) return code;
+      if (snapshot != null) {
+        // A later interactive launch may rebuild while workers are running.
+        for (final file in Directory(
+          bundle,
+        ).listSync(recursive: true, followLinks: false)) {
+          if (file is! File) continue;
+          final dest = File(
+            p.join(snapshot.path, p.relative(file.path, from: bundle)),
+          );
+          dest.parent.createSync(recursive: true);
+          file.copySync(dest.path);
+        }
+      } else {
+        File(p.join(bundle, 'kernel_blob.bin')).copySync(kernel!);
+      }
+    } finally {
+      lock.closeSync();
+    }
+    if (!shell.existsSync()) {
+      stderr.writeln('${shell.path} is missing: run "flutter precache".');
+      return 1;
+    }
+
+    return 0;
+  }
+
+  List<String> command(String bundle, String kernel) => [
+    shell.path,
+    '--run-forever',
+    '--non-interactive',
+    '--enable-dart-profiling',
+    '--packages=${_packageConfig(root).path}',
+    '--flutter-assets-dir=$bundle',
+    kernel,
+  ];
+}
+
+/// Builds and runs the app at `args[0]` as the headless run `args[1]`, until
+/// it ends: what `flutter run -d flutter-tester` does, in 3 s for an app
+/// built before where that takes 30. It builds into a random folder every
+/// time, so its build cache never matches (and grows by the size of the app).
+Future<int> runHeadlessApp(List<String> args) async {
+  final root = Directory(args[0]);
+  final data = headlessData(root, args[1]);
+  Directory(data).createSync(recursive: true);
+  final build = HeadlessBuild(root);
   final started = <Process>[];
   Future<Process> start(
     List<String> command, {
@@ -161,46 +238,11 @@ Future<int> runHeadlessApp(List<String> args) async {
     if (!Platform.isWindows) ProcessSignal.sigterm,
   ].map((s) => s.watch().listen((_) => stopAll())).toList();
   try {
-    final bundle = p.join(_folderIn(root), 'bundle');
     final kernel = p.join(data, 'app.dill');
-    // One build at a time: every run writes the same bundle. The kernel is
-    // copied, as a running shell has its own mapped into memory.
-    final lock = File(
-      p.join(_folderIn(root), 'build.lock'),
-    ).openSync(mode: FileMode.write);
-    try {
-      await lock.lock(FileLock.blockingExclusive);
-      final build = await start([
-        tool,
-        'assemble',
-        '--output=$bundle',
-        '-dTargetPlatform=$headlessFlutterDevice',
-        '-dTargetFile=${_target(root)}',
-        '-dBuildMode=debug',
-        '-dTrackWidgetCreation=true',
-        'copy_flutter_bundle',
-      ]);
-      await build.stdout.forEach(stdout.add);
-      final code = await build.exitCode;
-      if (code != 0) return code;
-      File(p.join(bundle, 'kernel_blob.bin')).copySync(kernel);
-    } finally {
-      lock.closeSync();
-    }
-    if (!shell.existsSync()) {
-      stderr.writeln('${shell.path} is missing: run "flutter precache".');
-      return 1;
-    }
+    final code = await build.assemble(start, kernel: kernel);
+    if (code != 0) return code;
     final app = await start(
-      [
-        shell.path,
-        '--run-forever',
-        '--non-interactive',
-        '--enable-dart-profiling',
-        '--packages=${_packageConfig(root).path}',
-        '--flutter-assets-dir=$bundle',
-        kernel,
-      ],
+      build.command(build.bundle, kernel),
       environment: {'FLUTTER_TEST': 'true'},
     );
     final uri = Completer<String?>();
@@ -221,7 +263,7 @@ Future<int> runHeadlessApp(List<String> args) async {
     if (address == null) return await app.exitCode;
     // Hot reload and restart: services of flutter_tools, which this starts.
     final attach = await start([
-      tool,
+      build.tool,
       'attach',
       '-d',
       headlessFlutterDevice,

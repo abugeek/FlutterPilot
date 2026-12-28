@@ -103,6 +103,7 @@ Future<void> runFlutterPilotServer(List<String> args) async {
           'The model-facing tool-list projection is unchanged; the client wire '
           'list grows by ~1.3 KB.',
     )
+    ..addOption('flow-workers', hide: true)
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
     ..addOption(
       'log-level',
@@ -125,6 +126,21 @@ Future<void> runFlutterPilotServer(List<String> args) async {
   final remoteToken = results['remote-token'] as String?;
   final projectRootArg = results['project-root'] as String?;
   final projectRoot = projectRootArg != null ? Directory(projectRootArg) : null;
+
+  if (results['flow-workers'] case final String workers) {
+    try {
+      exit(
+        await runHeadlessFlows(
+          projectRoot ?? Directory.current,
+          int.parse(workers),
+          results.rest,
+        ),
+      );
+    } catch (e) {
+      stderr.writeln('Flow run failed: $e');
+      exit(1);
+    }
+  }
 
   // Configure structured logging — all output goes to stderr (stdout is MCP JSON-RPC).
   _setupLogging(results['log-level'] as String);

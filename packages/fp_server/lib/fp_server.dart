@@ -84,6 +84,7 @@ export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 
 part 'src/agent_session.dart';
 part 'src/constants.dart';
+part 'src/flows.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';
 part 'src/tools/app_inspection_tools.dart';
@@ -1368,6 +1369,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     try {
       _vmService = await connectVmService(_vmServiceUri!);
     } catch (_) {
+      if (_flow != null) rethrow; // Never adopt another app in a worker.
       // The phone's forward on this Mac may just be gone (cable replugged,
       // adb restarted) while the app still runs: make it again.
       var restored = false;
@@ -1575,7 +1577,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   }
 
   void _attemptReconnect() {
-    if (_disposed) return;
+    if (_disposed || _flow != null) return;
 
     final jitter =
         (_currentBackoff.inMilliseconds * 0.25 * (2 * _random.nextDouble() - 1))
@@ -2010,7 +2012,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (callback == null) {
       throw ArgumentError.value(name, 'name', 'is not a registered tool');
     }
-    return Future.sync(() => callback(args, extra ?? _testExtra));
+    return Future.sync(() => callback(args, extra ?? _localExtra));
   }
 
   /// Appends a debug log entry for testing `get_debug_logs` without a live VM.
@@ -2027,9 +2029,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     timestamp: timestamp,
   );
 
-  /// A [RequestHandlerExtra] for [callToolForTest]. Tools that run other tools
-  /// pass it along; none of them reaches transport from a test.
-  static final RequestHandlerExtra _testExtra = RequestHandlerExtra(
+  /// Calls from tests and flow workers have no client transport.
+  static final RequestHandlerExtra _localExtra = RequestHandlerExtra(
     signal: BasicAbortController().signal,
     requestId: 0,
     sendNotification: (_, {relatedTask}) async {},

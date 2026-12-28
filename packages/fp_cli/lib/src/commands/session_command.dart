@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
+import '../fixture.dart';
 import '../session.dart';
 import 'mcp_command.dart';
 import 'smoke_command.dart';
@@ -31,6 +32,11 @@ class SessionCommand extends Command<void> {
         'name',
         defaultsTo: 'default',
         help: 'Session name within this project.',
+      )
+      ..addOption(
+        'record-flow',
+        help:
+            'Append successful call/plan steps to flutterpilot/flows/NAME.json. Arguments saved verbatim. Use test data only.',
       )
       ..addOption('server', help: 'Server executable to use at start.')
       ..addOption('local', help: 'FlutterPilot checkout to use at start.')
@@ -139,6 +145,55 @@ class SessionCommand extends Command<void> {
         'Pass connection, observer and logging options to session start.',
       );
     }
+    final record = args['record-flow'] as String?;
+    if (record != null &&
+        (!RegExp(r'^[a-z0-9_-]+$').hasMatch(record) ||
+            !const {'call', 'plan'}.contains(rest.first))) {
+      usageException('Use --record-flow lower_case_name with call or plan.');
+    }
+    Future<SessionJson> call(String tool, Map arguments) async {
+      if (record != null &&
+          !const {
+            ...fixtureActions,
+            'mock_http_response',
+            'mock_platform_channel',
+            'simulate_network',
+            'set_app_settings',
+            'execute_action_chain',
+          }.contains(tool)) {
+        usageException('Only record tools accepted in execute_action_chain.');
+      }
+      if (record != null &&
+          tool == 'execute_action_chain' &&
+          (arguments.length != 1 || arguments['steps'] is! List)) {
+        usageException(
+          'Record a plain list of steps without rows or export options.',
+        );
+      }
+      final response = await files.request({
+        'action': 'call',
+        'tool': tool,
+        'arguments': arguments,
+      });
+      if (record != null && response['ok'] == true) {
+        try {
+          appendFlowSteps(
+            File(p.join(project, 'flutterpilot', 'flows', '$record.json')),
+            tool == 'execute_action_chain'
+                ? arguments['steps'] as List
+                : [
+                    {'tool': tool, 'arguments': arguments},
+                  ],
+          );
+        } catch (_) {
+          throw StateError(
+            'Call succeeded but saving $record failed. Inspect the flow before retrying.',
+          );
+        }
+      }
+      return response;
+    }
+
     switch (rest) {
       case ['start']:
         if (args['trace'] as bool && args['call-log'] == false) {
@@ -180,11 +235,7 @@ class SessionCommand extends Command<void> {
             ? <String, dynamic>{}
             : await _input(input.single);
         if (arguments is! SessionJson) throw const FormatException();
-        return files.request({
-          'action': 'call',
-          'tool': tool,
-          'arguments': arguments,
-        });
+        return call(tool, arguments);
       case ['fixture', final path]:
         return files.request({
           'action': 'fixture',
@@ -196,11 +247,7 @@ class SessionCommand extends Command<void> {
         if (arguments is! Map || arguments['steps'] is! List) {
           throw const FormatException();
         }
-        return files.request({
-          'action': 'call',
-          'tool': 'execute_action_chain',
-          'arguments': arguments,
-        });
+        return call('execute_action_chain', arguments);
       default:
         usageException(description);
     }
@@ -271,4 +318,17 @@ class SessionCommand extends Command<void> {
         );
     }
   }
+}
+
+/// Append only at explicit request. Keep a hand-edited clock and scenario.
+void appendFlowSteps(File file, List steps) {
+  final existing = file.existsSync() ? jsonDecode(file.readAsStringSync()) : [];
+  final plan = existing is List ? {'steps': existing} : existing as Map;
+  (plan['steps'] as List).addAll(steps);
+  file.parent.createSync(recursive: true);
+  final temp = File('${file.path}.$pid.tmp');
+  temp.writeAsStringSync(
+    '${const JsonEncoder.withIndent('  ').convert(plan)}\n',
+  );
+  temp.renameSync(file.path);
 }

@@ -8,6 +8,9 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
   /// How long one call waits for the build; the launch itself goes on.
   static const _launchWait = Duration(minutes: 10);
 
+  // Only set on a private, in-process server with a prebuilt bundle.
+  _FlowShell? _flow;
+
   void _registerLaunchTools() {
     _tool(
       'launch_app',
@@ -113,6 +116,26 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     Map<String, dynamic> params, [
     RequestHandlerExtra? extra,
   ]) async {
+    if (_flow case final flow?) {
+      final address = await flow.start();
+      if (!await _connectAs(headless, address)) {
+        throw StateError('Cannot connect to the headless VM.');
+      }
+      final vm = _vmService!;
+      if ((await vm.getVM()).pid != flow.process!.pid) {
+        throw StateError('Unexpected VM process.');
+      }
+      await _sdkExtensionsReady;
+      if (!await _SelfHealToolsMixin._waitForRestartedApp(vm, sdk: true)) {
+        throw StateError('No first frame with fp_sdk.');
+      }
+      // Without flutter attach there is no VM expression compiler. Keep
+      // the test shell viewport instead of evaluating a dart:ui resize.
+      await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
+        'timeoutMs': '500',
+      });
+      return _launchResult('Headless flow ready.');
+    }
     final relaunch = params['relaunch'] == true;
     final context = _activeContext;
     final connected = _vmService != null && context?.service != null;

@@ -152,6 +152,31 @@ Future<void> main(List<String> args) async {
       ], cwd: app);
     }
 
+    if (isHeadless && !zeroCode) {
+      print('▶ fp flows (two isolated headless apps)');
+      final flow = File('$app/flutterpilot/flows/home.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode([
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Version A', 'exact': true},
+            },
+          ]),
+        );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'flows',
+        '--local',
+        repo,
+        '--workers',
+        '2',
+        flow.path,
+        flow.path,
+      ], cwd: app);
+    }
+
     print('▶ flutter run -d $device (first build can take a few minutes)');
     if (isHeadless) {
       writeHeadlessEntrypoint(Directory(app), 'lib/main.dart');

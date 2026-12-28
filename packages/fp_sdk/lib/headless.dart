@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import 'fp_sdk.dart';
 import 'src/headless_plugins.dart';
+import 'src/headless_flow.dart';
 
 /// Where this run keeps its files. From the environment and not compiled in,
 /// so that every headless run of an app shares one build.
@@ -23,7 +24,7 @@ String get headlessDataDir =>
 /// The shell exits on an uncaught error where a phone goes on, so errors are
 /// reported here instead.
 void runHeadless(Function appMain) {
-  runZonedGuarded(
+  void start() => runZonedGuarded(
     () async {
       HeadlessPlugins.install(headlessDataDir);
       FlutterPilot.initialize();
@@ -40,4 +41,11 @@ void runHeadless(Function appMain) {
       ),
     ),
   );
+
+  final flow = Platform.environment['FLUTTERPILOT_FLOW'];
+  if (flow == null) {
+    start();
+  } else {
+    startHeadlessFlow(File(flow), start);
+  }
 }
