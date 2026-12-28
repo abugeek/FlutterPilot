@@ -42,6 +42,25 @@ void main() {
       expect(InteractionManager.exactEditPairs(bad), isFalse);
     }
   });
+  testWidgets('polls on a pending frame and still wakes if it never comes', (
+    tester,
+  ) async {
+    const poll = Duration(milliseconds: 50);
+    await tester.pumpWidget(const SizedBox());
+    tester.binding.scheduleFrame();
+    var done = false;
+    InteractionManager.nextFrameOrPoll(poll).then((_) => done = true);
+    await tester.pump(const Duration(milliseconds: 5));
+    expect(done, isTrue);
+
+    tester.binding.scheduleFrame();
+    done = false;
+    InteractionManager.nextFrameOrPoll(poll).then((_) => done = true);
+    await tester.binding.delayed(poll);
+    expect(done, isTrue);
+    await tester.pump();
+  });
+
   // A slow CI simulator took over 150 ms for two frames: the wait gave up
   // first and the response read the screen before the change.
   testWidgets('waits for two frames even when they are slow', (tester) async {

@@ -360,7 +360,9 @@ extension _WidgetExtensions on FlutterPilot {
         // text positions stopped moving; wait briefly for it to clear.
         final deadline = DateTime.now().add(const Duration(milliseconds: 400));
         while (DateTime.now().isBefore(deadline) && !isHittable(element!)) {
-          await Future<void>.delayed(const Duration(milliseconds: 40));
+          await InteractionManager.nextFrameOrPoll(
+            const Duration(milliseconds: 40),
+          );
           resetElement(PilotWidgetInspector.findElement(target));
           if (element == null) break;
         }
@@ -2975,7 +2977,9 @@ extension _WidgetExtensions on FlutterPilot {
               final deadline = DateTime.now().add(Duration(milliseconds: ms));
               var reached = NavigationTracker.currentRoute == target;
               while (!reached && DateTime.now().isBefore(deadline)) {
-                await Future<void>.delayed(const Duration(milliseconds: 50));
+                await InteractionManager.nextFrameOrPoll(
+                  const Duration(milliseconds: 50),
+                );
                 reached = NavigationTracker.currentRoute == target;
               }
               r = reached
@@ -3065,24 +3069,25 @@ extension _WidgetExtensions on FlutterPilot {
                 'assertWidget',
               }.contains(step['action']),
             );
-        // An assertion cannot dispatch a delayed navigation. Preserve the
-        // settle, diff and error feedback, but skip the extra quiet window
-        // when the executed prefix contained only reads. Skipped taps do
-        // not count. A preceding action still needs the ordinary watch.
-        final readOnlyFailure =
-            failure != null &&
-            steps
-                .take(executedCount + 1)
-                .every(
-                  (s) => const {
-                    'assert_widget',
-                    'assertWidget',
-                  }.contains(s['action']),
-                );
+        // Reads cannot dispatch a delayed navigation. Still settle, diff
+        // and check errors. Count only executed steps, including a failure:
+        // a skipped tap does not need a watch, a preceding one does.
+        final readOnly = steps.every(
+          (step) =>
+              step['status'] == 'skipped' ||
+              const {
+                'assert_widget',
+                'assertWidget',
+                'wait_for',
+                'waitFor',
+                'wait_for_route',
+                'waitForRoute',
+              }.contains(step['action']),
+        );
         final after = await _afterAction(
           routeBefore: routeBefore,
           treeBefore: treeBefore,
-          watchQuiet: !verifiedEdit && !readOnlyFailure,
+          watchQuiet: !verifiedEdit && !readOnly,
           trace: trace,
         );
         return ServiceExtensionResponse.result(

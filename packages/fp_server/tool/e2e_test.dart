@@ -1407,6 +1407,23 @@ Future<void> main(List<String> args) async {
           'Step 3 wait_for',
         ],
       );
+      await checkAbsent(
+        'a read-only chain skips watching for delayed action effects',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'wait_for',
+              'arguments': {'key': 'Name'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+          ],
+        },
+        ['Nothing changed in the'],
+      );
       await check(
         'action chain stops at a failed check',
         'execute_action_chain',

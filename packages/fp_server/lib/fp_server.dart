@@ -56,6 +56,7 @@ import 'src/plugin_tools.dart';
 import 'src/progress.dart';
 import 'src/redaction.dart';
 import 'src/reload_failure.dart';
+import 'src/reload_probe.dart';
 import 'src/scenario.dart';
 import 'src/signing_team.dart';
 import 'src/screen_memory.dart';
@@ -423,10 +424,13 @@ abstract class _FlutterPilotServerBase {
         final shot = await _toolCallbacks['capture_screenshot']!({}, extra);
         content.addAll(shot.content);
       } else {
-        final review = await _toolCallbacks['audit_screen_health']!({
-          'designQuality': true,
-          'preview': true,
-        }, extra);
+        final review = await SessionTrace.time(
+          'review',
+          () async => _toolCallbacks['audit_screen_health']!({
+            'designQuality': true,
+            'preview': true,
+          }, extra),
+        );
         audit = review.structuredContent;
         if (review.isError == true || audit?['incomplete'] != false) {
           content.add(TextContent(text: 'Screen review incomplete.'));
@@ -1657,6 +1661,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         // with it, so the zero-code one does too.
         if (event.kind == EventKind.kIsolateStart) {
           context.zeroCodeErrors.clear();
+          context.freshnessSource.reset();
         }
         // A restart from the terminal or the IDE ends the isolate calls go to;
         // the next one looks up its successor.
@@ -1676,7 +1681,6 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (event.kind == EventKind.kIsolateStart ||
             event.kind == EventKind.kIsolateReload) {
           context.interactiveElements.reset();
-          context.freshnessSource.reset();
           _notifyAppReloaded();
         }
         // Plugins register when the app sets them up (after Firebase init,
