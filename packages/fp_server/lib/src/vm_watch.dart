@@ -18,6 +18,32 @@ Future<T?> whileVmAnswers<T extends Object>(
   Duration patience = const Duration(seconds: 6),
 }) async {
   if (_mayHoldTheVm.contains(tool)) return call;
+  return _whileResponding(call, ping: ping, every: every, patience: patience);
+}
+
+/// Unlike getVM, a service extension runs on the isolate event loop.
+/// A long async wait can answer it. A synchronous loop cannot.
+Future<T?> whileIsolateAnswers<T extends Object>(
+  Future<T> call, {
+  required Future<Object?> Function() ping,
+  required Future<bool> Function() rendering,
+  Duration every = const Duration(seconds: 2),
+  Duration patience = const Duration(milliseconds: 800),
+}) => _whileResponding(
+  call,
+  ping: ping,
+  every: every,
+  patience: patience,
+  rendering: rendering,
+);
+
+Future<T?> _whileResponding<T extends Object>(
+  Future<T> call, {
+  required Future<Object?>? Function() ping,
+  required Duration every,
+  required Duration patience,
+  Future<bool> Function()? rendering,
+}) async {
   var done = false;
   final result = Completer<T?>();
   call.then(
@@ -40,6 +66,16 @@ Future<T?> whileVmAnswers<T extends Object>(
         silent = 0;
       } on TimeoutException {
         if (++silent < 2) continue;
+        if (!done && rendering != null) {
+          try {
+            if (await rendering().timeout(patience)) {
+              silent = 0;
+              continue;
+            }
+          } catch (_) {
+            // Even the debugger could not inspect the isolate.
+          }
+        }
         if (!result.isCompleted) result.complete(null);
         return;
       } catch (_) {

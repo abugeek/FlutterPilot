@@ -11,10 +11,11 @@ Future<bool> search(
   bool pages = false,
 }) async {
   bool? found;
-  ScrollSimulator.scrollUntilVisible(
-    target,
-    pages: pages,
-  ).then((v) => found = v);
+  // The traversal checks count builds. A busy host should not turn
+  // them into benchmarks. Exercise the actual deadline separately.
+  ScrollSimulator(
+    timeLimit: const Duration(seconds: 30),
+  ).search(target, pages: pages).then((v) => found = v);
   while (found == null) {
     await tester.pump(const Duration(milliseconds: 16));
   }
@@ -44,6 +45,124 @@ double offsetOf(WidgetTester tester) => tester
     .pixels;
 
 void main() {
+  testWidgets(
+    'an incomplete scan reports the limit and forbids a partial tap',
+    (tester) async {
+      await tester.pumpWidget(app(longList(start: 22300)));
+      final scan = ScrollSimulator(timeLimit: Duration.zero);
+      expect(await scan.search('Item 3'), isFalse);
+      expect(scan.report, contains('time limit'));
+      expect(scan.allowPartial, isFalse);
+      expect(offsetOf(tester), 22300);
+    },
+  );
+
+  testWidgets(
+    'a variable sliver is scanned linearly and a miss restores its offset',
+    (tester) async {
+      var builds = 0;
+      await tester.pumpWidget(
+        app(
+          CustomScrollView(
+            slivers: [
+              const SliverAppBar(title: Text('Catalog')),
+              SliverList.builder(
+                itemCount: 500,
+                itemBuilder: (_, i) {
+                  builds++;
+                  return SizedBox(
+                    height: i.isEven ? 48 : 64,
+                    child: tile('Row $i'),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(await search(tester, 'Row 480'), isTrue);
+      expect(onScreen('Row 480'), isTrue);
+      expect(builds, lessThan(700));
+      final start = offsetOf(tester);
+      builds = 0;
+      expect(await search(tester, 'Row 999'), isFalse);
+      expect(builds, lessThan(1200));
+      expect(offsetOf(tester), start);
+      expect(onScreen('Row 480'), isTrue);
+    },
+  );
+
+  testWidgets(
+    'a miss preserves a scrolled carousel when the outer list recycles rows',
+    (tester) async {
+      await tester.pumpWidget(
+        app(
+          ListView(
+            children: [
+              const SizedBox(height: 1200),
+              SizedBox(
+                height: 90,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: 50,
+                  itemBuilder: (_, i) =>
+                      SizedBox(width: 100, child: tile('Row $i')),
+                ),
+              ),
+              const SizedBox(height: 1300),
+            ],
+          ),
+        ),
+      );
+      expect(await search(tester, 'Row 40'), isTrue);
+      final start = offsetOf(tester);
+      expect(await search(tester, 'absent'), isFalse);
+      expect(offsetOf(tester), start);
+      expect(onScreen('Row 40'), isTrue);
+    },
+  );
+
+  testWidgets('a numeric key is only a hint and the exact row still wins', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      app(
+        ListView.builder(
+          itemCount: 100,
+          itemBuilder: (_, i) => tile(i == 75 ? 'item3' : 'other$i'),
+        ),
+      ),
+    );
+    expect(await search(tester, 'item3'), isTrue);
+    expect(onScreen('item3'), isTrue);
+  });
+
+  testWidgets('an unscrollable viewport still exposes a lazy list inside it', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      app(
+        ListView(
+          children: [
+            SizedBox(
+              height: 100,
+              child: ListView.builder(
+                scrollDirection: Axis.horizontal,
+                itemCount: 500,
+                itemBuilder: (_, i) =>
+                    SizedBox(width: 100, child: tile('Row $i')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(await search(tester, 'Row 480'), isTrue);
+    expect(onScreen('Row 480'), isTrue);
+    expect(await search(tester, 'Row 999'), isFalse);
+    expect(onScreen('Row 480'), isTrue);
+  });
+
   testWidgets('an item a lazy list has not built yet, further down', (
     tester,
   ) async {
@@ -142,7 +261,12 @@ void main() {
     expect(tester.binding.framesEnabled, isFalse);
 
     // No pumping: the search builds and lays out by itself.
-    expect(await ScrollSimulator.scrollUntilVisible('Card 20-40'), isTrue);
+    expect(
+      await ScrollSimulator(
+        timeLimit: const Duration(seconds: 30),
+      ).search('Card 20-40'),
+      isTrue,
+    );
     expect(onScreen('Card 20-40'), isTrue);
     expect(tester.takeException(), isNull);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

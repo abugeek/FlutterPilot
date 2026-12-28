@@ -57,6 +57,37 @@ void main() {
     return ProcessResult(0, 1, stdout, '');
   };
 
+  test(
+    'manual reload with preserved timestamps still gets syntax locations',
+    () async {
+      project = makeProject(['main.dart']);
+      final commands = <List<String>>[];
+      final result = await syntaxErrorsOnDisk(
+        project.path,
+        DateTime.now().add(const Duration(seconds: 5)),
+        fakeRunner(
+          'line 13, column 7 of lib/main.dart: Expected an identifier.\n'
+          '13 │ int a=;\n',
+          argvLog: commands,
+        ),
+      );
+      expect(result, 'lib/main.dart:13:7: Expected an identifier.');
+      final reply = reloadFailureText(
+        'reloadSources',
+        '',
+        syntaxErrors: result,
+      );
+      expect(reply, contains('Syntax errors on disk:'));
+      expect(reply, contains(result));
+      expect(commands.single, contains('--output=none'));
+      expect(commands.single.last, endsWith('main.dart'));
+      expect(
+        reloadFailureText('reloadSources', ''),
+        contains('Flutter returned no diagnostic'),
+      );
+    },
+  );
+
   test('no changed files: the analyzer is never launched', () async {
     project = makeProject(['a.dart']);
     var called = false;

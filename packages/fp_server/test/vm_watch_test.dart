@@ -18,6 +18,55 @@ void main() {
   Future<String> later(int ms) =>
       Future.delayed(Duration(milliseconds: ms), () => 'done');
 
+  test(
+    'a responsive VM cannot hide an isolate that misses two pings',
+    () async {
+      final action = Completer<String>();
+      var pings = 0;
+      final reply = await whileIsolateAnswers(
+        action.future,
+        ping: () {
+          pings++;
+          return Completer<void>().future;
+        },
+        rendering: () async => false,
+        every: short,
+        patience: short,
+      );
+      expect(reply, isNull);
+      expect(pings, 2);
+      action.complete('late');
+      expect(
+        await whileIsolateAnswers(
+          later(120),
+          ping: () async => true,
+          rendering: () async => false,
+          every: short,
+          patience: short,
+        ),
+        'done',
+      );
+    },
+  );
+
+  test(
+    'changing framework stacks keep a slow frame under the normal deadline',
+    () async {
+      final action = Completer<String>();
+      final result = await whileIsolateAnswers(
+        action.future,
+        ping: () => Completer<void>().future,
+        rendering: () async {
+          scheduleMicrotask(() => action.complete('painted'));
+          return true;
+        },
+        every: short,
+        patience: short,
+      );
+      expect(result, 'painted');
+    },
+  );
+
   test('a VM that stops answering ends the call', () async {
     final never = Completer<String>().future;
     expect(await watch(never, () => Completer<void>().future), isNull);

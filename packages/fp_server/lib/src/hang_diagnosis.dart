@@ -45,14 +45,32 @@ String describeStack(
   return lines.join('\n');
 }
 
+/// Building or disposing a long list can hold the event loop across both
+/// pings, sometimes repeating the very same stack for many rows. Leave
+/// framework work under the normal deadline. An app callback above those
+/// framework frames could itself be the loop we need to report.
+bool flutterRendering(List<Frame> frames, String? appRoot) {
+  final package = RegExp(r'^package:[^/]+/').stringMatch(appRoot ?? '');
+  for (final frame in frames) {
+    final uri = frame.location?.script?.uri ?? '';
+    if (uri.startsWith('file:') ||
+        (package != null && uri.startsWith(package))) {
+      return false;
+    }
+    if (uri.startsWith('package:flutter/src/')) return true;
+    if (package == null && uri.startsWith('package:')) return false;
+  }
+  return false;
+}
+
 /// What is said when the UI isolate does not even answer the VM service:
 /// an isolate inside a native call takes no messages, not `getIsolate` and
 /// not a pause (found on a real app: both simply never returned).
 const blockedOutsideDart =
     "WHY: the app's UI isolate does not answer the VM service at all: it "
-    'is blocked outside Dart (a synchronous native or platform-channel '
-    'call, sleep(), a native modal dialog, a deadlock in native code) and '
-    'will answer when that returns. If it never does, '
+    'may be blocked outside Dart (a synchronous native call, sleep(), '
+    'a native modal dialog or deadlock). No Dart stack was available. '
+    'If it never responds, '
     'launch_app(relaunch: true) starts the app again.';
 
 /// "the app is paused at a breakpoint at … Nothing runs until …" when
@@ -124,13 +142,12 @@ Future<String> diagnoseNoAnswer(
   try {
     final frames = (await vm.getStack(isolateId)).frames ?? const <Frame>[];
     if (frames.isEmpty) {
-      return 'WHY: the app is not hung: its UI isolate is idle and answers '
-          'the debugger. The call itself was waiting for something that '
-          'did not happen (a frame while nothing draws, an animation that '
-          'never settles, a dialog). get_app_summary shows the screen.';
+      return 'WHY: the UI isolate answered the debugger with an empty '
+          'stack. The call may be waiting for a frame, animation or dialog. '
+          'Inspect the screen with get_app_summary.';
     }
-    return 'WHY: the app\'s UI isolate was busy in Dart code and answered '
-        'only when interrupted. It was here:\n'
+    return 'WHY: the app\'s UI isolate was busy in Dart code '
+        'when interrupted. It was here:\n'
         '${describeStack(frames, appUriPrefixes: appUriPrefixes)}\n'
         'If the same place shows on a second timeout it is a loop or a '
         'long synchronous computation there. A hot restart cannot '

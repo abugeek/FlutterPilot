@@ -183,6 +183,51 @@ List<String> importersOf(String root, List<String> files, {int max = 100}) {
   return found.take(max).toList();
 }
 
+/// Read-only syntax check for manual connections without compiler output.
+/// File timestamps can predate the current isolate (e.g. restored files).
+/// Check a bounded set even then. These diagnostics describe disk contents,
+/// which may include files outside the running app's import graph.
+Future<String> syntaxErrorsOnDisk(
+  String root,
+  DateTime since,
+  Future<ProcessResult> Function(List<String>, {String? workingDirectory})
+  runner,
+) async {
+  var files = dartFilesChangedSince(root, since);
+  if (files.isEmpty) {
+    files = dartFilesChangedSince(root, DateTime.fromMillisecondsSinceEpoch(0));
+  }
+  if (files.isEmpty) return '';
+  try {
+    final result = await runner([
+      'dart',
+      'format',
+      '--output=none',
+      '--show=none',
+      ...files,
+    ], workingDirectory: root).timeout(const Duration(seconds: 5));
+    final pattern = RegExp(
+      r'^line (\d+), column (\d+) of (.+?\.dart): (.+)$',
+      multiLine: true,
+    );
+    final errors = <String>[];
+    for (final match in pattern.allMatches(
+      '${result.stderr}\n${result.stdout}',
+    )) {
+      final path = match[3]!.replaceAll(r'\', '/');
+      final prefix = '${root.replaceAll(r'\', '/')}/';
+      final relative = path.startsWith(prefix)
+          ? path.substring(prefix.length)
+          : path;
+      errors.add('$relative:${match[1]}:${match[2]}: ${match[4]}');
+      if (errors.length == 8) break;
+    }
+    return errors.join('\n');
+  } catch (_) {
+    return '';
+  }
+}
+
 /// What hot_reload / hot restart tells the agent when flutter_tools fails:
 /// the error without flutter_tools' own stack frames, and a hint for the
 /// cause that can be told from the message.
@@ -194,6 +239,7 @@ String reloadFailureText(
   String service,
   String details, {
   String compileErrors = '',
+  String syntaxErrors = '',
 }) {
   final message = details
       .split('\n')
@@ -205,6 +251,14 @@ String reloadFailureText(
     return '$service failed: the code does not compile.\n$compileErrors\n'
         'Fix this and call hot_reload again; the app is still running the '
         'code from before.';
+  }
+  if (syntaxErrors.isNotEmpty) {
+    return '$service failed. ${message.isEmpty ? "" : "$message\n"}'
+        'Syntax errors on disk:\n$syntaxErrors\nFix these and retry hot_reload.';
+  }
+  if (message.isEmpty) {
+    return '$service failed: Flutter returned no diagnostic. Check the '
+        'flutter run or IDE console for the compiler output.\n${_hintFor(message)}';
   }
   return '$service failed: $message\n${_hintFor(message)}';
 }

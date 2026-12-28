@@ -83,8 +83,7 @@ String _screenNow(Map<String, dynamic>? data, {ScreenMemory? memory}) {
   }
   if (post?['loading'] == true) {
     buffer.write(
-      '\nA progress indicator is showing: results may still be loading; '
-      'wait_for them.',
+      '\nA progress indicator is visible. It may loop independently of the result.',
     );
   }
   final overflows = post?['overflows'] as List?;
@@ -1030,6 +1029,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final tapRes = await _callExtensionRaw('ext.flutterpilot.tapWidget', {
             'key': target.toString(),
           });
+          if (res.data?['scroll'] case final String offset) {
+            tapRes.data?['note'] = [offset, ?tapRes.data?['note']].join(' ');
+          }
           if (tapRes.isError) return tapRes.toCallToolResult();
           final fromRoute =
               (tapRes.data?['delta'] as Map<String, dynamic>?)?['fromRoute']

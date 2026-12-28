@@ -245,6 +245,10 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     final queryStr = query?.toLowerCase();
     final res = await _callExtensionRaw('ext.flutterpilot.getAppSnapshot', {});
     if (res.isError) {
+      // A second request to the same silent isolate only delays its stack.
+      if (res.errorCategory == ErrorCategory.timeout) {
+        return res.toCallToolResult();
+      }
       // No SDK in the app (zero-code mode): summary from the inspector.
       final basic = await _callExtensionRaw('ext.flutterpilot.getSummary', {});
       if (basic.isError || basic.data?['sdkMode'] != 'zero-code') {
