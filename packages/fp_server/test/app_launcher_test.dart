@@ -323,6 +323,21 @@ void main(List<String> args) {
       expect(reloadLogs(tmp, uri: 'ws://127.0.0.1:1/other=/ws'), isEmpty);
     });
 
+    test('a missing banner cannot pick a different live launch log', () {
+      File('${tmp.path}/${launchFileFor(launchPidFile, 'headless-2')}')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('$pid');
+      final log = File(
+        '${tmp.path}/${launchFileFor(launchLogFile, 'headless-2')}',
+      )..writeAsStringSync('still building');
+      const uri = 'ws://127.0.0.1:2/key=/ws';
+      expect(reloadLogs(tmp, uri: uri, device: 'headless'), isEmpty);
+      expect(
+        reloadLogs(tmp, uri: uri, device: 'headless-2').single.path,
+        log.path,
+      );
+    });
+
     test('headless runs are told apart by their own logs', () {
       for (final (name, uri) in [
         ('headless', 'http://127.0.0.1:1/a=/'),

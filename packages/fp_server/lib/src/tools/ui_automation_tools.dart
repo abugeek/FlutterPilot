@@ -3412,7 +3412,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               .whereType<TextContent>()
               .map((c) => c.text)
               .join('\n');
-          failed = res.isError == true;
+          failed =
+              res.isError == true ||
+              (step.tool == 'wait_for' &&
+                  res.structuredContent?['met'] != true);
           // A check inside a chain is evidence like one called alone (the
           // chain itself is recorded as the action).
           if (Verification.checks.contains(step.tool)) {

@@ -85,6 +85,7 @@ export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 
 part 'src/agent_session.dart';
 part 'src/constants.dart';
+part 'src/flows.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';
 part 'src/tools/app_inspection_tools.dart';
@@ -1094,7 +1095,6 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   /// (task 09). Null in production.
   @visibleForTesting
   final Future<void> Function()? debugInitialConnect;
-  String? _cachedMainIsolateId;
   Timer? _reconnectTimer;
   Duration _currentBackoff = const Duration(seconds: 1);
   static const Duration _minBackoff = Duration(seconds: 1);
@@ -1409,6 +1409,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     try {
       _vmService = await connectVmService(_vmServiceUri!);
     } catch (_) {
+      if (_flow != null) rethrow; // Never adopt another app in a worker.
       // The phone's forward on this Mac may just be gone (cable replugged,
       // adb restarted) while the app still runs: make it again.
       var restored = false;
@@ -1487,9 +1488,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     activeContext.resetIdentity();
     _deviceContexts[activeDevice] = activeContext;
     activeContext.service = _vmService;
-    activeContext.previousScreenshot = null;
+    activeContext.resetMainIsolate();
     activeContext.connectionGeneration = _connectionGeneration;
-    activeContext.cachedMainIsolateId = null;
     activeContext.hasSdk = null;
     activeContext.lifecycle = null;
     activeContext.zeroCodeErrors.clear();
@@ -1600,7 +1600,6 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (_isReconnecting || _disposed) return;
     _isReconnecting = true;
     _vmService = null;
-    _cachedMainIsolateId = null;
     final activeContext =
         _deviceContexts[_fleetManager.activeDeviceId ?? 'default'];
     if (activeContext != null) {
@@ -1617,7 +1616,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   }
 
   void _attemptReconnect() {
-    if (_disposed) return;
+    if (_disposed || _flow != null) return;
 
     final jitter =
         (_currentBackoff.inMilliseconds * 0.25 * (2 * _random.nextDouble() - 1))
@@ -1695,6 +1694,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     // web startup, or a restart after "flutterpilot init"): list its tools then.
     try {
       context.isolateEvents = service.onIsolateEvent.listen((Event event) {
+        if (!identical(context.service, service)) return;
         // Hot restart starts a new isolate; the SDK's error buffer resets
         // with it, so the zero-code one does too.
         if (event.kind == EventKind.kIsolateStart) {
@@ -1706,9 +1706,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (event.kind == EventKind.kIsolateExit) {
           final gone = event.isolate?.id;
           if (gone != null && gone == context.cachedMainIsolateId) {
-            context.cachedMainIsolateId = null;
+            context.resetMainIsolate();
           }
-          _appRootByIsolate.remove(gone);
+          _appRootByIsolate[service]?.remove(gone);
         }
         // A reload from the terminal or the IDE counts like one of ours.
         if (event.kind == EventKind.kIsolateReload) {
@@ -2052,7 +2052,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (callback == null) {
       throw ArgumentError.value(name, 'name', 'is not a registered tool');
     }
-    return Future.sync(() => callback(args, extra ?? _testExtra));
+    return Future.sync(() => callback(args, extra ?? _localExtra));
   }
 
   /// Appends a debug log entry for testing `get_debug_logs` without a live VM.
@@ -2069,9 +2069,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     timestamp: timestamp,
   );
 
-  /// A [RequestHandlerExtra] for [callToolForTest]. Tools that run other tools
-  /// pass it along; none of them reaches transport from a test.
-  static final RequestHandlerExtra _testExtra = RequestHandlerExtra(
+  /// Calls from tests and flow workers have no client transport.
+  static final RequestHandlerExtra _localExtra = RequestHandlerExtra(
     signal: BasicAbortController().signal,
     requestId: 0,
     sendNotification: (_, {relatedTask}) async {},
@@ -2364,7 +2363,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       }
       if (_vmService == null && _initialConnectPending) return null;
     }
-    if (_vmService == null) await _connectWithUri();
+    if (_vmService == null && _flow == null) await _connectWithUri();
     if (_vmService == null) return _deviceContexts[deviceId];
     return (_deviceContexts[deviceId] ??= DeviceRuntimeContext(
       deviceId: deviceId,
@@ -2551,7 +2550,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     }
   }
 
-  final Map<String, String> _appRootByIsolate = {};
+  final _appRootByIsolate = Expando<Map<String, String>>();
 
   /// Tells the SDK where the app's own code lives, so it can tell app widgets
   /// from framework/package widgets (the DevTools "summary tree" rule). Taken
@@ -2563,7 +2562,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     Map<String, String> args,
   ) async {
     if (!extension.startsWith('ext.flutterpilot.')) return args;
-    var root = _appRootByIsolate[isolateId];
+    final roots = _appRootByIsolate[vm] ??= {};
+    var root = roots[isolateId];
     if (root == null) {
       var resolved = creationLocationRoot(_projectRoot.absolute.path);
       try {
@@ -2585,7 +2585,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
           }
         }
       } catch (_) {}
-      root = _appRootByIsolate[isolateId] = resolved;
+      root = roots[isolateId] = resolved;
     }
     return {...args, 'projectRoot': root};
   }
@@ -2615,6 +2615,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       lostResponse: _connectionDropped,
       reconnect: () async {
         _markContextConnectionLost(context);
+        if (_flow != null) return;
         try {
           if (context.deviceId == _fleetManager.activeDeviceId) {
             await _connectToVmService();
@@ -2651,16 +2652,13 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   }) async {
     budget.check();
     final vmService = context.service;
-    // The global cache is the active device's isolate, not another one's.
-    String? cachedIsolateId =
-        context.cachedMainIsolateId ??
-        (context.deviceId == _fleetManager.activeDeviceId
-            ? _cachedMainIsolateId
-            : null);
+    String? cachedIsolateId = context.cachedMainIsolateId;
     // The isolate that just said it has no such extension.
     String? without;
     void cacheIsolate(String? isolateId) {
-      context.cachedMainIsolateId = isolateId;
+      if (identical(context.service, vmService)) {
+        context.cachedMainIsolateId = isolateId;
+      }
       cachedIsolateId = isolateId;
     }
 

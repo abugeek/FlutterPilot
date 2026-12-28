@@ -584,8 +584,32 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         late _ExtensionResult res;
         late String rawBase64;
         late Uint8List rawBytes;
+        bool changedContext() =>
+            !identical(context, _activeContext) ||
+            generation != context?.connectionGeneration ||
+            (wait != null && !identical(previous, context?.previousScreenshot));
         while (true) {
           if (e.signal.aborted) return error('Screenshot cancelled.');
+          if (wait != null) {
+            if (changedContext()) {
+              return error(
+                'Screenshot baseline changed during wait. Capture again.',
+              );
+            }
+            // Always sample once, but don't start another expensive capture
+            // after the deadline. An in-flight capture can finish later.
+            if (samples > 0 && timer.elapsedMilliseconds >= wait) {
+              return CallToolResult(
+                isError: wait > 0,
+                content: [
+                  TextContent(
+                    text:
+                        '${wait > 0 ? "Timed out. " : ""}No pixel change sampled at $scale× (samples: $samples, ${timer.elapsedMilliseconds} ms).',
+                  ),
+                ],
+              );
+            }
+          }
           res = await _callExtensionRaw('ext.flutterpilot.captureScreenshot', {
             if (scale < 1.0) 'scale': scale.toString(),
             if (labeled) 'labeled': 'true',
@@ -595,12 +619,10 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           if (data is! String || data.isEmpty) {
             return error('Screenshot returned no image data');
           }
-          if (wait != null &&
-              (!identical(context, _activeContext) ||
-                  generation != context?.connectionGeneration ||
-                  !identical(previous, context?.previousScreenshot))) {
+          if (e.signal.aborted) return error('Screenshot cancelled.');
+          if ((wait != null || context != null) && changedContext()) {
             return error(
-              'Screenshot baseline changed during wait. Capture again.',
+              'Screenshot baseline changed during capture. Capture again.',
             );
           }
           rawBase64 = data;
@@ -621,20 +643,9 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
             break;
           }
           final left = wait - timer.elapsedMilliseconds;
-          if (left <= 0) {
-            return CallToolResult(
-              isError: wait > 0,
-              content: [
-                TextContent(
-                  text:
-                      '${wait > 0 ? "Timed out. " : ""}No pixel change sampled at $scale× (samples: $samples, ${timer.elapsedMilliseconds} ms).',
-                ),
-              ],
-            );
+          if (left > 0) {
+            await Future<void>.delayed(Duration(milliseconds: min(left, 200)));
           }
-          await Future<void>.delayed(
-            Duration(milliseconds: left.clamp(1, 200)),
-          );
         }
 
         String finalBase64 = rawBase64;

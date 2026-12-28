@@ -8,6 +8,9 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
   /// How long one call waits for the build; the launch itself goes on.
   static const _launchWait = Duration(minutes: 10);
 
+  // Only set on a private, in-process server with a prebuilt bundle.
+  HeadlessShell? _flow;
+
   void _registerLaunchTools() {
     _tool(
       'launch_app',
@@ -113,6 +116,29 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     Map<String, dynamic> params, [
     RequestHandlerExtra? extra,
   ]) async {
+    if (_flow case final flow?) {
+      final address = await flow.start().timeout(const Duration(seconds: 30));
+      if (address == null) {
+        throw StateError('Shell exited before VM startup. ${flow.lastLine}');
+      }
+      if (!await _connectAs(headless, address)) {
+        throw StateError('Cannot connect to the headless VM.');
+      }
+      final vm = _vmService!;
+      if ((await vm.getVM()).pid != flow.process.pid) {
+        throw StateError('Unexpected VM process.');
+      }
+      await _sdkExtensionsReady;
+      if (!await _SelfHealToolsMixin._waitForRestartedApp(vm, sdk: true)) {
+        throw StateError('No first frame with fp_sdk.');
+      }
+      // Without flutter attach there is no VM expression compiler. Keep
+      // the test shell viewport instead of evaluating a dart:ui resize.
+      await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
+        'timeoutMs': '500',
+      });
+      return _launchResult('Headless flow ready.');
+    }
     final relaunch = params['relaunch'] == true;
     final context = _activeContext;
     final connected = _vmService != null && context?.service != null;
@@ -236,7 +262,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
       return _launchResult(
         'Already running and connected: $info. Nothing was launched. '
         '${elsewhere ? 'It is not the active device: switch_device(id: "${_fleetManager.idForUri(uri) ?? asked}") targets it. ' : ''}'
-        '${context?.buildMode == BuildMode.profile && !elsewhere ? 'It is a profile build (no hot reload): relaunch:true builds it again.' : 'hot_reload(restart: true) loads every changed Dart file and runs main() again in about a second.'} '
+        '${context?.buildMode == BuildMode.profile && !elsewhere ? 'It is a profile build (no hot reload): relaunch:true builds it again.' : 'hot_reload(restart: true) loads Dart changes and runs main() again.'} '
         'Pass relaunch:true only for what that cannot load: pubspec.yaml, '
         'assets, native code, dart-define/.env values, another device or '
         'mode. To run it on another device as well, pass that device.',

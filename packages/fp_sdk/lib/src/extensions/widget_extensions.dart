@@ -463,8 +463,8 @@ extension _WidgetExtensions on FlutterPilot {
     Duration appearWithin = Duration.zero,
     bool collectAfter = true,
   }) async {
-    var element = PilotWidgetInspector.findElement(target);
-    element ??= await _awaitTarget(target, appearWithin);
+    var element = PilotWidgetInspector.findElement(target, forTap: true);
+    element ??= await _awaitTarget(target, appearWithin, forTap: true);
     if (element == null) {
       return (
         status: 'notFound',
@@ -637,16 +637,21 @@ extension _WidgetExtensions on FlutterPilot {
         }
       }
     } else {
-      var element = PilotWidgetInspector.findElement(target);
+      var element = PilotWidgetInspector.findElement(target, forTap: true);
       if (element == null) {
         await FlutterPilot._waitForScreenSettled();
-        element = PilotWidgetInspector.findElement(target);
+        element = PilotWidgetInspector.findElement(target, forTap: true);
+      }
+      if (element == null &&
+          PilotWidgetInspector.lastAmbiguity != null &&
+          !PilotWidgetInspector.lastMatchPartial) {
+        return (status: 'ambiguous', error: PilotWidgetInspector.lastAmbiguity);
       }
       if (element == null || PilotWidgetInspector.lastMatchPartial) {
         await ScrollSimulator.scrollUntilVisible(target);
-        element = PilotWidgetInspector.findElement(target);
+        element = PilotWidgetInspector.findElement(target, forTap: true);
       }
-      element ??= await _awaitTarget(target, appearWithin);
+      element ??= await _awaitTarget(target, appearWithin, forTap: true);
       if (element == null) {
         return (status: 'notFound', error: _makeWidgetNotFoundMessage(target));
       }
@@ -761,7 +766,7 @@ extension _WidgetExtensions on FlutterPilot {
   /// [value] when provided, reporting [alreadySet] when no tap was needed).
   static Future<({String status, String? error, bool alreadySet, bool? value})>
   _toggleTarget(String target, {bool? value, VoidCallback? beforeTap}) async {
-    final element = PilotWidgetInspector.findElement(target);
+    final element = PilotWidgetInspector.findElement(target, forTap: true);
     if (element == null) {
       return (
         status: 'notFound',
@@ -1014,16 +1019,22 @@ extension _WidgetExtensions on FlutterPilot {
       }
       if (quiet()) {
         quietMs = watch.elapsedMilliseconds;
+        // A timer can throw without changing the route or scheduling a frame.
+        FlutterPilot._collectNewErrors(post);
       } else {
         // It did something after all: read the screen it led to.
-        final errors = post['newErrorCount'] as int? ?? 0;
+        final previous = post;
         trace?.stage('settle');
         post = await FlutterPilot.getPostActionState(
           previousRoute: routeBefore,
           settleTimeout: settleTimeout,
           quickSettle: quickSettle,
         );
-        post['newErrorCount'] = errors + (post['newErrorCount'] as int? ?? 0);
+        post['newErrorCount'] =
+            (previous['newErrorCount'] as int) + (post['newErrorCount'] as int);
+        if (previous.containsKey('lastError')) {
+          post['lastError'] ??= previous['lastError'];
+        }
         trace?.stage('diff');
         diff = PilotWidgetInspector.diffWidgetTrees(
           treeBefore,
@@ -1351,12 +1362,12 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
 
-      var element = PilotWidgetInspector.findElement(target);
+      var element = PilotWidgetInspector.findElement(target, forTap: true);
       if (element == null ||
           !HitTestUtils.isElementHittable(element) ||
           PilotWidgetInspector.lastMatchPartial) {
         await ScrollSimulator.scrollUntilVisible(target);
-        element = PilotWidgetInspector.findElement(target);
+        element = PilotWidgetInspector.findElement(target, forTap: true);
       }
 
       if (element == null) {

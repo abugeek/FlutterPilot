@@ -52,6 +52,9 @@ the app's FlutterPilot packages. `fp upgrade --check` only looks.
   exceptions and overflows. `fp check --install` has Claude Code or Codex run it
   whenever it is about to finish, and go on if its changes broke the app.
 - `fp smoke` checks app routes for layout, accessibility, and runtime errors.
+- `fp flows --workers 2` runs saved JSON action chains in isolated headless
+  apps. Use `fp session --record-flow NAME` with `call` or `plan` to record
+  test data. See [saved flows](../../docs/flows.md).
 - `fp stats` summarizes local FlutterPilot tool-call logs.
 - `fp migrate` migrates legacy `flutterpilot_*` packages and configuration.
 

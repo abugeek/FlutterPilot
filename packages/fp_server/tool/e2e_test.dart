@@ -172,6 +172,44 @@ Future<void> main() async {
       ], cwd: app);
     }
 
+    if (isHeadless && !zeroCode) {
+      print('▶ fp flows (two isolated headless apps)');
+      // Neither a default target nor a missing define can pass this check.
+      File('$app/lib/alternate.dart').writeAsStringSync(
+        File('$app/lib/main.dart').readAsStringSync().replaceFirst(
+          "Text('Version A')",
+          "Text(String.fromEnvironment('FLOW_TITLE'))",
+        ),
+      );
+      final config = File('$app/flutterpilot/launch.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          r'{"command":["flutter","run","-d","${device}","-t","lib/alternate.dart","--dart-define=FLOW_TITLE=Alternate"]}',
+        );
+      final flow = File('$app/flutterpilot/flows/home.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode([
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Alternate', 'exact': true},
+            },
+          ]),
+        );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'flows',
+        '--local',
+        repo,
+        '--workers',
+        '2',
+        flow.path,
+        flow.path,
+      ], cwd: app);
+      config.deleteSync();
+    }
+
     print('▶ flutter run -d $device (first build can take a few minutes)');
     if (isHeadless) {
       writeHeadlessEntrypoint(Directory(app), 'lib/main.dart');
@@ -189,6 +227,9 @@ Future<void> main() async {
         ...browserFlagsFor(device),
       ],
       workingDirectory: app,
+      environment: isHeadless
+          ? {'FLUTTERPILOT_DATA_DIR': headlessData(Directory(app), device)}
+          : null,
       runInShell: Platform.isWindows,
     );
     final wsUri = Completer<String>();
@@ -1973,6 +2014,24 @@ Future<void> main() async {
         ['Nothing changed in the', 's after it either'],
       );
 
+      await check(
+        'a quiet chain reports a timer error without a widget change',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Late error'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Version A', 'exact': true},
+            },
+          ],
+        },
+        ['timer failed'],
+      );
+
       // ROADMAP §5.6: an unmocked request goes out through dart:io and
       // shows in full (success or network error both have request headers).
       // Just before the hot reload: the fixture doesn't catch a 404, and the
@@ -3003,6 +3062,13 @@ class _HomeState extends State<Home> {
       // Keep the action list reachable above an Android keyboard. The
       // fixed content above still exercises the injected overflow.
       Flexible(child: SingleChildScrollView(child: Wrap(children: [
+        TextButton(
+          onPressed: () async {
+            await Future<void>.delayed(const Duration(milliseconds: 180));
+            FlutterError.reportError(FlutterErrorDetails(exception: StateError('timer failed')));
+          },
+          child: const Text('Late error'),
+        ),
         // Navigates after a short "request": the tap's response should
         // still show the page it led to.
         TextButton(

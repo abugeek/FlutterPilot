@@ -24,8 +24,8 @@ Active app by default. Compare via `list_connected_devices`, `switch_device`,
 ## First steps
 1. `get_app_summary` shows the route, controls, errors, logs and visibility. Add `setup: true` for connection and plugins.
 2. `capture_screenshot` shows the Flutter view without the OS keyboard.
-   After a full PNG use `waitForChangeMs: 1500` at the same scale or 0 to
-   skip duplicates once. Animation counts. Assert the outcome.
+   After a plain full PNG, use `waitForChangeMs: 1500` at the same scale.
+   An unchanged screen times out. Use 0 to skip duplicates once. Animation counts.
 3. `get_widget_tree` shows keys and structure. Use `diff: true` for changes.
 4. `inspect_widget(key | x,y)` locates the app source line and ancestor widgets.
 

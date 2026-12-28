@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fp_server/src/app_launcher.dart';
 import 'package:fp_server/src/start_command.dart';
 import 'package:test/test.dart';
 

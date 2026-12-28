@@ -35,6 +35,15 @@ class DeviceRuntimeContext {
     projectRoot = null;
   }
 
+  /// Also invalidate on an explicit restart: isolate events are best effort.
+  void resetMainIsolate() {
+    cachedMainIsolateId = null;
+    freshnessSource.reset();
+    previousScreenshot = null;
+    lastReload = null;
+    reloadCursor = null;
+  }
+
   void identify(VM vm) {
     _appInstance = vmInstanceKey(vm, uri);
   }
@@ -132,16 +141,12 @@ class DeviceRuntimeContext {
     zeroCodeErrors.clear();
     screenMemory.reset();
     interactiveElements.reset();
-    freshnessSource.reset();
-    previousScreenshot = null;
+    resetMainIsolate();
     sqlTablesShown.clear();
     pausedIsolateId = null;
     lifecycle = null;
-    lastReload = null;
-    reloadCursor = null;
     await service?.dispose();
     service = null;
-    cachedMainIsolateId = null;
     scheduler.reset();
   }
 }

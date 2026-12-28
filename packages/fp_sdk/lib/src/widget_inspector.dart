@@ -300,6 +300,7 @@ class PilotWidgetInspector {
     bool forTap = false,
   }) {
     lastAmbiguity = null;
+    lastMatchHittable = false;
     lastMatchPartial = false;
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
@@ -383,6 +384,13 @@ class PilotWidgetInspector {
     bool bestHittable = false;
     bool foundExact = false;
 
+    // A tap must see ties even after the first hittable match. Read-only
+    // queries retain their first-match shortcut.
+    bool canMatch(int priority) =>
+        targetIndex != null ||
+        bestPriority < priority + 5 ||
+        (forTap && bestPriority == priority + 5);
+
     void evaluateElement(Element element) {
       if (foundExact) return;
 
@@ -433,7 +441,7 @@ class PilotWidgetInspector {
 
         if ((keyMatches || idMatches) && allowed()) {
           consider(keyMatches ? 100 : 98);
-          if (!unique && targetIndex == null && isHittable()) {
+          if (!unique && !forTap && targetIndex == null && isHittable()) {
             foundExact = true;
             return;
           }
@@ -443,8 +451,7 @@ class PilotWidgetInspector {
       // Priority 96 / 90: Structured Semantic Selector (e.g.
       // ElevatedButton['Sign In']): the exact value beats a substring even
       // when the substring match is the visible one (+5).
-      if (typeTarget != null &&
-          (targetIndex != null || unique || bestPriority < 96 + 5)) {
+      if (typeTarget != null && (unique || canMatch(96))) {
         if (_isMatchingType(typeName, typeTarget)) {
           if (valueTarget == null || valueTarget.isEmpty) {
             consider(90);
@@ -476,10 +483,7 @@ class PilotWidgetInspector {
       }
 
       // Priority 80: Clickable Button Text Match
-      if (_isButtonOrClickable(typeName) &&
-          (targetIndex != null ||
-              bestPriority < 80 + 5 ||
-              (forTap && bestPriority == 80 + 5))) {
+      if (_isButtonOrClickable(typeName) && canMatch(80)) {
         final label = _describeDescendants(element);
         final text = label.text.toLowerCase();
         if (label.glyphOnly) {
@@ -504,7 +508,7 @@ class PilotWidgetInspector {
       // By type name as well: an app built on the separate material_ui /
       // cupertino_ui packages has its own TextField class, which `is` from
       // flutter/material does not match.
-      if ((targetIndex != null || unique || bestPriority < 75 + 5) &&
+      if ((unique || canMatch(75)) &&
           (widget is TextField ||
               widget is CupertinoTextField ||
               typeName == 'TextField' ||
@@ -523,29 +527,25 @@ class PilotWidgetInspector {
       }
 
       // Priority 70 / 60: Text / RichText / EditableText Direct Match
-      if (targetIndex != null || bestPriority < 70 + 5) {
+      if (canMatch(70)) {
         if (widget is Text && widget.data != null) {
           final lower = widget.data!.toLowerCase();
           if (lower == queryLower) {
             consider(70);
-          } else if (partial &&
-              (targetIndex != null || bestPriority < 60 + 5) &&
-              lower.contains(queryLower)) {
+          } else if (partial && canMatch(60) && lower.contains(queryLower)) {
             consider(60);
           }
         } else if (widget is RichText) {
           final lower = widget.text.toPlainText().toLowerCase();
           if (lower == queryLower) {
             consider(70);
-          } else if (partial &&
-              (targetIndex != null || bestPriority < 60 + 5) &&
-              lower.contains(queryLower)) {
+          } else if (partial && canMatch(60) && lower.contains(queryLower)) {
             consider(60);
           }
         } else if (partial &&
             widget is EditableText &&
             !widget.obscureText &&
-            (targetIndex != null || bestPriority < 60 + 5)) {
+            canMatch(60)) {
           if (widget.controller.text.toLowerCase().contains(queryLower)) {
             consider(60);
           }
@@ -554,13 +554,11 @@ class PilotWidgetInspector {
 
       // Priority 50: Tooltip / Semantics
       final tooltip = tooltipMessage(widget);
-      if ((targetIndex != null || bestPriority < 57 + 5) && tooltip != null) {
+      if (canMatch(57) && tooltip != null) {
         final message = tooltip.toLowerCase();
         if (message == queryLower) {
           consider(57);
-        } else if (partial &&
-            (targetIndex != null || bestPriority < 50 + 5) &&
-            message.contains(queryLower)) {
+        } else if (partial && canMatch(50) && message.contains(queryLower)) {
           consider(50);
         }
       }
@@ -569,21 +567,19 @@ class PilotWidgetInspector {
       // do Image and Semantics(label:) around a custom control.
       // An exact checkbox label beats a tappable enclosing card, whose
       // descendant text also contains the checkbox label.
-      if (widget is Semantics &&
-          (targetIndex != null || bestPriority < 86 + 5)) {
+      if (widget is Semantics && canMatch(86)) {
         final label = widget.properties.label?.toLowerCase();
         if (label == queryLower) {
           consider(_semanticToggle(widget) ? 86 : 57);
         } else if (partial &&
-            (targetIndex != null || bestPriority < 50 + 5) &&
+            canMatch(50) &&
             (label?.contains(queryLower) ?? false)) {
           consider(50);
         }
       }
 
       // Priority 40: Type Exact Match
-      if ((targetIndex != null || bestPriority < 40 + 5) &&
-          typeName.toLowerCase() == queryLower) {
+      if (canMatch(40) && typeName.toLowerCase() == queryLower) {
         consider(40);
       }
 
@@ -611,26 +607,27 @@ class PilotWidgetInspector {
     final raw = bestPriority >= 5 && bestMatch != null && bestHittable
         ? bestPriority - 5
         : bestPriority;
-    if (forTap && raw == 80 && bestHittable && bestElements.length > 1) {
+    final substringOnly = raw == 90 || raw == 69 || raw == 60 || raw == 50;
+    lastMatchPartial = substringOnly && bestMatch != null;
+    if (forTap && bestHittable && bestElements.length > 1) {
       // A single Material button also builds an InkWell and a gesture
       // detector with the same label. Count separate branches only.
       final candidates = bestElements.toSet();
-      final buttons = candidates.where((element) {
-        var nested = false;
+      final branches = candidates.toSet();
+      for (final element in candidates) {
         element.visitAncestorElements((parent) {
-          nested = candidates.contains(parent);
-          return !nested;
+          branches.remove(parent);
+          return true;
         });
-        return !nested;
-      }).toList();
-      if (buttons.length > 1) {
-        final keys = buttons
+      }
+      if (branches.length > 1) {
+        final keys = candidates
             .map((e) => extractCleanKey(e.widget.key))
             .whereType<String>()
             .take(5)
             .join(', ');
         lastAmbiguity =
-            '"$cleanQuery" matches ${buttons.length} controls. '
+            '"$cleanQuery" matches ${branches.length} controls. '
             'Use a unique key${keys.isEmpty ? '' : ' ($keys)'}.';
         lastMatchHittable = false;
         return null;
@@ -642,9 +639,6 @@ class PilotWidgetInspector {
       lastMatchHittable = false;
       return null;
     }
-    final substringOnly = raw == 90 || raw == 69 || raw == 60 || raw == 50;
-    // Even several substring hits can be hiding an exact off-screen row.
-    lastMatchPartial = substringOnly && bestMatch != null;
     final bestTexts = substringOnly
         ? {for (final e in bestElements) _labelOf(e)}
         : const <String>{};

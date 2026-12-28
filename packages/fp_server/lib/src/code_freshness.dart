@@ -24,9 +24,15 @@ typedef AppSource = ({
 /// that evidence (launch checks, zero-code), always query the VM.
 class FreshnessSource {
   int? _generation;
+  VmService? _service;
+  int _revision = 0;
   AppSource? _source;
 
-  void reset() => _source = null;
+  void reset() {
+    _revision++;
+    _service = null;
+    _source = null;
+  }
 
   Future<AppSource?> resolve(
     VmService vm, {
@@ -34,11 +40,19 @@ class FreshnessSource {
     String? respondingIsolate,
     (VM, Isolate)? discovered,
   }) async {
-    if (respondingIsolate != null &&
+    // A rediscovery after a rejected ping supersedes cached data, even
+    // on transports that recycle isolate IDs.
+    if (discovered == null &&
+        identical(_service, vm) &&
+        respondingIsolate != null &&
         _generation == generation &&
         _source?.isolateId == respondingIsolate) {
       return _source;
     }
+    final revision = ++_revision;
+    // If rediscovery fails, the next ping must not revive older metadata
+    // for an isolate ID that the transport may have recycled.
+    _source = null;
     final info = discovered?.$1 ?? await vm.getVM();
     final vmStart = info.startTime;
     if (vmStart == null) return null;
@@ -63,6 +77,9 @@ class FreshnessSource {
       final root = projectRootOfFile(Uri.parse(uri).toFilePath());
       final start = isolate.startTime;
       if (root == null || start == null) continue;
+      // A restart or newer lookup can finish while VM reads are pending.
+      if (revision != _revision) return null;
+      _service = vm;
       _generation = generation;
       return _source = (
         root: root,

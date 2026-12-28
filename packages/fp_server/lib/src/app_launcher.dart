@@ -19,6 +19,8 @@ import 'headless.dart';
 import 'start_command.dart';
 import 'vm_discovery.dart';
 
+export 'start_command.dart' show killLaunchTree;
+
 /// `flutter run`'s output, for a launch that fails or is still building.
 const launchLogFile = '.dart_tool/flutterpilot_run.log';
 
@@ -152,9 +154,9 @@ LaunchCommand launchCommandFor(
       );
     }
     if (!hasLaunchConfig(root)) {
-      writeHeadlessEntrypoint(root, target ?? 'lib/main.dart');
+      final entry = writeHeadlessEntrypoint(root, target ?? 'lib/main.dart');
       return LaunchCommand(
-        const [headlessFlag],
+        [headlessFlag, entry],
         fromConfig: false,
         label: device,
       );
@@ -164,7 +166,7 @@ LaunchCommand launchCommandFor(
     final defines = cachedHeadlessDefines(wrapped);
     if (defines != null) {
       return LaunchCommand(
-        [headlessFlag, ...defines],
+        [headlessFlag, wrapped.last, ...defines],
         label: device,
         fromConfig: true,
         takesDevice: true,
@@ -460,21 +462,25 @@ int? runningLaunchPid(Directory root, {String? device}) {
   final file = File(p.join(root.path, launchFileFor(launchPidFile, device)));
   try {
     if (!file.existsSync()) return null;
-    final text = file.readAsStringSync().trim();
-    final locked = text.startsWith('locked ');
-    final child = int.tryParse(locked ? text.substring(7) : text);
-    if (child == null || child <= 0) return null;
-    // Windows and supervisors started by older servers use plain pids.
-    if (!locked) return child == pid || _isRunning(child) ? child : null;
-    // A sandbox can deny kill -0 even for our own launch. Check the
-    // supervisor's lock instead. A stale file (even a reused pid) has none.
+    // Read and probe the same inode. A relaunch can replace the pid file
+    // between two opens, making the new lock appear to confirm the old pid.
     final probe = file.openSync();
     try {
-      probe.lockSync(FileLock.shared);
-      return null;
-    } on FileSystemException catch (e) {
-      // F_SETLK reports EACCES or EAGAIN for a conflicting lock.
-      return const {13, 11, 35}.contains(e.osError?.errorCode) ? child : null;
+      final text = utf8.decode(probe.readSync(64), allowMalformed: true).trim();
+      final locked = text.startsWith('locked ');
+      final child = int.tryParse(locked ? text.substring(7) : text);
+      if (child == null || child <= 0) return null;
+      // Windows and supervisors started by older servers use plain pids.
+      if (!locked) return child == pid || _isRunning(child) ? child : null;
+      // A sandbox can deny kill -0 even for our own launch. A stale file
+      // (even a reused pid) has no supervisor holding the lock.
+      try {
+        probe.lockSync(FileLock.shared);
+        return null;
+      } on FileSystemException catch (e) {
+        // F_SETLK reports EACCES or EAGAIN for a conflicting lock.
+        return const {13, 11, 35}.contains(e.osError?.errorCode) ? child : null;
+      }
     } finally {
       probe.closeSync();
     }
@@ -491,7 +497,7 @@ final _launchPidPattern = RegExp(r'^flutterpilot_run(?:\.(.+))?\.pid$');
 List<File> reloadLogs(Directory root, {required String uri, String? device}) {
   final target = normalizeVmServiceUri(uri);
   if (target == null) return runningLaunchLogs(root, device: device);
-  final unmatched = <String>{};
+  File? own;
   try {
     for (final pid in Directory(p.join(root.path, '.dart_tool')).listSync()) {
       final match = _launchPidPattern.firstMatch(p.basename(pid.path));
@@ -510,7 +516,7 @@ List<File> reloadLogs(Directory root, {required String uri, String? device}) {
           file.closeSync();
         }
         if (address == null) {
-          unmatched.add(log.path);
+          if (match[1] == launchSlot(device)) own = log;
         } else if (normalizeVmServiceUri(address) == target) {
           return [log];
         }
@@ -522,12 +528,10 @@ List<File> reloadLogs(Directory root, {required String uri, String? device}) {
     return const [];
   }
   // Custom runners and very long builds may lack a recognizable banner.
-  // Never take compiler output from a different known VM.
-  if (unmatched.isEmpty) return const [];
-  return runningLaunchLogs(
-    root,
-    device: device,
-  ).where((log) => unmatched.contains(log.path)).toList();
+  // Never substitute another slot's build output for the connected VM.
+  return own != null && runningLaunchPid(root, device: device) != null
+      ? [own]
+      : const [];
 }
 
 /// The logs of the launches in [root] that still run: the one on [device],
@@ -632,6 +636,14 @@ Future<void> startSupervised(
   Map<String, String>? environment,
   String? device,
 }) async {
+  // The old launch may still be draining its log after the app exits.
+  if (runningLaunchPid(root, device: device) != null) {
+    throw ProcessException(
+      command.first,
+      const [],
+      'The previous launcher is still running.',
+    );
+  }
   startLaunchLog(root, device: device);
   final slot = launchSlot(device);
   final exe = Platform.resolvedExecutable;
@@ -783,7 +795,13 @@ Future<int> superviseLaunch(List<String> args) async {
   final lease = Platform.isWindows
       ? null
       : pidFile.openSync(mode: FileMode.append);
-  lease?.lockSync();
+  try {
+    lease?.lockSync();
+  } on FileSystemException {
+    // A competing supervisor owns this slot and its log.
+    lease?.closeSync();
+    return 1;
+  }
   final sink = log.openWrite(mode: FileMode.append);
   void recordPid(int child) {
     if (lease == null) {
@@ -815,7 +833,8 @@ Future<int> superviseLaunch(List<String> args) async {
         code = await runHeadlessApp(
           root,
           slot!,
-          args.sublist(2),
+          args[2],
+          args.sublist(3),
           sink,
           environment,
         );
@@ -848,8 +867,11 @@ Future<int> superviseLaunch(List<String> args) async {
   } finally {
     if (temp != null) {
       try {
-        if (args[1] != headlessFlag) cleanTesterBuild(root, temp);
-        temp.deleteSync(recursive: true);
+        try {
+          if (args[1] != headlessFlag) cleanTesterBuild(root, temp);
+        } finally {
+          temp.deleteSync(recursive: true);
+        }
       } on FileSystemException {
         // A failed cleanup must not hide the command's exit status.
       }
@@ -863,31 +885,6 @@ Future<int> superviseLaunch(List<String> args) async {
   } catch (_) {}
   lease?.closeSync();
   return code;
-}
-
-/// Ends the launch command [pid] and everything it started. On Windows a
-/// launch is `cmd.exe` running a batch file (`flutter.bat`), and killing only
-/// that shell leaves the build and the app behind: `taskkill /T` takes the
-/// whole tree down (field test #327).
-Future<void> killLaunchTree(
-  int pid, {
-  bool? isWindows,
-  Future<ProcessResult> Function(String, List<String>)? run,
-}) async {
-  if (!(isWindows ?? Platform.isWindows)) {
-    Process.killPid(pid);
-    return;
-  }
-  try {
-    await (run ?? Process.run)('taskkill', [
-      '/T',
-      '/F',
-      '/PID',
-      '$pid',
-    ]).timeout(const Duration(seconds: 15));
-  } catch (_) {
-    // It exited between the check and the kill: nothing left to end.
-  }
 }
 
 /// Where a running launch is, from the end of [log] (what `flutter run`

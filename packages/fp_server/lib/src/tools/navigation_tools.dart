@@ -451,7 +451,9 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
         var failed = false;
         final size =
             p['windowSize'] ??
-            (isReset && _activeContext?.operatingSystem == headless
+            (isReset &&
+                    _activeContext?.operatingSystem == headless &&
+                    _activeContext?.headlessSize != null
                 ? '${headlessDefaultSize.width}x${headlessDefaultSize.height}'
                 : null);
         if (size != null) {

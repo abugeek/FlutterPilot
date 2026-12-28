@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:vm_service/vm_service.dart';
 
@@ -18,6 +19,7 @@ const headless = 'headless';
 const headlessFlutterDevice = 'flutter-tester';
 
 const _entrypoint = 'headless_main.dart';
+final _wrappedMain = RegExp(r'^headless(?:_[0-9a-f]{64})?_main\.dart$');
 
 /// A phone's, as most Flutter apps are: the shell's own is 800x600.
 const headlessDefaultSize = (width: 390, height: 844);
@@ -34,7 +36,7 @@ Future<String?> appPlatform(VmService service, VM vm) async {
   for (final ref in vm.isolates ?? const <IsolateRef>[]) {
     try {
       final root = (await service.getIsolate(ref.id!)).rootLib?.uri ?? '';
-      if (root.endsWith('/$_entrypoint')) return headless;
+      if (_wrappedMain.hasMatch(p.url.basename(root))) return headless;
     } catch (_) {
       // An isolate that ended meanwhile.
     }
@@ -45,11 +47,17 @@ Future<String?> appPlatform(VmService service, VM vm) async {
 String _folderIn(Directory root) =>
     p.join(p.normalize(root.absolute.path), '.dart_tool', 'flutterpilot');
 
-/// The entrypoint every headless run of the app at [root] shares. Flutter
-/// keeps a build per entrypoint, so with one each every run would compile the
-/// whole app again.
-String headlessEntrypointFile(Directory root) =>
-    p.join(_folderIn(root), _entrypoint);
+/// One stable wrapper per target. A second launch must not overwrite the
+/// first one's import during assembly, attach or a later hot restart.
+String headlessEntrypointFile(
+  Directory root, [
+  String target = 'lib/main.dart',
+]) {
+  final name = target == 'lib/main.dart'
+      ? _entrypoint
+      : 'headless_${sha256.convert(utf8.encode(target))}_main.dart';
+  return p.join(_folderIn(root), name);
+}
 
 /// What the app stores in the run [device].
 String headlessData(Directory root, String device) =>
@@ -87,8 +95,7 @@ List<String> headlessCommand(Directory root, List<String> command) {
       rest.add(part);
     }
   }
-  writeHeadlessEntrypoint(root, target);
-  return [...rest, '-t', _target(root)];
+  return [...rest, '-t', writeHeadlessEntrypoint(root, target)];
 }
 
 /// Only replace a plain Flutter debug run we can reproduce in full.
@@ -154,82 +161,116 @@ void cleanTesterBuild(Directory root, Directory temp) {
   }
 }
 
-String _target(Directory root) =>
-    p.relative(headlessEntrypointFile(root), from: root.absolute.path);
-
 /// Untouched when it is right already: a new time stamp would build again.
-void writeHeadlessEntrypoint(Directory root, String target) {
-  final file = File(headlessEntrypointFile(root));
+String writeHeadlessEntrypoint(Directory root, String target) {
+  final file = File(headlessEntrypointFile(root, target));
   final source = headlessEntrypoint(root, target);
-  if (file.existsSync() && file.readAsStringSync() == source) return;
-  file
-    ..createSync(recursive: true)
-    ..writeAsStringSync(source);
+  if (!file.existsSync() || file.readAsStringSync() != source) {
+    file.parent.createSync(recursive: true);
+    final temp = File('${file.path}.$pid.tmp');
+    try {
+      temp.writeAsStringSync(source);
+      temp.renameSync(file.path);
+    } finally {
+      if (temp.existsSync()) temp.deleteSync();
+    }
+  }
+  return p.relative(file.path, from: root.absolute.path);
 }
 
 /// The supervisor runs [runHeadlessApp] itself for this command.
 const headlessFlag = '--run-headless';
 
-/// Run the test shell with a stable output directory. Flutter run makes
-/// a random directory, giving every launch a different build cache key.
-Future<int> runHeadlessApp(
-  Directory root,
-  String device,
-  List<String> defines,
-  IOSink log,
-  Map<String, String> tempEnvironment,
-) async {
-  final data = headlessData(root, device);
-  final kernel = File(p.join(data, 'app.dill'));
-  Directory(data).createSync(recursive: true);
-  final flutter = _flutterRoot(root);
-  final tool = p.join(
+/// Flutter ships the universal macOS tester under darwin-x64.
+String headlessEngine(String os, String dartVersion) {
+  if (os == 'macos') return 'darwin-x64';
+  if (os == 'linux' && dartVersion.contains('riscv64')) return 'linux-riscv64';
+  return '$os-${dartVersion.contains('arm64') ? 'arm64' : 'x64'}';
+}
+
+/// One Flutter build for interactive launches and disposable flow shells.
+class HeadlessBuild {
+  HeadlessBuild(this.root, this.target, this.defines);
+  final String target;
+  final List<String> defines;
+  final Directory root;
+  late final bundle = p.join(_folderIn(root), 'bundle');
+  late final flutter = _flutterRoot(root);
+  late final tool = p.join(
     flutter,
     'bin',
     Platform.isWindows ? 'flutter.bat' : 'flutter',
   );
-  final shell = File(
+  late final shell = File(
     p.join(
       flutter,
       'bin/cache/artifacts/engine',
-      Platform.isMacOS
-          ? 'darwin-x64'
-          : Platform.isWindows
-          ? 'windows-x64'
-          : Platform.version.contains('arm64')
-          ? 'linux-arm64'
-          : 'linux-x64',
+      headlessEngine(Platform.operatingSystem, Platform.version),
       Platform.isWindows ? 'flutter_tester.exe' : 'flutter_tester',
     ),
   );
-  final started = <Process>[];
-  final drains = <Future<void>>[];
-  Future<Process> start(
+
+  final _children = <Process>{};
+  bool cancelled = false;
+
+  Future<Process> _start(
     List<String> command, {
     Map<String, String>? environment,
   }) async {
+    if (cancelled) throw StateError('Launch cancelled.');
     final process = await startProgram(
       command,
       workingDirectory: root.path,
       environment: environment,
     );
-    started.add(process);
-    drains.add(process.stderr.forEach(log.add));
+    _children.add(process);
+    unawaited(process.exitCode.then((_) => _children.remove(process)));
+    if (cancelled) unawaited(_stop(process));
     return process;
   }
 
-  void stopAll() {
-    for (final process in started) {
+  Future<void> _stop(Process process) async {
+    if (!_children.contains(process)) return;
+    if (Platform.isWindows) {
+      // Flutter's batch file starts a Dart child that also owns the pipes.
+      await killLaunchTree(process.pid);
+    } else {
       process.kill();
+    }
+    try {
+      await process.exitCode.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      process.kill(ProcessSignal.sigkill);
+      await process.exitCode;
     }
   }
 
-  final signals = [
-    ProcessSignal.sigint,
-    if (!Platform.isWindows) ProcessSignal.sigterm,
-  ].map((s) => s.watch().listen((_) => stopAll())).toList();
-  try {
-    final bundle = p.join(_folderIn(root), 'bundle');
+  final _signals = <StreamSubscription<ProcessSignal>>[];
+
+  void _watchSignals() => _signals.addAll(
+    [ProcessSignal.sigint, if (!Platform.isWindows) ProcessSignal.sigterm].map(
+      (s) => s.watch().listen((_) {
+        cancelled = true;
+        for (final child in _children) {
+          unawaited(_stop(child));
+        }
+      }),
+    ),
+  );
+
+  Future<void> close() async {
+    await Future.wait(_children.toList().map(_stop));
+    for (final signal in _signals) {
+      await signal.cancel();
+    }
+  }
+
+  Future<int> assemble(
+    IOSink log, {
+    String? kernel,
+    Directory? snapshot,
+  }) async {
+    _watchSignals();
     // One build at a time: every run writes the same bundle. The kernel is
     // copied, as a running shell has its own mapped into memory.
     final lock = File(
@@ -237,22 +278,46 @@ Future<int> runHeadlessApp(
     ).openSync(mode: FileMode.write);
     try {
       await lock.lock(FileLock.blockingExclusive);
-      final build = await start([
+      if (snapshot != null) {
+        if (!File.fromUri(
+          _packages(root)['fp_sdk']!.resolve('src/headless_flow.dart'),
+        ).existsSync()) {
+          throw const FormatException('Update fp_sdk before running flows.');
+        }
+      }
+      final build = await _start([
         tool,
         'assemble',
         '--output=$bundle',
         '-dTargetPlatform=$headlessFlutterDevice',
-        '-dTargetFile=${_target(root)}',
+        '-dTargetFile=$target',
         '-dBuildMode=debug',
         '-dTrackWidgetCreation=true',
         if (defines.isNotEmpty)
           '-dDartDefines=${defines.map((d) => base64Encode(utf8.encode(d))).join(',')}',
         'copy_flutter_bundle',
       ]);
-      await build.stdout.forEach(log.add);
+      await Future.wait([
+        build.stdout.forEach(log.add),
+        build.stderr.forEach(log.add),
+      ]);
       final code = await build.exitCode;
       if (code != 0) return code;
-      File(p.join(bundle, 'kernel_blob.bin')).copySync(kernel.path);
+      if (snapshot != null) {
+        // A later interactive launch may rebuild while workers are running.
+        for (final file in Directory(
+          bundle,
+        ).listSync(recursive: true, followLinks: false)) {
+          if (file is! File) continue;
+          final dest = File(
+            p.join(snapshot.path, p.relative(file.path, from: bundle)),
+          );
+          dest.parent.createSync(recursive: true);
+          file.copySync(dest.path);
+        }
+      } else {
+        File(p.join(bundle, 'kernel_blob.bin')).copySync(kernel!);
+      }
     } finally {
       lock.closeSync();
     }
@@ -260,64 +325,125 @@ Future<int> runHeadlessApp(
       log.writeln('${shell.path} is missing: run "flutter precache".');
       return 1;
     }
-    final app = await start(
+
+    return 0;
+  }
+}
+
+/// Own the shell from Process.start through exit, even when a caller times
+/// out during startup. Only the interactive supervisor starts flutter attach.
+class HeadlessShell {
+  HeadlessShell(this.build, this.assets, this.kernel, this.environment);
+  final HeadlessBuild build;
+  final String assets;
+  final String kernel;
+  final Map<String, String> environment;
+  final timer = Stopwatch()..start();
+  int? vmMs;
+  late final Process process;
+  Future<Process>? _starting;
+  final _drains = <Future<void>>[];
+  String lastLine = '';
+
+  Future<String?> start({IOSink? log}) async {
+    _starting = build._start(
       [
-        shell.path,
+        build.shell.path,
         '--run-forever',
         '--non-interactive',
         '--enable-dart-profiling',
-        '--packages=${_packageConfig(root).path}',
-        '--flutter-assets-dir=$bundle',
-        kernel.path,
+        '--packages=${_packageConfig(build.root).path}',
+        '--flutter-assets-dir=$assets',
+        kernel,
       ],
-      environment: {...tempEnvironment, 'FLUTTER_TEST': 'true'},
+      environment: {...environment, 'FLUTTER_TEST': 'true'},
     );
+    process = await _starting!;
     final uri = Completer<String?>();
-    drains.add(
-      app.stdout
-          .transform(utf8.decoder)
-          .transform(const LineSplitter())
-          .forEach((line) {
-            log.writeln(line);
-            final found = _shellUri.firstMatch(line)?.group(1);
-            if (found != null && !uri.isCompleted) uri.complete(found);
-          })
-          .whenComplete(() {
-            if (!uri.isCompleted) uri.complete(null);
-          }),
-    );
-    final address = await uri.future;
-    if (address == null) return await app.exitCode;
-    // Hot reload and restart: services of flutter_tools, which this starts.
-    final attach = await start([
-      tool,
+    Future<void> read(Stream<List<int>> stream, {bool vm = false}) async {
+      try {
+        await for (final line
+            in stream
+                .transform(const Utf8Decoder(allowMalformed: true))
+                .transform(const LineSplitter())) {
+          log?.writeln(line);
+          if (line.isNotEmpty) lastLine = line;
+          if (vm &&
+              !uri.isCompleted &&
+              line.startsWith('The Dart VM service is listening on ')) {
+            vmMs = timer.elapsedMilliseconds;
+            uri.complete(line.trim().split(' ').last);
+          }
+        }
+      } finally {
+        if (vm && !uri.isCompleted) uri.complete(null);
+      }
+    }
+
+    _drains.add(read(process.stderr));
+    _drains.add(read(process.stdout, vm: true));
+    return uri.future;
+  }
+
+  Future<void> stop() async {
+    try {
+      final app = await _starting;
+      if (app != null) await build._stop(app);
+    } on ProcessException {
+      // Process.start failed and the caller already has the error.
+    }
+    await Future.wait(_drains);
+  }
+}
+
+/// The detached supervisor owns the build, shell and hot reload service.
+Future<int> runHeadlessApp(
+  Directory root,
+  String device,
+  String target,
+  List<String> defines,
+  IOSink log,
+  Map<String, String> tempEnvironment,
+) async {
+  final data = headlessData(root, device);
+  final kernel = File(p.join(data, 'app.dill'));
+  Directory(data).createSync(recursive: true);
+  final build = HeadlessBuild(root, target, defines);
+  final app = HeadlessShell(build, build.bundle, kernel.path, tempEnvironment);
+  final drains = <Future<void>>[];
+  try {
+    final code = await build.assemble(log, kernel: kernel.path);
+    if (code != 0) return code;
+    final address = await app.start(log: log);
+    if (address == null) return await app.process.exitCode;
+    final attach = await build._start([
+      build.tool,
       'attach',
       '-d',
       headlessFlutterDevice,
       '--debug-url=$address',
       for (final define in defines) '--dart-define=$define',
       '-t',
-      _target(root),
+      target,
     ]);
     drains.add(attach.stdout.forEach(log.add));
-    return await Future.any([app.exitCode, attach.exitCode]);
+    drains.add(attach.stderr.forEach(log.add));
+    return await Future.any([app.process.exitCode, attach.exitCode]);
   } finally {
-    stopAll();
-    await Future.wait(drains);
-    // This is a private copy, never a cache input. Preserve the bundle
-    // and the slot's preferences, not another full kernel per stopped app.
     try {
-      if (kernel.existsSync()) kernel.deleteSync();
-    } on FileSystemException {
-      // Windows may still have the shell's mapping open.
-    }
-    for (final signal in signals) {
-      await signal.cancel();
+      await build.close();
+      await app.stop();
+      await Future.wait(drains);
+    } finally {
+      // Private copy, never a cache input. Preserve the slot's plugin data.
+      try {
+        if (kernel.existsSync()) kernel.deleteSync();
+      } on FileSystemException {
+        // Windows may still have the shell's mapping open.
+      }
     }
   }
 }
-
-final _shellUri = RegExp(r'listening on (http\S+)');
 
 String headlessEntrypoint(Directory root, String target) {
   final packages = _packages(root);
@@ -393,7 +519,7 @@ String? appRootLibrary(Isolate isolate) {
 /// The app's own entrypoint, as a package import, when [file] is the one
 /// [headlessEntrypoint] wrote around it.
 String? headlessTarget(String file) {
-  if (p.basename(file) != _entrypoint) return null;
+  if (!_wrappedMain.hasMatch(p.basename(file))) return null;
   try {
     return RegExp(
       r"^import '(package:[^']+)' as app;$",

@@ -508,6 +508,16 @@ class FlutterPilot {
   /// The errors so far were shown in another answer than an action's.
   static void errorsRead() => _errorsReported = ErrorInspector.capturedCount;
 
+  static Map<String, dynamic> _collectNewErrors(Map<String, dynamic> post) {
+    final count = ErrorInspector.countSince(_errorsReported);
+    errorsRead();
+    post['newErrorCount'] = (post['newErrorCount'] as int? ?? 0) + count;
+    if (count > 0) {
+      post['lastError'] = ErrorInspector.errors.lastOrNull?['exception'];
+    }
+    return post;
+  }
+
   static Future<Map<String, dynamic>> getPostActionState({
     String? previousRoute,
     Duration? settleTimeout,
@@ -532,8 +542,6 @@ class FlutterPilot {
     final interactive = PilotWidgetInspector.getInteractiveElements(
       includeSource: false,
     );
-    final newErrors = ErrorInspector.countSince(_errorsReported);
-    _errorsReported = ErrorInspector.capturedCount;
 
     final health = () {
       try {
@@ -549,7 +557,7 @@ class FlutterPilot {
         health?.clippedElements ?? const <Map<String, dynamic>>[];
     final loading = health?.loading ?? _progressShowing();
 
-    return {
+    return _collectNewErrors({
       'route': currentRoute,
       if (previousRoute != null) 'routeChanged': previousRoute != currentRoute,
       'previousRoute': previousRoute,
@@ -566,15 +574,12 @@ class FlutterPilot {
           '${e['state'] != null ? '${e['type']} (${e['state']}): ' : ''}'
               '${e['key'] != null && e['text'] != null ? '${e['text']} [${e['key']}]' : (e['text'] ?? e['key'] ?? e['type'])}',
       ],
-      'newErrorCount': newErrors,
-      if (newErrors > 0)
-        'lastError': ErrorInspector.errors.lastOrNull?['exception'],
       if (overflows.isNotEmpty) 'overflows': overflows,
       if (clippedElements.isNotEmpty) 'clippedElements': clippedElements,
       'draft': ?_draft(),
       if (!settled) 'stillMoving': true,
       if (loading) 'loading': true,
-    };
+    });
   }
 
   /// A progress bar with a value is a gauge (a tank level, an upload at

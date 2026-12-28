@@ -216,3 +216,28 @@ String _extension(String path) {
   final dot = name.lastIndexOf('.');
   return dot <= 0 ? '' : name.substring(dot).toLowerCase();
 }
+
+/// Ends the launch command [pid] and everything it started. On Windows a
+/// launch is `cmd.exe` running a batch file (`flutter.bat`), and killing only
+/// that shell leaves the build and the app behind: `taskkill /T` takes the
+/// whole tree down (field test #327).
+Future<void> killLaunchTree(
+  int pid, {
+  bool? isWindows,
+  Future<ProcessResult> Function(String, List<String>)? run,
+}) async {
+  if (!(isWindows ?? Platform.isWindows)) {
+    Process.killPid(pid);
+    return;
+  }
+  try {
+    await (run ?? Process.run)('taskkill', [
+      '/T',
+      '/F',
+      '/PID',
+      '$pid',
+    ]).timeout(const Duration(seconds: 15));
+  } catch (_) {
+    // It exited between the check and the kill: nothing left to end.
+  }
+}

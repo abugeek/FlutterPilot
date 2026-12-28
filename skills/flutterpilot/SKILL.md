@@ -10,13 +10,14 @@ description: Inspect, drive and debug a running Flutter app through FlutterPilot
 Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
-- **Autonomous UI Driving**: Filling forms, tapping buttons, and navigating complex user journeys without requiring manual `ValueKey`s.
+- Tap, type and navigate by label or key.
+- `fp flows` replays `flutterpilot/flows/*.json` headless. See `docs/flows.md`.
 - **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
 - **Crash Reports**: the exception, the failing source location, route and recent requests (`get_errors(report: true)`).
-- **Memory & Allocation Inspections**: Checking heap capacity, used bytes, and top Dart classes (`get_memory_details`, `classes: true`).
+- Check heap use and top Dart classes with `get_memory_details(classes: true)`.
 - **Visual regression**: `compare_screenshot(name, save: true)`, then `compare_screenshot(name)` — changed % and a diff image with changes in magenta.
 
 ---
@@ -47,7 +48,7 @@ call_tool("get_widget_tree", {"compact": true})
 // Only one dialog, form, or bottom sheet
 call_tool("get_widget_tree", {"rootKey": "login_form", "compact": true})
 
-// After a full PNG, skip duplicates (0) or wait for a change (ms)
+// After a plain full PNG at the same scale, skip a duplicate (0) or wait for change (ms)
 call_tool("capture_screenshot", {"waitForChangeMs": 0})
 ```
 

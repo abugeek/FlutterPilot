@@ -60,6 +60,13 @@ void main() {
       expect(PilotWidgetInspector.lastAmbiguity, contains('add1, add2'));
       expect(PilotWidgetInspector.lastMatchPartial, isFalse);
       expect(
+        PilotWidgetInspector.findElement("FilledButton['Add']", forTap: true),
+        isNull,
+      );
+      expect(PilotWidgetInspector.lastAmbiguity, contains('add1, add2'));
+      expect(PilotWidgetInspector.findElement('Ad', forTap: true), isNull);
+      expect(PilotWidgetInspector.lastMatchPartial, isTrue);
+      expect(
         PilotWidgetInspector.findElement('add2', forTap: true)?.widget.key,
         const ValueKey('add2'),
       );

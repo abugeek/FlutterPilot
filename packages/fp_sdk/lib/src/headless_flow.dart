@@ -1,0 +1,27 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:clock/clock.dart';
+
+import 'network_simulation_io.dart';
+import 'restart_store.dart';
+
+/// Installed before the binding or the app creates its first HTTP client.
+void startHeadlessFlow(File file, void Function() start) {
+  final seed = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+  final time = seed.remove('clock') as String?;
+  RestartStore.save(seed);
+  guardFlowHttp(
+    () {
+      if (time == null) {
+        start();
+      } else {
+        withClock(Clock.fixed(DateTime.parse(time)), start);
+      }
+    },
+    (uri) {
+      File('${file.path}.unmocked').writeAsStringSync(uri.host);
+      throw const SocketException('Headless flow needs an HTTP mock');
+    },
+  );
+}

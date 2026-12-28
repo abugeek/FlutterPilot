@@ -28,7 +28,8 @@ void main() {
       );
   }
 
-  String entrypoint() => File(headlessEntrypointFile(app)).readAsStringSync();
+  String entrypoint([String target = 'lib/main.dart']) =>
+      File(headlessEntrypointFile(app, target)).readAsStringSync();
 
   setUp(() {
     app = Directory.systemTemp.createTempSync('fp_headless_');
@@ -36,6 +37,14 @@ void main() {
     File('${app.path}/lib/main.dart').createSync(recursive: true);
   });
   tearDown(() => app.deleteSync(recursive: true));
+
+  test('tester path uses the host architecture and macOS universal build', () {
+    expect(headlessEngine('macos', 'macos_arm64'), 'darwin-x64');
+    expect(headlessEngine('windows', 'windows_arm64'), 'windows-arm64');
+    expect(headlessEngine('windows', 'windows_x64'), 'windows-x64');
+    expect(headlessEngine('linux', 'linux_arm64'), 'linux-arm64');
+    expect(headlessEngine('linux', 'linux_riscv64'), 'linux-riscv64');
+  });
 
   test('names', () {
     expect(isHeadless('headless'), isTrue);
@@ -49,7 +58,10 @@ void main() {
     packages(['fp_sdk']);
     final command = launchCommandFor(app, device: 'headless-2');
     expect('$command', 'headless-2');
-    expect(command.command, [headlessFlag]);
+    expect(command.command, [
+      headlessFlag,
+      p.relative(headlessEntrypointFile(app), from: app.path),
+    ]);
     final source = entrypoint();
     expect(source, contains("import 'package:shop/main.dart' as app;"));
     expect(source, contains('runHeadless(app.main'));
@@ -78,9 +90,15 @@ void main() {
     expect(command.command.take(2), ['./run.sh', 'flutter-tester']);
     expect(command.command.skip(2), [
       '-t',
-      p.join('.dart_tool', 'flutterpilot', 'headless_main.dart'),
+      p.relative(
+        headlessEntrypointFile(app, 'tool/pilot.dart'),
+        from: app.path,
+      ),
     ]);
-    expect(entrypoint(), contains("import '../../tool/pilot.dart' as app;"));
+    expect(
+      entrypoint('tool/pilot.dart'),
+      contains("import '../../tool/pilot.dart' as app;"),
+    );
   });
 
   test('direct launch.json reuses the build and forwards all defines', () {
@@ -101,9 +119,20 @@ void main() {
     );
     config(['--no-pub', '--dart-define=STORE=East', '-D', 'NAME=a,b=c']);
     final run = launchCommandFor(app, device: 'headless');
-    expect(run.command, [headlessFlag, 'STORE=East', 'NAME=a,b=c']);
+    expect(run.command, [
+      headlessFlag,
+      p.relative(headlessEntrypointFile(app, 'lib/dev.dart'), from: app.path),
+      'STORE=East',
+      'NAME=a,b=c',
+    ]);
     expect(run.fromConfig, isTrue);
-    expect(entrypoint(), contains('package:shop/dev.dart'));
+    writeHeadlessEntrypoint(app, 'lib/main.dart');
+    expect(entrypoint(), contains('package:shop/main.dart'));
+    expect(entrypoint('lib/dev.dart'), contains('package:shop/dev.dart'));
+    expect(
+      headlessTarget(headlessEntrypointFile(app, 'lib/dev.dart')),
+      'package:shop/dev.dart',
+    );
     config(['--flavor', 'night']);
     expect(launchCommandFor(app, device: 'headless').command.take(6), [
       'flutter',
@@ -226,6 +255,7 @@ void main() {
         '--slot=headless',
         app.path,
         headlessFlag,
+        writeHeadlessEntrypoint(app, 'lib/main.dart'),
         'STORE=East',
       ]),
       17,
