@@ -279,7 +279,7 @@ class CheckCommand extends Command<void> {
       install
           ? '✅ ${host.label} now runs "fp check" when it is about to finish '
                 'in this project. Saved flows run even without a running app. '
-                'Silent on success or when no Dart file changed.\n'
+                'Silent on success or when no Dart file or flow changed.\n'
                 '   In ${host.file} (yours, not for git); undo with '
                 '"fp check --uninstall".'
                 '${host == HookHost.codex ? '\n   Codex runs a new hook only '

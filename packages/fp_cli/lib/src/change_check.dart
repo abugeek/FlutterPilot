@@ -25,16 +25,23 @@ class ChangeCheck {
     }
   }
 
-  /// Fingerprint Dart file names, sizes and modification times across the
-  /// app and its local packages without starting a server or reading sources.
+  /// Fingerprint names, sizes and modification times of the Dart files of the
+  /// app and its local packages, its flows and scenarios, without starting a server or reading sources.
   String lastEdit() {
     final files = <String>[];
-    for (final root in [project, ..._localPackages()]) {
-      final lib = Directory(p.join(root, 'lib'));
-      if (!lib.existsSync()) continue;
+    // Flows and their mocks decide the verdict as much as the code does: an
+    // agent that edits only those after a failure must be checked again.
+    for (final (folder, type) in [
+      for (final root in [project, ..._localPackages()])
+        (p.join(root, 'lib'), '.dart'),
+      (p.join(project, 'flutterpilot', 'flows'), '.json'),
+      (p.join(project, 'flutterpilot', 'scenarios'), '.json'),
+    ]) {
+      final dir = Directory(folder);
+      if (!dir.existsSync()) continue;
       try {
-        for (final f in lib.listSync(recursive: true, followLinks: false)) {
-          if (f is! File || !f.path.endsWith('.dart')) continue;
+        for (final f in dir.listSync(recursive: true, followLinks: false)) {
+          if (f is! File || !f.path.endsWith(type)) continue;
           final stat = f.statSync();
           files.add(
             '${f.path}:${stat.modified.microsecondsSinceEpoch}:${stat.size}',

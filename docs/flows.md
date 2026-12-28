@@ -48,9 +48,11 @@ requires a live app. Exit 1 means a failure or incomplete check.
 
 `fp check --install` adds a Stop hook for Claude Code or Codex. Trust it
 in Codex with `/hooks`. Changed Dart files under the app's or local packages'
-`lib/` trigger it. It stays silent on unchanged turns and success. On failure
+`lib/`, saved flows and scenarios trigger it. It stays silent on unchanged turns and success. On failure
 it exits 2 and sends the first failure as soon as it arrives, up to three
-continuations. Run `fp check` manually after editing only fixtures or assets.
+continuations. Run `fp check` manually after editing only assets.
+With the Riverpod plugin a failure also names an error the app caught and
+kept in its state, with the line that threw it.
 
 Up to three private test shells and a Dart compiler stay warm per project
 for three idle minutes. Stop them with `fp check --stop`. Dart edits use a

@@ -69,4 +69,18 @@ void main() {
       });
     },
   );
+
+  test('a caught state error names its cause and place', () {
+    expect(
+      caughtStateError(
+        "FutureProvider<List<Item>>: AsyncError<List<Item>>(error: type 'Null' "
+        "is not a subtype of type 'int' in type cast, stackTrace: "
+        '#0      new Item.fromJson (package:app/models/item.dart:37:21)\n'
+        '#1      HnApi.item (package:h… (751 chars)',
+      ),
+      "type 'Null' is not a subtype of type 'int' in type cast "
+      'at package:app/models/item.dart:37:21',
+    );
+    expect(caughtStateError('Provider<int>: 3 (int)'), isNull);
+  });
 }

@@ -161,6 +161,20 @@ String _brief(Object? value) {
   return line.length <= 240 ? line : '${line.substring(0, 240)}…';
 }
 
+/// The first Riverpod `AsyncError` in the text of get_state, with the place
+/// that threw it.
+String? caughtStateError(String state) {
+  final match = RegExp(
+    r'AsyncError<.*?>\(error: (.*?), stackTrace: ([^)]*\))?',
+    dotAll: true,
+  ).firstMatch(state);
+  if (match == null) return null;
+  final at = RegExp(
+    r'\((package:[^)]+:\d+)\)',
+  ).firstMatch(match[2] ?? '')?.group(1);
+  return '${match[1]}${at == null ? "" : " at $at"}';
+}
+
 Map<String, String> _flowEnvironment(Directory root, Directory data) => {
   ...headlessEnvironment(root, path_pkg.basename(data.path)),
   'FLUTTERPILOT_FLOW': path_pkg.join(data.path, 'flow.json'),
@@ -324,6 +338,19 @@ Future<bool> _runFlow(
     }
   } catch (e) {
     failures.add(_brief(e));
+  }
+  if (failures.isNotEmpty && server._vmService != null) {
+    // The usual reason a screen stays empty: the app caught the error and
+    // shows its own message, so nothing was thrown for get_errors to report.
+    try {
+      final state = await call('get_state');
+      final caught = caughtStateError(
+        state.content.whereType<TextContent>().map((c) => c.text).join('\n'),
+      );
+      if (caught != null) failures.add('App state holds ${_brief(caught)}');
+    } catch (_) {
+      // No state plugin.
+    }
   }
   try {
     if ((failures.isNotEmpty || run.missed.existsSync()) &&

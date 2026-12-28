@@ -46,6 +46,9 @@ void main() {
       expect(check.isNew(check.lastEdit()), isFalse);
       write('shared/lib/shared.dart', DateTime(2026, 2, 1));
       expect(check.isNew(check.lastEdit()), isTrue);
+      check.done(check.lastEdit());
+      write('app/flutterpilot/scenarios/local.json', DateTime(2026, 2, 1));
+      expect(check.isNew(check.lastEdit()), isTrue);
     });
   });
 
