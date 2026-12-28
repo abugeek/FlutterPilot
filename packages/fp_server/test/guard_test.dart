@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:fp_server/fp_server.dart';
 import 'package:fp_server/src/action_chain.dart';
 import 'package:fp_server/src/guard_compiler.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
@@ -31,7 +32,7 @@ void main() {
       write('app/.dart_tool/flutterpilot/guard.log', 'log');
       write('app/flutterpilot/reports/test/1.png', 'image');
       expect(read().rebuild(base), false);
-      expect(read().changed(base), unorderedEquals([main.path, lib.path]));
+      expect(read().changed(base), unorderedEquals([p.normalize(main.path), p.normalize(lib.path)]));
       write('app/flutterpilot/flows/test.json', '[]');
       expect(read().fixturesChanged(base), true);
       expect(read().rebuild(base), false);

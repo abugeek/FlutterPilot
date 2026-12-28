@@ -24,7 +24,7 @@ else
   echo "::error::The emulator itself stopped (adb no longer reaches it)."
 fi
 free -m
-sudo dmesg | grep -iE 'out of memory|killed process|oom' | tail -20
-ps aux --sort=-rss | head -15
+sudo dmesg | grep -iE 'out of memory|killed process|oom|segfault|traps:|qemu' | tail -20
+ps aux --sort=-rss | cut -c1-200 | head -15
 echo "::endgroup::"
 exit 1

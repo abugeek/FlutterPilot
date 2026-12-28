@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fp_server/src/app_launcher.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
@@ -317,8 +318,10 @@ void main(List<String> args) {
       launch('headless', 1, '$pid');
       final own = launch('headless-2', 2, 'unavailable');
       expect(
-        reloadLogs(tmp, uri: 'ws://127.0.0.1:2/key=/ws').single.path,
-        own.path,
+        p.normalize(
+          reloadLogs(tmp, uri: 'ws://127.0.0.1:2/key=/ws').single.path,
+        ),
+        p.normalize(own.path),
       );
       expect(reloadLogs(tmp, uri: 'ws://127.0.0.1:1/other=/ws'), isEmpty);
     });
@@ -333,8 +336,10 @@ void main(List<String> args) {
       const uri = 'ws://127.0.0.1:2/key=/ws';
       expect(reloadLogs(tmp, uri: uri, device: 'headless'), isEmpty);
       expect(
-        reloadLogs(tmp, uri: uri, device: 'headless-2').single.path,
-        log.path,
+        p.normalize(
+          reloadLogs(tmp, uri: uri, device: 'headless-2').single.path,
+        ),
+        p.normalize(log.path),
       );
     });
 
