@@ -294,6 +294,7 @@ class PilotWidgetInspector {
   /// searched for "Item 3" must not stop at "Item 399".
   static Element? findElement(
     String query, {
+    Element? under,
     bool partial = true,
     bool Function(Element)? accept,
     bool unique = false,
@@ -305,7 +306,14 @@ class PilotWidgetInspector {
     final cleanQuery = query.trim();
     if (cleanQuery.isEmpty) return null;
 
-    final root = WidgetsBinding.instance.rootElement;
+    // Intermediate scroll pages can search just the list that changed.
+    // Chains and positional selectors still need the whole screen.
+    final root =
+        under != null &&
+            !cleanQuery.contains('->') &&
+            !_indexPattern.hasMatch(cleanQuery)
+        ? under
+        : WidgetsBinding.instance.rootElement;
     if (root == null) return null;
 
     // 2. Chained Hierarchy Evaluation ("Parent -> Child")

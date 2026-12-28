@@ -440,7 +440,17 @@ void main() {
         );
         expect(
           await failed('assertTextVisible', {'text': 'Different'}),
-          loading ? 'loading' : 'textNotVisible',
+          'textNotVisible',
+        );
+        expect(
+          await failed('assertWidgetVisible', {'key': 'missing'}),
+          'notFound',
+        );
+        expect(
+          (await chain([
+            {'action': 'assert_widget', 'key': 'missing'},
+          ]))['failureKind'],
+          'notFound',
         );
         expect(
           await failed('assertWidgetCount', {'type': 'Column', 'count': '99'}),

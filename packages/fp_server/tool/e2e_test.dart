@@ -1986,7 +1986,18 @@ Future<void> main() async {
         'a row that does not exist',
         'scroll_into_view',
         {'key': 'Row 9999'},
-        ['Widget not found'],
+        ['Widget not found', 'Scroll offset restored'],
+        true,
+      );
+      await check('a miss kept the selected row visible', 'assert_widget', {
+        'text': 'Row 480',
+        'exact': true,
+      });
+      await check(
+        'a pointer barrier is identified',
+        'tap_widget',
+        {'key': 'ignoredTitle'},
+        ['IgnorePointer'],
         true,
       );
       // Pull to refresh answers with the refresh's result: on Android the
@@ -3176,7 +3187,7 @@ class _ListPageState extends State<ListPage> {
     appBar: AppBar(
       title: Text('picked ${_picked.replaceAll(' ', '_')}'),
       actions: [
-        Text('Refreshed $_refreshed'),
+        IgnorePointer(child: Text('Refreshed $_refreshed', key: const ValueKey('ignoredTitle'))),
         // To the very top: a pull to refresh starts only there.
         IconButton(
           tooltip: 'Top',

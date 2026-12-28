@@ -62,6 +62,56 @@ void main() {
         .then((r) => r!);
   }
 
+  testWidgets('missed taps name the barrier and dispatch nothing', (
+    tester,
+  ) async {
+    var taps = 0;
+    Widget button(String key) => TextButton(
+      key: ValueKey(key),
+      onPressed: () => taps++,
+      child: Text(key),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              IgnorePointer(child: button('ignored')),
+              AbsorbPointer(child: button('absorbed')),
+              Stack(
+                children: [
+                  button('under'),
+                  Positioned.fill(child: button('above')),
+                ],
+              ),
+              ClipRect(
+                child: SizedBox(
+                  height: 12,
+                  child: OverflowBox(
+                    alignment: Alignment.topCenter,
+                    maxHeight: 64,
+                    child: button('cut'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final (key, reason) in [
+      ('ignored', 'IgnorePointer'),
+      ('absorbed', 'AbsorbPointer'),
+      ('under', 'blocked'),
+      ('cut', 'clipped'),
+    ]) {
+      final result = await callTap(tester, target: key);
+      expect(result.errorDetail, contains(reason));
+      expect(result.errorDetail, isNot(contains('Did you mean')));
+    }
+    expect(taps, 0);
+  });
+
   testWidgets('tapping a disabled ElevatedButton by label returns an error', (
     tester,
   ) async {

@@ -36,7 +36,7 @@ extension _WidgetExtensions on FlutterPilot {
     if (HitTestUtils.isElementHittable(element)) return null;
     return ServiceExtensionResponse.error(
       ServiceExtensionResponse.extensionError,
-      _coveredMessage(target),
+      _coveredMessage(target, element),
     );
   }
 
@@ -50,13 +50,8 @@ extension _WidgetExtensions on FlutterPilot {
     );
   }
 
-  static String _coveredMessage(String target) => SoftKeyboard.isVisible
-      ? '"$target" is on screen but not tappable: the on-screen keyboard '
-            'covers it (or it is clipped) and did not close. Submit or leave '
-            'the field first (press_key enter / press_key back).'
-      : '"$target" is on screen but not tappable: a dialog, menu or overlay '
-            'covers it, or it is clipped. Dismiss the overlay (press_key '
-            'escape / press_key back) or interact with what is on top.';
+  static String _coveredMessage(String target, Element element) =>
+      '"$target" is not tappable: ${HitTestUtils.missedHit(element)}.';
 
   static String _disabledMessage(String target) {
     // Usually the reason: the form it submits does not validate.
@@ -244,8 +239,14 @@ extension _WidgetExtensions on FlutterPilot {
     return 'textNotVisible';
   }
 
-  static String _observedKind(String kind) =>
-      FlutterPilot._progressShowing() ? 'loading' : kind;
+  static String _observedKind(String kind) => switch (kind) {
+    // An indeterminate indicator may animate for the life of a screen.
+    // Keep concrete target evidence even while one is visible.
+    'valueMismatch' ||
+    'countMismatch' ||
+    'enabledMismatch' => FlutterPilot._progressShowing() ? 'loading' : kind,
+    _ => kind,
+  };
 
   // Keep the extension error channel, including with older servers. A
   // requested envelope carries an enum separately from app-controlled text.
@@ -341,6 +342,7 @@ extension _WidgetExtensions on FlutterPilot {
       return (status: 'stale', error: _staleRef);
     }
     var scrolled = false;
+    final scan = ScrollSimulator();
     // A partial text match on screen ("Item 3" in "Item 399") is used only
     // when no list holds an exact one.
     // The keyboard is not a fading barrier. For an exact match under it,
@@ -356,6 +358,12 @@ extension _WidgetExtensions on FlutterPilot {
     if (look()) {
       await FlutterPilot._waitForScreenSettled();
       resetElement(lookup());
+      if (element != null &&
+          !PilotWidgetInspector.lastMatchPartial &&
+          !isHittable(element!) &&
+          HitTestUtils.pointerBlock(element!) != null) {
+        return (status: 'covered', error: _coveredMessage(target, element!));
+      }
       if (element != null && !coveredByKeyboard() && !isHittable(element!)) {
         // A dismissing drawer/dialog barrier may still be fading out after
         // text positions stopped moving; wait briefly for it to clear.
@@ -375,16 +383,31 @@ extension _WidgetExtensions on FlutterPilot {
           !PilotWidgetInspector.lastMatchPartial) {
         return (status: 'ambiguous', error: PilotWidgetInspector.lastAmbiguity);
       }
-      if (look()) {
-        scrolled = await ScrollSimulator.scrollUntilVisible(target);
+      if (element == null || PilotWidgetInspector.lastMatchPartial) {
+        scrolled = await scan.search(target);
         resetElement(lookup());
+        if (scan.blocked case final reason?) {
+          return (
+            status: 'covered',
+            error: '"$target" is not tappable: $reason. ${scan.report}',
+          );
+        }
+        if (!scan.allowPartial && PilotWidgetInspector.lastMatchPartial) {
+          return (
+            status: 'notFound',
+            error: 'Exact match for "$target" unconfirmed. ${scan.report}',
+          );
+        }
       }
     }
-    if (element == null) {
+    if (element == null && scan.allowPartial) {
       resetElement(await _awaitTarget(target, appearWithin, forTap: true));
     }
     if (element == null) {
-      return (status: 'notFound', error: _makeWidgetNotFoundMessage(target));
+      return (
+        status: 'notFound',
+        error: _makeWidgetNotFoundMessage(target, scan),
+      );
     }
 
     RenderObject? ro = element!.renderObject;
@@ -405,7 +428,7 @@ extension _WidgetExtensions on FlutterPilot {
         scrolled = true;
       } catch (_) {}
     }
-    _tapNote = null;
+    _tapNote = scan.report.isEmpty ? null : scan.report;
     // Under the on-screen keyboard: close it, as a user would, and look again.
     if ((ro is! RenderBox ||
             !ro.hasSize ||
@@ -437,7 +460,7 @@ extension _WidgetExtensions on FlutterPilot {
       return (status: 'noLayout', error: 'No layout for target: $target');
     }
     if (!isHittable(element!)) {
-      return (status: 'covered', error: _coveredMessage(target));
+      return (status: 'covered', error: _coveredMessage(target, element!));
     }
     if (_isElementDisabled(element!)) {
       return (status: 'disabled', error: _disabledMessage(target));
@@ -481,7 +504,11 @@ extension _WidgetExtensions on FlutterPilot {
       );
     }
     if (!HitTestUtils.isElementHittable(element)) {
-      return (status: 'covered', error: _coveredMessage(target), after: null);
+      return (
+        status: 'covered',
+        error: _coveredMessage(target, element),
+        after: null,
+      );
     }
     if (_isElementDisabled(element)) {
       return (status: 'disabled', error: _disabledMessage(target), after: null);
@@ -637,6 +664,7 @@ extension _WidgetExtensions on FlutterPilot {
         }
       }
     } else {
+      final scan = ScrollSimulator();
       var element = PilotWidgetInspector.findElement(target, forTap: true);
       if (element == null) {
         await FlutterPilot._waitForScreenSettled();
@@ -648,12 +676,21 @@ extension _WidgetExtensions on FlutterPilot {
         return (status: 'ambiguous', error: PilotWidgetInspector.lastAmbiguity);
       }
       if (element == null || PilotWidgetInspector.lastMatchPartial) {
-        await ScrollSimulator.scrollUntilVisible(target);
-        element = PilotWidgetInspector.findElement(target, forTap: true);
+        await scan.search(target);
+        element = PilotWidgetInspector.findElement(
+          target,
+          partial: scan.allowPartial,
+          forTap: true,
+        );
       }
-      element ??= await _awaitTarget(target, appearWithin, forTap: true);
+      if (scan.allowPartial) {
+        element ??= await _awaitTarget(target, appearWithin, forTap: true);
+      }
       if (element == null) {
-        return (status: 'notFound', error: _makeWidgetNotFoundMessage(target));
+        return (
+          status: 'notFound',
+          error: _makeWidgetNotFoundMessage(target, scan),
+        );
       }
       final fields = PilotWidgetInspector.fieldsUnder(element);
       // The target resolved to something that holds several fields (a form,
@@ -809,7 +846,7 @@ extension _WidgetExtensions on FlutterPilot {
     if (!HitTestUtils.isElementHittable(toggle)) {
       return (
         status: 'covered',
-        error: _coveredMessage(target),
+        error: _coveredMessage(target, toggle),
         alreadySet: false,
         value: null,
       );
@@ -897,10 +934,20 @@ extension _WidgetExtensions on FlutterPilot {
         '${names.map((n) => ' • "$n"').join('\n')}$_offScreenHint';
   }
 
-  static String _makeWidgetNotFoundMessage(String target) {
+  static String _makeWidgetNotFoundMessage(
+    String target, [
+    ScrollSimulator? scan,
+  ]) {
     final ambiguity = PilotWidgetInspector.lastAmbiguity;
     if (ambiguity != null && ambiguity.contains('"${target.trim()}"')) {
       return ambiguity;
+    }
+    if (scan?.blocked case final reason?) {
+      return '"$target" is not tappable: $reason. ${scan!.report}'.trim();
+    }
+    final report = scan?.report ?? '';
+    if (report.isNotEmpty) {
+      return 'Widget not found matching: "$target". $report';
     }
     final suggestions = PilotWidgetInspector.getAvailableActionableTargets();
     String didYouMean = '';
@@ -1363,17 +1410,22 @@ extension _WidgetExtensions on FlutterPilot {
       }
 
       var element = PilotWidgetInspector.findElement(target, forTap: true);
+      final scan = ScrollSimulator();
       if (element == null ||
           !HitTestUtils.isElementHittable(element) ||
           PilotWidgetInspector.lastMatchPartial) {
-        await ScrollSimulator.scrollUntilVisible(target);
-        element = PilotWidgetInspector.findElement(target, forTap: true);
+        await scan.search(target);
+        element = PilotWidgetInspector.findElement(
+          target,
+          partial: scan.allowPartial,
+          forTap: true,
+        );
       }
 
       if (element == null) {
         return ServiceExtensionResponse.error(
           ServiceExtensionResponse.extensionError,
-          _makeWidgetNotFoundMessage(target),
+          _makeWidgetNotFoundMessage(target, scan),
         );
       }
       final ro = element.renderObject;
@@ -1646,22 +1698,33 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
       // No exact match in any list: a partial one already on screen will do.
-      final success =
-          await ScrollSimulator.scrollUntilVisible(target, pages: true) ||
-          switch (PilotWidgetInspector.findElement(target)) {
-            final e? => HitTestUtils.isElementHittable(e),
-            null => false,
-          };
-      if (!success) {
+      final scan = ScrollSimulator();
+      await scan.search(target, pages: true);
+      if (scan.blocked case final reason?) {
         return ServiceExtensionResponse.error(
           ServiceExtensionResponse.extensionError,
-          _makeWidgetNotFoundMessage(target),
+          '"$target" is not tappable: $reason. ${scan.report}',
         );
       }
-      final shown = PilotWidgetInspector.findElement(target);
-      if (shown != null) TestRecorder.addScroll(shown);
+      final shown = PilotWidgetInspector.findElement(
+        target,
+        partial: scan.allowPartial,
+      );
+      if (shown == null || !HitTestUtils.isElementHittable(shown)) {
+        return ServiceExtensionResponse.error(
+          ServiceExtensionResponse.extensionError,
+          shown != null
+              ? _coveredMessage(target, shown)
+              : _makeWidgetNotFoundMessage(target, scan),
+        );
+      }
+      TestRecorder.addScroll(shown);
       return ServiceExtensionResponse.result(
-        json.encode({'status': 'success', 'target': target}),
+        json.encode({
+          'status': 'success',
+          'target': target,
+          if (scan.report.isNotEmpty) 'scroll': scan.report,
+        }),
       );
     });
 
@@ -2086,16 +2149,17 @@ extension _WidgetExtensions on FlutterPilot {
       final y = double.tryParse(parameters['y'] ?? '');
       final Element? element;
       if (target != null && target.trim().isNotEmpty) {
+        final scan = ScrollSimulator();
         var found = PilotWidgetInspector.findElement(target);
         if (found == null && parameters['autoScroll'] != 'false') {
-          await ScrollSimulator.scrollUntilVisible(target);
+          await scan.search(target);
           found = PilotWidgetInspector.findElement(target);
         }
         element = found;
         if (element == null) {
           return ServiceExtensionResponse.error(
             ServiceExtensionResponse.extensionError,
-            _makeWidgetNotFoundMessage(target),
+            _makeWidgetNotFoundMessage(target, scan),
           );
         }
       } else if (x != null && y != null) {
@@ -2780,15 +2844,15 @@ extension _WidgetExtensions on FlutterPilot {
                 appearWithin: i == 0 ? Duration.zero : _chainStepAppearWithin,
               );
             case 'scroll_into_view' || 'scrollIntoView' when target != null:
-              final ok = await ScrollSimulator.scrollUntilVisible(
-                target,
-                pages: true,
-              );
+              final scan = ScrollSimulator();
+              final ok = await scan.search(target, pages: true);
               r = ok
                   ? (status: 'ok', error: null)
                   : (
                       status: 'notFound',
-                      error: 'Could not scroll "$target" into view.',
+                      error:
+                          'Could not scroll "$target" into view. ${scan.blocked ?? ""} ${scan.report}'
+                              .trim(),
                     );
             case 'assert_widget' || 'assertWidget' when target != null:
               trace?.stage('lookup');

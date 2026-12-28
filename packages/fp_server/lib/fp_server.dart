@@ -2700,7 +2700,14 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       ErrorCategory.connectionLost,
     );
 
-    Future<Response> send(String id) async {
+    _ExtensionResult unresponsive() => _ExtensionResult.error(
+      'No answer from the app within ${budget.clock.elapsed.inSeconds} s. '
+      'The UI isolate also missed two pings. Check the app before retrying: '
+      'a change may still apply.',
+      ErrorCategory.timeout,
+    );
+
+    Future<Response?> send(String id) async {
       final args = await _withAppRoot(vmService, id, extension, stringArgs);
       budget.check();
       final call = _SessionCall.current;
@@ -2714,9 +2721,23 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       if (!replaySafe) call?.sent = true;
       final watch = Stopwatch()..start();
       try {
-        return await vmService
+        final response = vmService
             .callServiceExtension(extension, isolateId: id, args: args)
             .timeout(callTimeout);
+        if (context.isWeb || !extension.startsWith('ext.flutterpilot.')) {
+          return await response;
+        }
+        return await whileIsolateAnswers(
+          response,
+          rendering: () async => flutterRendering(
+            (await vmService.getStack(id, limit: 8)).frames ?? const [],
+            appRootLibrary(await vmService.getIsolate(id)),
+          ),
+          ping: () => vmService.callServiceExtension(
+            'ext.flutterpilot.ping',
+            isolateId: id,
+          ),
+        );
       } finally {
         SessionTrace.add('vm', watch.elapsed);
       }
@@ -2726,6 +2747,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (cachedIsolateId != null) {
       try {
         final response = await send(cachedIsolateId!);
+        if (response == null) return unresponsive();
         if (response.json != null) {
           if (response.json!['error'] != null) {
             return _ExtensionResult.error(
@@ -2787,6 +2809,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (isolateRef.id == null || isolateRef.id == without) continue;
         try {
           final response = await send(isolateRef.id!);
+          if (response == null) return unresponsive();
           if (response.json != null) {
             if (response.json!['error'] != null) {
               return _ExtensionResult.error(

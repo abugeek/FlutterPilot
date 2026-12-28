@@ -329,18 +329,20 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       final details = err is RPCError
           ? '${err.message} ${err.details ?? ''}'
           : '$err';
+      final diagnostics = before != null && mayBeCompileError(details)
+          ? await SessionTrace.time(
+              'diagnostics',
+              () => _compileErrors(before!),
+            )
+          : null;
       return CallToolResult(
         content: [
           TextContent(
             text: reloadFailureText(
               service,
               details,
-              compileErrors: before != null && mayBeCompileError(details)
-                  ? await SessionTrace.time(
-                      'diagnostics',
-                      () => _compileErrors(before!),
-                    )
-                  : '',
+              compileErrors: diagnostics?.compiler ?? '',
+              syntaxErrors: diagnostics?.syntax ?? '',
             ),
           ),
         ],
@@ -404,9 +406,9 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   }
 
   /// The compiler's errors for a reload that just failed: from the
-  /// `flutter run` output when launch_app started the app, else from
-  /// `dart analyze` on the Dart files edited since the last good reload.
-  Future<String> _compileErrors(
+  /// `flutter run` when available. Otherwise try a read-only parse
+  /// before the slower analyzer. Keep disk-only syntax findings distinct.
+  Future<({String compiler, String syntax})> _compileErrors(
     ({String root, Map<String, int> logs, DateTime since}) before,
   ) async {
     if (before.logs.isNotEmpty) {
@@ -439,7 +441,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
                   fromLog: true,
                 ),
               );
-              return errors;
+              return (compiler: errors, syntax: '');
             }
           } catch (_) {}
         }
@@ -448,8 +450,13 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
         }
       }
     }
+    final syntax = await SessionTrace.time(
+      'syntax',
+      () => syntaxErrorsOnDisk(before.root, before.since, runProgram),
+    );
+    if (syntax.isNotEmpty) return (compiler: '', syntax: syntax);
     // Only when the supervised log had nothing: analyze the edited files once.
-    return SessionTrace.time(
+    final analyzed = await SessionTrace.time(
       'analyzer',
       () => analyzerFallbackErrors(
         root: before.root,
@@ -457,6 +464,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
         runner: runProgram,
       ),
     );
+    return (compiler: analyzed, syntax: '');
   }
 
   /// How long a restarted app gets to draw its first frame: a real app's
