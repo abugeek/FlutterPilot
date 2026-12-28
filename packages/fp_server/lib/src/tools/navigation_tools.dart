@@ -6,9 +6,10 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
   void _registerNavigationTools() {
     _tool(
       'navigate_to',
-      description: 'Navigates to route or deep link (go_router or Navigator).',
+      description: 'Open route or deep link (go_router/Navigator).',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'route': JsonSchema.string(description: 'Route or deep link URL.'),
           'action': JsonSchema.string(
             enumValues: ['go', 'push', 'replace'],
@@ -19,12 +20,12 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
           'failureKey': JsonSchema.string(),
           'anyOf': JsonSchema.array(items: JsonSchema.string()),
           'timeoutMs': JsonSchema.integer(),
-          'pathParams': JsonSchema.object(description: 'Path params map.'),
-          'queryParams': JsonSchema.object(description: 'Query params map.'),
+          'pathParams': JsonSchema.object(),
+          'queryParams': JsonSchema.object(),
         },
         required: ['route'],
       ),
-      callback: (p, e) async {
+      callback: _withReview((p, e) async {
         final rawRoute = p['route'].toString();
         final action = p['action']?.toString() ?? 'go';
         final pathParams = p['pathParams'] as Map<String, dynamic>?;
@@ -187,7 +188,7 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
             uncertain: current == null,
           ),
         );
-      },
+      }),
     );
 
     _tool(

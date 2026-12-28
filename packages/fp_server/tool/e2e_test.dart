@@ -1256,11 +1256,22 @@ Future<void> main() async {
         {'name': 'home', 'threshold': 0.5},
         ['PASSED'],
       );
+      await check('capture before dialog', 'capture_screenshot');
       await check(
         'open a dialog',
         'tap_widget',
         {'key': 'Dialog'},
         ['A dialog'],
+      );
+      await check(
+        'visual wait returns the changed image',
+        'capture_screenshot',
+        {'waitForChangeMs': 1000},
+        ['Pixels or dimensions changed'],
+        false,
+        Duration.zero,
+        null,
+        true,
       );
       await check(
         'a dialog is in the screenshot',
@@ -1269,7 +1280,16 @@ Future<void> main() async {
         ['FAILED'],
         true,
       );
-      await check('close the dialog', 'tap_widget', {'key': 'Close dialog'});
+      await check(
+        'close the dialog with a screenshot',
+        'tap_widget',
+        {'key': 'Close dialog', 'screenshot': true},
+        ['Screen (0.5×)'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
       await check('assert_widget needs a check', 'assert_widget', {}, [
         'Say what to check',
       ], true);
@@ -1486,9 +1506,10 @@ Future<void> main() async {
         ['Nothing changed in the'],
       );
       await check(
-        'action chain stops at a failed check',
+        'failed check still returns the screen and stops the chain',
         'execute_action_chain',
         {
+          'screenshot': true,
           'steps': [
             {
               'tool': 'assert_widget',
@@ -1505,6 +1526,9 @@ Future<void> main() async {
           'Step 1 assert_widget failed',
           'Not run: press_key',
         ],
+        true,
+        Duration.zero,
+        null,
         true,
       );
       await check(

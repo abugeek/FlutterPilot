@@ -5,10 +5,10 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   void _registerSelfHealTools() {
     _tool(
       'hot_reload',
-      description:
-          'Reload Dart edits, preserving state. Check settlement and errors.',
+      description: 'Reload Dart edits, keep state, check settle/errors.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'review': JsonSchema.boolean(
             description: 'Screenshot and design audit.',
           ),
@@ -22,7 +22,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
             description: 'Wait for widget key/text.',
           ),
           'settleTimeoutMs': JsonSchema.integer(
-            description: 'Screen settle timeout in ms (default 2000).',
+            description: 'Default 2000 ms.',
           ),
         },
       ),

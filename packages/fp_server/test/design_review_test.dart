@@ -661,6 +661,34 @@ void main() {
     }
   });
 
+  test('step screenshots are refused before the first tap', () async {
+    final result = await server.callToolForTest('execute_action_chain', {
+      'screenshot': true,
+      'steps': [
+        {
+          'tool': 'tap_widget',
+          'arguments': {'key': 'Save'},
+        },
+        {
+          'tool': 'tap_widget',
+          'arguments': {'key': 'Back', 'screenshot': true},
+        },
+      ],
+    });
+    expect(result.isError, isTrue);
+    expect(result.structuredContent?['completedSteps'], 0);
+    expect(result.content, hasLength(1));
+    expect((result.content.single as TextContent).text, contains('top-level'));
+  });
+
+  test('a visual wait needs a previous full screen', () async {
+    final result = await server.callToolForTest('capture_screenshot', {
+      'waitForChangeMs': 0,
+    });
+    expect(result.isError, isTrue);
+    expect((result.content.single as TextContent).text, contains('same scale'));
+  });
+
   test('review does not attempt a screenshot on invalid actions', () async {
     final result = await server.callToolForTest('execute_action_chain', {
       'steps': [

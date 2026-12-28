@@ -438,10 +438,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     _tool(
       'tap_widget',
       description:
-          'Taps widget by key/text/selector (auto-scrolls) or x/y. '
-          'Reports route, diff and tappable elements.',
+          'Tap key/text/selector (auto-scroll) or x/y. Returns route, diff and controls.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'key': JsonSchema.string(description: 'Key, selector, text or icon.'),
           'ref': JsonSchema.string(
             description: 'cursor:index from get_interactive_elements',
@@ -465,7 +465,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'settleTimeoutMs': JsonSchema.integer(),
         },
       ),
-      callback: (p, e) async {
+      callback: _withReview((p, e) async {
         if (p['ref'] case final String ref) {
           final context = _activeContext;
           final guard = context?.interactiveElements.cursor.resolve(ref);
@@ -620,7 +620,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             TextContent(text: dialog == null ? feedback : '$feedback\n$dialog'),
           ],
         );
-      },
+      }),
     );
 
     _tool(
@@ -3069,13 +3069,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'execute_action_chain',
-      description:
-          'Run steps until failure. Return outcomes and final screen state.',
+      description: 'Run to first failure. Return outcomes and final screen.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'steps': JsonSchema.array(
             items: compositeStepSchema(),
-            description: 'Ordered list of {tool, arguments} steps.',
+            description: 'Ordered {tool, arguments} steps.',
           ),
           'review': JsonSchema.boolean(
             description: 'Screenshot and design audit.',
@@ -3085,7 +3085,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'Repeat field edits + checks with {{column}} text.',
           ),
           'exportAsTest': JsonSchema.boolean(
-            description: 'Write executed flow as an integration test.',
+            description: 'Write integration test.',
           ),
           'testName': JsonSchema.string(description: 'Generated test name.'),
           'testFilePath': JsonSchema.string(

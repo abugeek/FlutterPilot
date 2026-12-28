@@ -532,10 +532,12 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
   void _registerScreenshotTools() {
     _tool(
       'capture_screenshot',
-      description:
-          'Capture the screen or a widget. Use labeled for Set-of-Mark.',
+      description: 'Capture screen/widget. labeled adds Set-of-Mark.',
       inputSchema: ToolInputSchema(
         properties: {
+          'waitForChangeMs': JsonSchema.integer(
+            description: 'Wait for changed pixels vs last full PNG (0–10000).',
+          ),
           'key': JsonSchema.string(description: 'Crop to this widget.'),
           'format': JsonSchema.string(
             enumValues: ['png', 'jpeg', 'webp'],
@@ -543,7 +545,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           ),
           'scale': JsonSchema.number(description: '0.2–1.0 (default 0.5).'),
           'labeled': JsonSchema.boolean(
-            description: 'Overlay numbered badges on interactive elements.',
+            description: 'Number interactive elements.',
           ),
           'quality': JsonSchema.integer(
             description: 'JPEG 10-100 (default 80).',
@@ -560,26 +562,80 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         final quality = (p['quality'] as num?)?.toInt().clamp(10, 100) ?? 80;
         final labeled = p['labeled'] == true;
 
-        final res = await _callExtensionRaw(
-          'ext.flutterpilot.captureScreenshot',
-          {
-            if (scale < 1.0) 'scale': scale.toString(),
-            if (labeled) 'labeled': 'true',
-          },
-        );
-        if (res.isError) return res.toCallToolResult();
-        final rawBase64 = res.data?['data'] as String?;
-        if (rawBase64 == null) {
-          return CallToolResult(
-            content: [TextContent(text: 'Screenshot returned no image data')],
-            isError: true,
+        final wait = p['waitForChangeMs'] as int?;
+        final plain = !labeled && p['key'] == null && format == 'png';
+        final context = _activeContext;
+        final generation = context?.connectionGeneration;
+        final previous = context?.previousScreenshot;
+        CallToolResult error(String text) =>
+            CallToolResult(isError: true, content: [TextContent(text: text)]);
+        if (wait != null &&
+            (wait < 0 ||
+                wait > 10000 ||
+                !plain ||
+                previous?.fullScreenScale != scale)) {
+          return error(
+            'waitForChangeMs needs 0–10000 ms and two full, unlabeled PNGs at the same scale. Call capture_screenshot(scale: $scale) first.',
           );
         }
-        Uint8List? rawBytes;
-        try {
-          rawBytes = base64Decode(rawBase64);
-          _activeContext?.previousScreenshot = ScreenshotFrame(rawBytes);
-        } catch (_) {}
+
+        final timer = Stopwatch()..start();
+        var samples = 0;
+        late _ExtensionResult res;
+        late String rawBase64;
+        late Uint8List rawBytes;
+        while (true) {
+          if (e.signal.aborted) return error('Screenshot cancelled.');
+          res = await _callExtensionRaw('ext.flutterpilot.captureScreenshot', {
+            if (scale < 1.0) 'scale': scale.toString(),
+            if (labeled) 'labeled': 'true',
+          });
+          if (res.isError) return res.toCallToolResult();
+          final data = res.data?['data'];
+          if (data is! String || data.isEmpty) {
+            return error('Screenshot returned no image data');
+          }
+          if (wait != null &&
+              (!identical(context, _activeContext) ||
+                  generation != context?.connectionGeneration ||
+                  !identical(previous, context?.previousScreenshot))) {
+            return error(
+              'Screenshot baseline changed during wait. Capture again.',
+            );
+          }
+          rawBase64 = data;
+          try {
+            rawBytes = base64Decode(data);
+          } on FormatException {
+            return _invalidScreenshot();
+          }
+          final frame = ScreenshotFrame(
+            rawBytes,
+            fullScreenScale: plain ? scale : null,
+          );
+          samples++;
+          final same = wait == null ? false : previous!.samePixels(frame);
+          if (same == null) return _invalidScreenshot();
+          if (!same) {
+            _activeContext?.previousScreenshot = frame;
+            break;
+          }
+          final left = wait - timer.elapsedMilliseconds;
+          if (left <= 0) {
+            return CallToolResult(
+              isError: wait > 0,
+              content: [
+                TextContent(
+                  text:
+                      '${wait > 0 ? "Timed out. " : ""}No pixel change sampled at $scale× (samples: $samples, ${timer.elapsedMilliseconds} ms).',
+                ),
+              ],
+            );
+          }
+          await Future<void>.delayed(
+            Duration(milliseconds: left.clamp(1, 200)),
+          );
+        }
 
         String finalBase64 = rawBase64;
         String mimeType = 'image/png';
@@ -593,8 +649,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           final b = info.data?['widget']?['bounds'] as Map?;
           if (b != null) {
             try {
-              final bytesToDecode = rawBytes ?? base64Decode(rawBase64);
-              final decoded = img.decodeImage(bytesToDecode);
+              final decoded = img.decodeImage(rawBytes);
               if (decoded != null) {
                 final x = (((b['x'] as num).toDouble()) * scale).round().clamp(
                   0,
@@ -629,8 +684,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           }
         } else if (format == 'jpeg') {
           try {
-            final bytesToDecode = rawBytes ?? base64Decode(rawBase64);
-            final decoded = img.decodeImage(bytesToDecode);
+            final decoded = img.decodeImage(rawBytes);
             if (decoded != null) {
               final compressed = img.encodeJpg(decoded, quality: quality);
               finalBase64 = base64Encode(compressed);
@@ -660,8 +714,9 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           content: [
             ImageContent(data: finalBase64, mimeType: mimeType),
             TextContent(
-              text:
-                  'Screenshot captured ($mimeType, scale: ${scale}x).$marksText',
+              text: wait == null
+                  ? 'Screenshot captured ($mimeType, scale: ${scale}x).$marksText'
+                  : 'Pixels or dimensions changed at $scale× (samples: $samples, ${timer.elapsedMilliseconds} ms).',
             ),
           ],
         );

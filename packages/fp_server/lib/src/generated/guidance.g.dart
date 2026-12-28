@@ -11,19 +11,21 @@ FlutterPilot drives a running Flutter app in debug or profile mode.
 - Find a widget by its key, a selector ("ElevatedButton['Log in']") or its visible text.
 - When the steps are known, send them in one call: fill_form, execute_action_chain, tap_widget(waitFor: ...).
 - Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.
-- For UI work, match the brief and app theme. Inspect a related screen with audit_screen_health(designQuality: true, preview: true). Use hot_reload(review: true) or execute_action_chain(steps: [...], review: true) for visual feedback. Check hierarchy, spacing and usability at narrow widths and large type. Fix and retest before handoff.
+- For UI work, match the brief and app theme. Inspect a related screen with audit_screen_health(designQuality: true, preview: true). Add screenshot: true to tap_widget, navigate_to, execute_action_chain or hot_reload. For a design audit too use review: true on chains or reloads. Check narrow widths and large type.
 - Keep the app running. After Dart edits use hot_reload, then check errors; after the last one, look at the changed screen before you say it is done. hot_reload(restart: true) resets state and reruns main(). Use launch_app(relaunch: true) for pubspec.yaml, assets or native changes.''';
 
 /// The body of the `flutterpilot_guide` prompt, from guidance/guide.md.
 const guidePrompt = '''
 # FlutterPilot — AI Agent Guide
 
-Tools target the active app. Use `list_connected_devices`, `switch_device` or
-`run_on_devices` to compare a flow across devices.
+Active app by default. Compare via `list_connected_devices`, `switch_device`,
+`run_on_devices`.
 
 ## First steps
 1. `get_app_summary` shows the route, controls, errors, logs and visibility. Add `setup: true` for connection and plugins.
 2. `capture_screenshot` shows the Flutter view without the OS keyboard.
+   After a full PNG use `waitForChangeMs: 1500` at the same scale or 0 to
+   skip duplicates once. Animation counts. Assert the outcome.
 3. `get_widget_tree` shows keys and structure. Use `diff: true` for changes.
 4. `inspect_widget(key | x,y)` locates the app source line and ancestor widgets.
 
@@ -37,10 +39,10 @@ Repeat with `diff: true` to skip unchanged results.
 - `enter_text(key, text)` sets a field. Pass "" to clear or `press_key("enter")` to submit.
 - `press_key(key)` handles Tab, Escape, arrows and shortcuts. Back dismisses the Android keyboard first and never quits at root.
 - `fill_form(fields, submitWith)` — several fields (+ checkboxes) in one call
-- `execute_action_chain(steps)` — a known sequence in one call: taps, text, keys, scrolls, with `wait_for` / `assert_widget` between them (`[{tool, arguments}]`, as in `run_on_devices`)
+- `execute_action_chain(steps)` — batch actions and `wait_for` / `assert_widget` as `[{tool, arguments}]`
 - `gesture_widget(key, gesture)` - swipe (direction, distance), drag (fromKey, toKey), pinch (scale), focus, slide (value); `scroll_into_view`, `toggle_checkbox` (also a checkbox inside a tappable row)
 - `navigate_to(route)` — jump to a route (action push/replace with go_router; deepLink:true)
-Every action reports whether the route changed, a widget-tree diff and what is tappable now: read it before re-checking.
+Read route, diff and controls before rechecking.
 
 ## Waiting and checking
 - `wait_for(key | route | animations | state+expectedValue | frames)` — poll, never sleep
@@ -76,8 +78,9 @@ Use `designSpec.composition` for relationships between visible keys,
 e.g. `[{"check":"hierarchy","keys":["title","body"]}]`. Scope rules to a
 viewport with `at`. See `fp feature patterns` for fieldPair, emptyState,
 summaryRows, sectionStack and primaryAction. Review spacing and type hints first.
-Use `hot_reload(review: true)` or `execute_action_chain` with `review: true`
-for a screenshot and audit. Check narrow widths. Use audit condition
+Use `screenshot: true` on `tap_widget`, `navigate_to`, `hot_reload` or
+`execute_action_chain`. For an audit too use `review: true` on reloads or
+chains. Check narrow widths. Use audit condition
 `largeText` or `keyboardOpen` after typing. Verify fixes and measure with
 `profile_action` in profile mode.
 

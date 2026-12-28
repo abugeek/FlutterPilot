@@ -390,8 +390,19 @@ abstract class _FlutterPilotServerBase {
   /// A review observes the completed action. It must never replay it or turn
   /// a failed screenshot into a failed tap (and a potentially unsafe retry).
   ToolFunction _withReview(ToolFunction run) => (args, extra) async {
-    final result = await run(args, extra);
-    if (args['review'] != true) return result;
+    final screenshot = args['screenshot'] == true;
+    final review = args['review'] == true;
+    final context = _activeContext;
+    final generation = context?.connectionGeneration;
+    final result = await run(
+      args.containsKey('screenshot')
+          ? (Map.of(args)..remove('screenshot'))
+          : args,
+      extra,
+    );
+    if (!review && !screenshot) return result;
+    // A full review already includes an image. Only a chain that actually
+    // ran can request a failure frame. Never photograph a refused plan.
     if (result.isError) {
       final summary = result.structuredContent;
       if (summary?['failedStep'] == null ||
@@ -399,18 +410,44 @@ abstract class _FlutterPilotServerBase {
           summary?['status'] == 'unavailable') {
         return result;
       }
+    }
+    if (!review || result.isError) {
+      bool sameApp() =>
+          identical(context, _activeContext) &&
+          generation == context?.connectionGeneration;
       try {
-        final shot = await _toolCallbacks['capture_screenshot']!({
-          'scale': 0.25,
-        }, extra);
-        final image = shot.content.whereType<ImageContent>().firstOrNull;
-        if (image != null && image.data.length <= 256 * 1024) {
-          return keepingStructured(result, content: [...result.content, image]);
+        if (sameApp() && await _hiddenPhoneRefusal() == null) {
+          final shot = await _toolCallbacks['capture_screenshot']!({
+            if (review) 'scale': 0.25,
+          }, extra);
+          final image = shot.content.whereType<ImageContent>().firstOrNull;
+          if (sameApp() &&
+              !shot.isError &&
+              image != null &&
+              (!review || image.data.length <= 256 * 1024)) {
+            return keepingStructured(
+              result,
+              content: [
+                ...result.content,
+                image,
+                if (!review) TextContent(text: 'Screen (0.5×)'),
+              ],
+            );
+          }
         }
       } on Object {
-        // Preserve the original failure even when the screen disappears.
+        // Keep the original verdict even when the app disappears.
       }
-      return result;
+      return keepingStructured(
+        result,
+        content: [
+          ...result.content,
+          TextContent(
+            text:
+                'Screenshot unavailable. Check capture_screenshot separately without repeating the action.',
+          ),
+        ],
+      );
     }
     final content = [...result.content];
     Map<String, dynamic>? audit;
@@ -1450,6 +1487,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     activeContext.resetIdentity();
     _deviceContexts[activeDevice] = activeContext;
     activeContext.service = _vmService;
+    activeContext.previousScreenshot = null;
     activeContext.connectionGeneration = _connectionGeneration;
     activeContext.cachedMainIsolateId = null;
     activeContext.hasSdk = null;
