@@ -9,6 +9,7 @@ import 'package:vm_service/vm_service.dart';
 
 import 'headless.dart';
 import 'reload_failure.dart';
+import 'session_trace.dart';
 
 typedef AppSource = ({
   String root,
@@ -19,7 +20,7 @@ typedef AppSource = ({
 
 /// getIsolate includes the entire library list. Only the entry point and
 /// start times are needed here, and they last for the life of the isolate.
-/// A successful SDK snapshot proves that isolate is still running. Without
+/// A successful SDK snapshot or ping proves that isolate is still running. Without
 /// that evidence (launch checks, zero-code), always query the VM.
 class FreshnessSource {
   int? _generation;
@@ -31,13 +32,14 @@ class FreshnessSource {
     VmService vm, {
     required int generation,
     String? respondingIsolate,
+    (VM, Isolate)? discovered,
   }) async {
     if (respondingIsolate != null &&
         _generation == generation &&
         _source?.isolateId == respondingIsolate) {
       return _source;
     }
-    final info = await vm.getVM();
+    final info = discovered?.$1 ?? await vm.getVM();
     final vmStart = info.startTime;
     if (vmStart == null) return null;
     final isolates = info.isolates ?? const <IsolateRef>[];
@@ -49,7 +51,10 @@ class FreshnessSource {
     for (final ref in candidates) {
       final id = ref.id;
       if (id == null) continue;
-      final isolate = await vm.getIsolate(id);
+      // A cold reload just read the isolate to find its extensions.
+      final isolate = discovered != null && discovered.$2.id == id
+          ? discovered.$2
+          : await SessionTrace.time('getIsolate', () => vm.getIsolate(id));
       var uri = appRootLibrary(isolate);
       if (uri != null && uri.startsWith('package:')) {
         uri = (await vm.lookupResolvedPackageUris(id, [uri])).uris?.firstOrNull;

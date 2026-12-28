@@ -302,6 +302,27 @@ void main(List<String> args) {
       expect(logs('ios'), ['flutterpilot_run.ios.log']);
     });
 
+    test('reload chooses the connected VM even without a usable pid', () {
+      File launch(String device, int port, String process) {
+        File('${tmp.path}/${launchFileFor(launchPidFile, device)}')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(process);
+        return File(
+          '${tmp.path}/${launchFileFor(launchLogFile, device)}',
+        )..writeAsStringSync(
+          'A Dart VM Service on x is available at: http://127.0.0.1:$port/key=/',
+        );
+      }
+
+      launch('headless', 1, '$pid');
+      final own = launch('headless-2', 2, 'unavailable');
+      expect(
+        reloadLogs(tmp, uri: 'ws://127.0.0.1:2/key=/ws').single.path,
+        own.path,
+      );
+      expect(reloadLogs(tmp, uri: 'ws://127.0.0.1:1/other=/ws'), isEmpty);
+    });
+
     test('headless runs are told apart by their own logs', () {
       for (final (name, uri) in [
         ('headless', 'http://127.0.0.1:1/a=/'),

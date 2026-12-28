@@ -64,6 +64,36 @@ void main() {
     },
   );
 
+  test(
+    'cold reload reuses discovery, then requires a live matching ping',
+    () async {
+      write('pubspec.yaml', started);
+      final metadata = FreshnessSource();
+      final vm = _Vm();
+      final info = VM(startTime: 1, isolates: [IsolateRef(id: 'main')]);
+      final isolate = Isolate(
+        id: 'main',
+        startTime: 2,
+        rootLib: LibraryRef(
+          uri: Uri.file('${tmp.path}/lib/main.dart').toString(),
+        ),
+      );
+      final source = await metadata.resolve(
+        vm,
+        generation: 1,
+        respondingIsolate: 'main',
+        discovered: (info, isolate),
+      );
+      expect(source!.isolateStarted.millisecondsSinceEpoch, 2);
+      expect(
+        await metadata.resolve(vm, generation: 1, respondingIsolate: 'main'),
+        source,
+      );
+      verifyNever(vm.getVM);
+      verifyNever(() => vm.getIsolate(any()));
+    },
+  );
+
   test('an app that runs what is on disk has nothing to say', () {
     write('lib/main.dart', started.subtract(const Duration(minutes: 5)));
     write('pubspec.lock', started.subtract(const Duration(minutes: 5)));

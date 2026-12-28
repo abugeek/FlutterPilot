@@ -41,6 +41,16 @@ class InteractionManager {
   static const int _kMouseDeviceId = 3;
   static const Duration _kEventDelay = Duration(milliseconds: 10);
 
+  /// A fading barrier or a new page can change on the very next frame.
+  /// Keep polling as a fallback for hidden windows and router plugins that
+  /// change their stack without scheduling a frame.
+  static Future<void> nextFrameOrPoll(Duration interval) {
+    final scheduler = WidgetsBinding.instance;
+    return scheduler.hasScheduledFrame
+        ? scheduler.endOfFrame.timeout(interval, onTimeout: () {})
+        : Future<void>.delayed(interval);
+  }
+
   /// Waits for two frames: the one that builds what the action changed
   /// (setState, a new route's first frame) and the one after it, so a read
   /// that follows sees the new screen.

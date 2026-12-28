@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
+import 'fleet_manager.dart' show normalizeVmServiceUri;
 import 'headless.dart';
 import 'start_command.dart';
 import 'vm_discovery.dart';
@@ -482,6 +483,53 @@ int? runningLaunchPid(Directory root, {String? device}) {
   }
 }
 
+final _launchPidPattern = RegExp(r'^flutterpilot_run(?:\.(.+))?\.pid$');
+
+/// The connected VM identifies its log even when a new server has no
+/// permission to signal the launcher (kill -0). Check the startup banner
+/// only: a long-running app may have printed megabytes since then.
+List<File> reloadLogs(Directory root, {required String uri, String? device}) {
+  final target = normalizeVmServiceUri(uri);
+  if (target == null) return runningLaunchLogs(root, device: device);
+  final unmatched = <String>{};
+  try {
+    for (final pid in Directory(p.join(root.path, '.dart_tool')).listSync()) {
+      final match = _launchPidPattern.firstMatch(p.basename(pid.path));
+      if (match == null || pid is! File) continue;
+      final log = File(
+        p.join(root.path, launchFileFor(launchLogFile, match[1])),
+      );
+      try {
+        final file = log.openSync();
+        final String? address;
+        try {
+          address = vmServiceUriIn(
+            utf8.decode(file.readSync(65536), allowMalformed: true),
+          );
+        } finally {
+          file.closeSync();
+        }
+        if (address == null) {
+          unmatched.add(log.path);
+        } else if (normalizeVmServiceUri(address) == target) {
+          return [log];
+        }
+      } on FileSystemException {
+        // This launch ended, or has not written its log yet.
+      }
+    }
+  } on FileSystemException {
+    return const [];
+  }
+  // Custom runners and very long builds may lack a recognizable banner.
+  // Never take compiler output from a different known VM.
+  if (unmatched.isEmpty) return const [];
+  return runningLaunchLogs(
+    root,
+    device: device,
+  ).where((log) => unmatched.contains(log.path)).toList();
+}
+
 /// The logs of the launches in [root] that still run: the one on [device],
 /// else all of them. A server that did not launch the app (a new agent
 /// session, `fp check`) knows its device only as `default`.
@@ -491,13 +539,13 @@ List<File> runningLaunchLogs(Directory root, {String? device}) {
   if (runningLaunchPid(root, device: device) != null) {
     if (log(device) case final own when own.existsSync()) return [own];
   }
-  final pidFile = RegExp(r'^flutterpilot_run(?:\.(.+))?\.pid$');
   try {
     return [
       for (final file in Directory(
         p.join(root.path, '.dart_tool'),
       ).listSync().whereType<File>())
-        if (pidFile.firstMatch(p.basename(file.path)) case final match?)
+        if (_launchPidPattern.firstMatch(p.basename(file.path))
+            case final match?)
           if (runningLaunchPid(root, device: match[1]) != null)
             if (log(match[1]) case final own when own.existsSync()) own,
     ];

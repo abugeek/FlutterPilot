@@ -31,6 +31,16 @@ class SessionTrace {
         )
       : body();
 
+  static Future<T> time<T>(String stage, Future<T> Function() run) async {
+    if (current == null) return run();
+    final watch = Stopwatch()..start();
+    try {
+      return await run();
+    } finally {
+      add(stage, watch.elapsed);
+    }
+  }
+
   static void add(String stage, Duration elapsed) {
     current?.update(
       stage,
