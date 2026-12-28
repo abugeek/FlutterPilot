@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:fp_server/src/app_launcher.dart' show browserFlagsFor;
 import 'package:fp_server/src/dtd_discovery.dart';
+import 'package:fp_server/src/fleet_manager.dart' show probeDevice;
+import 'package:fp_server/src/hang_diagnosis.dart';
 import 'package:fp_server/src/headless.dart';
 import 'package:fp_server/src/web_limits.dart';
 import 'package:fp_server/src/zero_code.dart';
@@ -234,6 +236,14 @@ Future<void> main() async {
     );
     final wsUri = Completer<String>();
     final started = Completer<void>();
+    final guard = FixtureGuard(
+      probe: () async {
+        await probeDevice(
+          await wsUri.future,
+          timeout: const Duration(seconds: 5),
+        );
+      },
+    );
     String? appId;
     flutter.stdout
         .transform(utf8.decoder)
@@ -249,6 +259,10 @@ Future<void> main() async {
               appLog.add('${params?['log'] ?? params?['message']}');
             } else if (e['event'] == 'app.stop') {
               appLog.add('app.stop ${params ?? ''}');
+              guard.stop('flutter run reported app.stop');
+              if (!wsUri.isCompleted) {
+                wsUri.completeError('app.stop before the VM was ready');
+              }
             }
             if (e['event'] == 'app.debugPort' && !wsUri.isCompleted) {
               wsUri.complete(params!['wsUri'] as String);
@@ -266,6 +280,7 @@ Future<void> main() async {
     // A failed build ends flutter run; say so instead of waiting 20 minutes.
     unawaited(
       flutter.exitCode.then((code) {
+        guard.stop('flutter run exited ($code)');
         if (!wsUri.isCompleted) {
           wsUri.completeError('flutter run exited ($code) before the app ran');
         }
@@ -273,7 +288,7 @@ Future<void> main() async {
     );
     // First Gradle/Xcode builds on CI runners can take well over 10 minutes.
     final uri = await wsUri.future.timeout(const Duration(minutes: 20));
-    await started.future.timeout(const Duration(minutes: 2));
+    await guard.watch('app.started', started.future);
     print('▶ app running at $uri');
 
     server = await Process.start(Platform.resolvedExecutable, [
@@ -285,7 +300,10 @@ Future<void> main() async {
       // Scenario replay also restores the fixture's test preferences.
       if (isHeadless && !zeroCode) ...['-p', app, '--allow-destructive'],
     ], workingDirectory: serverDir);
-    final mcp = _Mcp(server);
+    final mcp = _Mcp(server, guard: guard);
+    unawaited(
+      server.exitCode.then((code) => guard.stop('MCP server exited ($code)')),
+    );
     server.stderr
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -2806,6 +2824,7 @@ Future<void> main() async {
         : null;
     final pid = int.tryParse('${pgrep?.stdout}'.trim().split('\n').first);
     if (pid != null) {
+      mcp.guard = null; // The following check expects the fixture to die.
       Process.killPid(pid, ProcessSignal.sigabrt);
       await check(
         'a native crash is reported when the app dies',
@@ -2836,6 +2855,7 @@ Future<void> main() async {
   } catch (e) {
     failed++;
     print('❌ $e');
+    explain((server: 0, app: 0));
   } finally {
     copy?.kill();
     server?.kill();
@@ -2843,10 +2863,11 @@ Future<void> main() async {
     // Wait for them to go before deleting: a `flutter run` killed a moment
     // ago, and the app it started, still hold the app's files on Windows
     // (field test #340).
-    for (final p in [copy, server, flutter]) {
-      if (p == null) continue;
-      await p.exitCode.timeout(const Duration(seconds: 5), onTimeout: () => -1);
-    }
+    await Future.wait([
+      for (final p in [copy, server, flutter])
+        if (p != null)
+          p.exitCode.timeout(const Duration(seconds: 5), onTimeout: () => -1),
+    ]);
     await deleteWithRetries(work);
   }
   print(failed == 0 ? '\nE2E passed' : '\nE2E: $failed failed');
@@ -2878,10 +2899,89 @@ Future<void> deleteWithRetries(
   }
 }
 
+/// The main client always has a live fixture. Discovery probes in other
+/// folders and the deliberate native crash check don't have that contract.
+class FixtureGuard {
+  FixtureGuard({this.deadline = const Duration(seconds: 35), this.probe});
+  final Duration deadline;
+  final Future<void> Function()? probe;
+  String? _reason;
+  final _pending = <Completer<String>>{};
+
+  void stop(String reason) {
+    if (_reason != null) return;
+    _reason = reason;
+    for (final waiter in _pending) {
+      waiter.complete(reason);
+    }
+  }
+
+  Future<T> watch<T>(
+    String operation,
+    Future<T> reply, {
+    Duration? limit,
+  }) async {
+    if (_reason != null) throw StateError('$operation: $_reason');
+    final stopped = Completer<String>();
+    _pending.add(stopped);
+    // A desktop integration build can legitimately take several minutes.
+    // Keep checking the original app even if the server is busy building.
+    Timer? heartbeat;
+    if (limit != null && probe != null) {
+      heartbeat = Timer.periodic(deadline, (timer) async {
+        try {
+          await probe!();
+        } catch (e) {
+          if (timer.isActive) stop('Fixture VM did not answer: $e');
+        }
+      });
+    }
+    final T result;
+    try {
+      result =
+          await Future.any([
+            reply,
+            stopped.future.then<T>(
+              (why) => throw StateError('$operation: $why'),
+            ),
+          ]).timeout(
+            limit ?? deadline,
+            onTimeout: () => throw TimeoutException(
+              'No reply to $operation. Stopping the fixture run.',
+              limit ?? deadline,
+            ),
+          );
+    } finally {
+      heartbeat?.cancel();
+      _pending.remove(stopped);
+    }
+    if (result case {'result': {'isError': true, 'content': List content}}) {
+      for (final item in content) {
+        if (item case {'text': String message}) {
+          if (message.contains('is frozen: adb lists it') ||
+              message.startsWith('[connectionLost]') ||
+              message.contains('No running Flutter app found') ||
+              message.contains('No active Flutter app connection') ||
+              message.contains('VM Service connection lost') ||
+              message.startsWith('[timeout] VM Service timed out') ||
+              isNoAnswer(message)) {
+            throw StateError('$operation: $message');
+          }
+        }
+      }
+    }
+    return result;
+  }
+}
+
 /// Minimal line-delimited JSON-RPC client for the MCP stdio transport.
 class _Mcp {
   /// [onRequest] answers requests the server sends (e.g. `roots/list`).
-  _Mcp(this._p, {Map<String, dynamic>? Function(String method)? onRequest}) {
+  _Mcp(
+    this._p, {
+    this.guard,
+    Map<String, dynamic>? Function(String method)? onRequest,
+  }) {
     _p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
       line,
     ) {
@@ -2906,6 +3006,7 @@ class _Mcp {
     });
   }
 
+  FixtureGuard? guard;
   final Process _p;
   final _pending = <int, Completer<Map<String, dynamic>>>{};
   var _id = 0;
@@ -2924,11 +3025,14 @@ class _Mcp {
         'params': params,
       }),
     );
-    // generate_test builds and runs an integration test: minutes.
-    return c.future.timeout(
-      const Duration(minutes: 10),
-      onTimeout: () => {'error': 'timeout'},
-    );
+    final operation = params['name'] as String? ?? method;
+    // Only generating and running the integration test needs minutes.
+    final limit =
+        operation == 'generate_test' && params['arguments']?['name'] != null
+        ? const Duration(minutes: 10)
+        : null;
+    return guard?.watch(operation, c.future, limit: limit) ??
+        c.future.timeout(const Duration(seconds: 40));
   }
 
   void notify(String method) =>

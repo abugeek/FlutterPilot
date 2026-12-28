@@ -4,6 +4,34 @@ import 'package:fp_sdk/fp_sdk.dart';
 
 void main() {
   group('UiHealthAuditor', () {
+    testWidgets(
+      'a summary skips detailed findings but keeps the health counts',
+      (tester) async {
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(
+              body: Text('A small label', style: TextStyle(fontSize: 8)),
+            ),
+          ),
+        );
+        final full = UiHealthAuditor.audit();
+        final summary = UiHealthAuditor.audit(summary: true);
+        expect(full['textSizes'], isNotEmpty);
+        expect(summary, isNot(contains('coveredControls')));
+        expect(summary, isNot(contains('textSizes')));
+        expect(
+          summary,
+          {...full}..removeWhere(
+            (key, _) => const {
+              'coveredControls',
+              'fixedText',
+              'textSizes',
+            }.contains(key),
+          ),
+        );
+      },
+    );
+
     testWidgets('a snapshot supplies both the tap-size and clipping checks', (
       tester,
     ) async {

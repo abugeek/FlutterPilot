@@ -43,7 +43,10 @@ class AppCrawler {
         'bounds': el['bounds'],
       });
     }
-    final health = UiHealthAuditor.audit(interactiveElements: interactive);
+    final health = UiHealthAuditor.audit(
+      summary: true,
+      interactiveElements: interactive,
+    );
     return {
       'currentRoute': NavigationTracker.currentRoute.isEmpty
           ? '/'
