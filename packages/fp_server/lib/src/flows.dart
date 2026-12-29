@@ -301,8 +301,9 @@ Future<bool> _runFlow(
   String reportName,
   void Function(String) emit,
   _GuardShell? warm,
-  FlowFailures batch,
-) async {
+  FlowFailures batch, {
+  void Function(String)? onUnmocked,
+}) async {
   final run = _FlowRun(build, snapshot, warm);
   if (chainStep(flow.steps.last)?.tool == 'assert_recovered') {
     return _replayProbe(run, flow, index, reportName, emit);
@@ -427,7 +428,12 @@ Future<bool> _runFlow(
   }
   try {
     final missed = await run.close(passed: failures.isEmpty);
-    if (missed != null) failures.add('Unmocked HTTP: $missed');
+    if (missed != null) {
+      onUnmocked?.call(missed);
+      failures.add(
+        onUnmocked == null ? 'Unmocked HTTP: $missed' : 'Unmocked HTTP',
+      );
+    }
   } catch (e) {
     failures.add('Cleanup: ${_brief(e)}');
   }

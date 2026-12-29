@@ -336,6 +336,44 @@ Future<void> main() async {
         flow.path,
       ], cwd: app);
       flow.deleteSync();
+
+      // A clean app with no authored flows should get a verified journey.
+      File('$app/lib/explore.dart').writeAsStringSync('''
+import 'package:flutter/material.dart';
+import 'package:fp_sdk/fp_sdk.dart';
+void main() {
+  FlutterPilot.initialize();
+  runApp(MaterialApp(home: Builder(builder: (c) =>
+    Scaffold(body: Center(child: TextButton(
+      onPressed: () => showDialog(context: c, builder: (_) =>
+        AlertDialog(title: Text('Delivery options'), content: Text('Count 42'))),
+      child: Text('Shipping'),
+    ))))));
+}
+''');
+      config.writeAsStringSync(
+        r'{"command":["flutter","run","-d","${device}","-t","lib/explore.dart"]}',
+      );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'explore',
+        '--save-flows',
+        '--seconds',
+        '45',
+        '--local',
+        repo,
+      ], cwd: app);
+      config.deleteSync();
+      final generated = File('$app/flutterpilot/flows/journey-shipping.json');
+      final saved = generated.readAsStringSync();
+      if (!saved.contains('Delivery options') ||
+          saved.contains('Count 42') ||
+          !saved.contains('assert_widget')) {
+        throw 'Unexpected generated journey: $saved';
+      }
+      generated.deleteSync();
+      print('✅ fp explore saved a verified journey without the volatile count');
     }
 
     print('▶ flutter run -d $device (first build can take a few minutes)');

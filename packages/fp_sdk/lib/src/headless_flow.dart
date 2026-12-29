@@ -18,6 +18,8 @@ void startHeadlessFlow(File file, void Function() start) {
   // A disposable shell has no observer for the tap ripple. Its ticker
   // and dismissal timer would make an idle app look busy after every tap.
   AiOverlayManager.enabled = false;
+  final template = seed.remove('exploreTemplate') == true;
+  final requests = <String>{};
   RestartStore.save(seed);
   guardFlowHttp(
     () {
@@ -27,8 +29,21 @@ void startHeadlessFlow(File file, void Function() start) {
         withClock(Clock.fixed(DateTime.parse(time)), start);
       }
     },
-    (uri) {
-      File('${file.path}.unmocked').writeAsStringSync(uri.host);
+    (method, uri) {
+      final marker = File('${file.path}.unmocked');
+      if (template) {
+        // A URL, including its host and path, can identify the user.
+        const verbs = {'GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PATCH'};
+        final verb = verbs.contains(method) ? method : 'OTHER';
+        if (requests.length < 16) {
+          requests.add(
+            '$verb ${uri.pathSegments.length.clamp(0, 99)}${uri.hasQuery ? "?" : ""}',
+          );
+        }
+        marker.writeAsStringSync(requests.join(','));
+      } else {
+        marker.writeAsStringSync(uri.host);
+      }
       throw const SocketException('Headless flow needs an HTTP mock');
     },
   );

@@ -8,6 +8,33 @@ import 'package:fp_sdk/src/network_simulation_io.dart';
 import 'package:fp_sdk/src/restart_store.dart';
 
 void main() {
+  test('exploration records shapes only and still rejects writes', () async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    addTearDown(RestartStore.debugReset);
+    final file = File('${dir.path}/flow.json')
+      ..writeAsStringSync('{"exploreTemplate":true}');
+    late HttpClient client;
+    startHeadlessFlow(file, () => client = HttpClient());
+    addTearDown(client.close);
+    final url = Uri.parse(
+      'https://user:pw@tenant.invalid/account/name?key=value',
+    );
+    await expectLater(client.postUrl(url), throwsA(isA<SocketException>()));
+    await expectLater(
+      client.openUrl('CUSTOM', url),
+      throwsA(isA<SocketException>()),
+    );
+    await expectLater(
+      client.get('private.invalid', 80, '/data'),
+      throwsA(isA<SocketException>()),
+    );
+    expect(
+      File('${file.path}.unmocked').readAsStringSync(),
+      'POST 2?,OTHER 2?,GET 1',
+    );
+  });
+
   test(
     'startup seeds one-shot mocks, scopes time and blocks unmatched HTTP',
     () async {

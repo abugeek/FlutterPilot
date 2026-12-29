@@ -102,6 +102,7 @@ Future<void> runFlutterPilotServer(List<String> args) async {
     )
     ..addFlag('flow-guard', hide: true, negatable: false)
     ..addOption('flow-workers', hide: true)
+    ..addFlag('explore-save-flows', hide: true, negatable: false)
     ..addOption('explore-seconds', hide: true)
     ..addOption('explore-seed', hide: true)
     ..addOption('explore-scenario', hide: true)
@@ -146,6 +147,7 @@ Future<void> runFlutterPilotServer(List<String> args) async {
             workers: int.parse(workers),
             seconds: int.parse(seconds),
             seed: int.parse(results['explore-seed'] as String),
+            saveFlows: results['explore-save-flows'] as bool,
             scenario: results['explore-scenario'] as String?,
           ),
         );

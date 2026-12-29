@@ -6,6 +6,7 @@ Future<int> runExplore(
   required int seconds,
   required int seed,
   String? scenario,
+  bool saveFlows = false,
 }) async {
   root = root.absolute;
   if (workers < 1 || workers > 3 || seconds < 1) {
@@ -39,6 +40,7 @@ Future<int> runExplore(
       workers,
       seed,
       seconds,
+      saveFlows,
     );
   } finally {
     await build.close();
@@ -64,9 +66,16 @@ class _Frontier {
     final elements = (screen['controls'] as List).cast<Map>();
     final fresh = states.add(explorationState(screen));
     final counts = <String, int>{};
+    final inputs = <_Step>[];
+    final buttons = <(_Step, String)>[];
     final actions = <(int, _Path, String?)>[];
     void offer(int priority, _Path steps, [String? id]) {
       final next = [...path, ...steps];
+      if (steps.length == 1 &&
+          steps.first['tool'] == 'set_app_settings' &&
+          path.any((s) => jsonEncode(s) == jsonEncode(steps.first))) {
+        return;
+      }
       if (next.length <= 7 && queued.add(jsonEncode(next))) {
         actions.add((priority, next, id));
       }
@@ -78,6 +87,21 @@ class _Frontier {
     final rotate = _step('set_app_settings', {'windowSize': '844x390'});
     final scrolled = path.isNotEmpty && path.last['tool'] == 'scroll_into_view';
     if (fresh) {
+      for (final g in (screen['gestures'] as List? ?? []).whereType<Map>()) {
+        final key = g['key'];
+        if (key is! String ||
+            !stableLabel(key) ||
+            !const {'left', 'right', 'up', 'down'}.contains(g['direction'])) {
+          continue;
+        }
+        offer(0, [
+          _step('gesture_widget', {
+            'key': key,
+            'gesture': 'swipe',
+            'direction': g['direction'],
+          }),
+        ]);
+      }
       offer(path.isEmpty || '${screen["shape"]}'.contains('Row@') ? 0 : 2, [
         scale,
       ]);
@@ -122,6 +146,7 @@ class _Frontier {
         final example = plausibleText(label);
         _Step edit(String value) =>
             _step('enter_text', {'key': selector, 'text': value});
+        inputs.add(edit(example));
         for (final value in [example, '🚀', 'مرحبا', 'x' * 1024, '']) {
           offer(fieldPriority(value, example, submit: false), [
             edit(value),
@@ -139,10 +164,15 @@ class _Frontier {
         continue;
       }
       final tap = _step('tap_widget', {'key': selector});
+      if (newControl && type.endsWith('Button') && type != 'IconButton') {
+        buttons.add((tap, id));
+      }
       offer(
         !newControl
             ? 3
-            : c['navigation'] == true || type.endsWith('Button')
+            : c['navigation'] == true ||
+                  type.endsWith('Button') ||
+                  c['state'] != null
             ? 0
             : 1,
         [tap],
@@ -155,6 +185,13 @@ class _Frontier {
             tap,
           ], id);
         }
+      }
+    }
+    // Submit realistic combinations as well as single-field boundary
+    // probes. A validator can keep a button disabled until all are filled.
+    if (inputs.isNotEmpty) {
+      for (final (tap, id) in buttons) {
+        offer(0, [...inputs, tap], id);
       }
     }
     actions.shuffle(random);
@@ -196,23 +233,32 @@ Future<int> _search(
   int workers,
   int seed,
   int seconds,
+  bool saveFlows,
 ) async {
   final timer = Stopwatch()..start();
   Duration left() => Duration(seconds: seconds) - timer.elapsed;
   bool available() => !build.cancelled && left().inMilliseconds > 400;
   final frontier = _Frontier(seed);
+  final journeys = saveFlows ? _Journeys() : null;
+  final shapes = <String>{};
+  final probeSeed = {...init, 'exploreTemplate': true};
   final explored = <String, Set<String>>{};
   final attempted = <String>{};
   final found = <_Confirmed>[];
   String? firstIncomplete;
   var blocked = 0, failed = 0, runs = 0;
   final attempts = <String>[];
+  void onUnmocked(String marker) {
+    shapes.addAll(requestShapes(marker));
+    blocked++;
+  }
+
   Future<_Observation> run(_Path path, {bool capture = false}) async {
     final number = ++runs;
     final watch = Stopwatch()..start();
     final r = await _Probe(
       _FlowRun(build, snapshot),
-      init,
+      probeSeed,
       path,
       capture: capture,
     ).run(left());
@@ -220,7 +266,7 @@ Future<int> _search(
       '#$number ${watch.elapsedMilliseconds}ms ${_describe(path)} '
       '${r.unmocked ? "blocked" : r.error ?? r.issues.keys.join(", ")}',
     );
-    if (r.unmocked) blocked++;
+    if (r.marker case final marker?) onUnmocked(marker);
     if (r.error != null || r.unmocked) {
       r.issues.clear();
       if (r.error != null &&
@@ -235,12 +281,12 @@ Future<int> _search(
 
   final checks = Queue<(String, _Path)>();
   Future<void> confirm(String id, _Path path) async {
-    // Increasing cardinality gives a shortest reproducing subsequence.
-    // Prefixes and some shorter alternatives already ran on fresh shells.
-    for (final subset in shorterPaths(path)) {
+    // Exhaustive for short cases. A seven-step path has 127 proper
+    // subsequences: on longer paths try dropping one step at a time.
+    for (final subset in reductionCandidates(path)) {
       if (!available()) return;
       final key = jsonEncode(subset);
-      final issues = explored[key] ?? (await run(subset)).issues.keys.toSet();
+      final issues = explored[key] ??= (await run(subset)).issues.keys.toSet();
       if (issues.contains(id)) {
         path = subset;
         break;
@@ -261,6 +307,7 @@ Future<int> _search(
     final r = await run(path);
     explored[jsonEncode(path)] = r.issues.keys.toSet();
     if (r.error != null || r.unmocked) return;
+    journeys?.consider(path, r);
     if (control != null) frontier.tried.add(control);
     if (r.screen case final screen?) frontier.expand(screen, path);
     for (final id in r.issues.keys) {
@@ -274,6 +321,27 @@ Future<int> _search(
     if (checks.isNotEmpty) {
       final (id, path) = checks.removeFirst();
       return () => confirm(id, path);
+    }
+    // Share both worker slots and the deadline with failure discovery.
+    if (journeys != null &&
+        left().inSeconds >= 4 &&
+        (frontier.queues.first.isEmpty || left().inSeconds <= seconds ~/ 3)) {
+      final steps = journeys.take();
+      if (steps != null) {
+        return () async {
+          final file = await _verifyJourney(
+            build,
+            snapshot,
+            steps,
+            scenario,
+            left,
+            attempts.add,
+            () => ++journeys.replayCount,
+            onUnmocked,
+          );
+          if (file != null) journeys.saved.add(file);
+        };
+      }
     }
     if (frontier.pending == 0) return null;
     final (path, control) = frontier.take();
@@ -309,6 +377,21 @@ Future<int> _search(
   if (firstIncomplete != null) {
     summary.writeln('First incomplete: $firstIncomplete');
   }
+  if (blocked > 0) _mockTemplate(report, shapes, summary);
+  if (journeys != null) {
+    summary.writeln(
+      'Verified ${journeys.saved.length} of ${journeys.attempted.length} attempted journeys '
+      '(3 fresh passes required, ${journeys.replayCount} validation runs).',
+    );
+    for (final file in journeys.saved) {
+      summary.writeln('   fp flows $file');
+    }
+    if (journeys.saved.isEmpty) {
+      summary.writeln(
+        'No verified journeys. Check mocks, visible stable content, budget and fp_sdk version.',
+      );
+    }
+  }
   for (final (i, f) in found.indexed) {
     final flow = {
       'scenario': ?scenario,
@@ -322,19 +405,11 @@ Future<int> _search(
       ..writeAsBytesSync(base64Decode(f.png));
     final name =
         'explore-${f.issue.kind.name}-${f.issue.location.replaceAll(RegExp(r"[^a-zA-Z0-9]"), "-")}';
-    final dir = Directory('${root.path}/flutterpilot/flows');
-    final json = const JsonEncoder.withIndent('  ').convert(flow);
-    var file = File('${dir.path}/$name.json');
-    for (var n = 2; file.existsSync() && file.readAsStringSync() != json; n++) {
-      file = File('${dir.path}/$name-$n.json');
-    }
-    if (!file.existsSync()) {
-      newProjectFile(
-        root.path,
-        file.path,
-      ).createSync(exclusive: true, recursive: true);
-      file.writeAsStringSync(json);
-    }
+    final file = _writeCase(
+      root,
+      name,
+      const JsonEncoder.withIndent('  ').convert(flow),
+    );
     summary
       ..writeln('${i + 1}. ${f.issue} (${f.ms}ms)')
       ..writeln('   ${_describe(f.steps)}')
@@ -354,6 +429,7 @@ Future<int> _search(
   if (found.isNotEmpty) return 1;
   return build.cancelled ||
           frontier.states.isEmpty ||
+          journeys?.saved.isEmpty == true ||
           failed > 0 ||
           blocked > 0 ||
           attempted.isNotEmpty

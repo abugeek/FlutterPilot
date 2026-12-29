@@ -64,3 +64,49 @@ Future<void> drainSearch(
     await Future.any(active);
   }
 }
+
+/// Only short labels. Even three runs in quick succession can agree on a
+/// date, count, generated identifier, relative time or transient status.
+bool stableLabel(String text) =>
+    text.length >= 3 &&
+    text.length <= 72 &&
+    text.trim() == text &&
+    RegExp(r"^[\p{L}][\p{L}\p{M} &'_-]*$", unicode: true).hasMatch(text) &&
+    !RegExp(
+      r'\b(today|tomorrow|yesterday|ago|now|just|loading|saving|please wait|'
+      r'monday|tuesday|wednesday|thursday|friday|saturday|sunday|'
+      r'id|uuid|bearer|password|otp|secret|token|email|phone|error|failed|retry)\b',
+      caseSensitive: false,
+    ).hasMatch(text) &&
+    !Redaction.isSecret(text) &&
+    Redaction.text(text) == text;
+
+/// Prefer a heading and up to two pieces of supporting copy. Buttons alone don't
+/// tell us that the correct destination opened.
+List<String> journeyContent(Set<String> old, Map after) {
+  if (after['loading'] == true) return [];
+  final labels = (after['labels'] as List? ?? []).whereType<String>();
+  return labels
+      .where((s) => !old.contains(s) && stableLabel(s))
+      .toSet()
+      .take(3)
+      .toList();
+}
+
+Iterable<List<T>> reductionCandidates<T>(List<T> path) sync* {
+  if (path.length <= 3) {
+    yield* shorterPaths(path);
+    return;
+  }
+  for (var i = 0; i < path.length; i++) {
+    yield List.of(path)..removeAt(i);
+  }
+}
+
+/// Flutter appends the tab position to some semantics labels. Replay the
+/// visible label alone so inserting another tab needn't break the flow.
+String? journeyKey(Object? selector) {
+  if (selector is! String) return null;
+  final key = selector.replaceFirst(RegExp(r' Tab \d+ of \d+$'), '');
+  return stableLabel(key) ? key : null;
+}

@@ -12,7 +12,7 @@ Start with `get_app_summary` to see the running app and its capabilities.
 ## When to Use
 - Tap or type by label or key.
 - `fp check` replays saved flows after edits. Use `fp check --install` for a Stop hook. See `docs/flows.md`.
-- `fp explore [--scenario NAME]` searches trusted test apps for failures and saves flows. Only SDK HTTP is guarded.
+- `fp explore [--scenario NAME]` finds failures in trusted test apps. `--save-flows` keeps journeys after 3 fresh passes. Only SDK HTTP is guarded.
 - `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
