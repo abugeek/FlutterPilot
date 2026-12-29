@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 import time
 
-from fixtures import CONTROLS, HN, ROOT, TASKS, seed
+from fixtures import APPS, CONTROLS, HN, ROOT, SUITES, seed
+from hard import mutations
 from judge import TEST, install, verdicts
 
 
@@ -22,7 +23,9 @@ def mutate(app, task, variant):
         assert old in text, (task, old)
         file.write_text(text.replace(old, new))
 
-    if task == 'author':
+    if task in APPS:
+        mutations.mutate(task, variant, edit)
+    elif task == 'author':
         title = "(i.title ?? '').toLowerCase().contains(query)"
         author = "(i.by ?? '').toLowerCase().contains(query)"
         edit(title, title + ' || ' + author if a else
@@ -93,13 +96,15 @@ def prove(folder, hn, tasks):
     def run(cmd, label):
         start = time.monotonic()
         load = os.getloadavg()
-        res = subprocess.run(cmd, cwd=folder, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        output = folder / (label + '.log')
+        with output.open('w') as log:
+            res = subprocess.run(cmd, cwd=folder, stdout=log, stderr=subprocess.STDOUT)
+        res.stdout = output.read_text()
         print(label, round(time.monotonic()-start, 2), load, os.getloadavg(), flush=True)
-        (folder / (label + '.log')).write_text(res.stdout)
         return res
 
     # Reader dependencies are a superset of the plain Flutter app's.
-    seed(folder, 'rank', hn)
+    seed(folder, 'rank' if HN.intersection(tasks) else 'floor', hn)
     run(['flutter', 'pub', 'get', '--offline'], 'resolve').check_returncode()
     cases = {}
     for task in tasks:
@@ -108,7 +113,7 @@ def prove(folder, hn, tasks):
             app = folder / name
             seed(app, task, hn)
             mutate(app, task, variant)
-            if task not in HN:
+            if task not in HN and task not in APPS:
                 file = app / 'lib/main.dart'
                 file.write_text(file.read_text().replace('counter.txt', name + '.txt')
                                 .replace('order.json', name + '.json'))
@@ -123,7 +128,15 @@ def prove(folder, hn, tasks):
                 tests.append(install(app, task, name + '_guard', guard=True))
             tests.append(install(app, task, name, phase=phase))
         if tests:
-            result = run(TEST + list(map(str, tests)), f'phase{phase}')
+            targets = tests
+            if set(tasks) <= APPS.keys():
+                # These fixtures have no disk state. Share one test shell across cases.
+                driver = folder / 'proof_test.dart'
+                imports = ''.join(f"import '{p.relative_to(folder)}' as t{i};\n" for i, p in enumerate(tests))
+                calls = ''.join(f't{i}.main();\n' for i in range(len(tests)))
+                driver.write_text(imports + 'void main() {\n' + calls + '}\n')
+                targets = [driver]
+            result = run(TEST + list(map(str, targets)), f'phase{phase}')
             batch = verdicts(result.stdout)
             for path in tests:
                 key = path.name[:-10]
@@ -131,7 +144,9 @@ def prove(folder, hn, tasks):
     ok = True
     for name, (task, variant, _) in cases.items():
         expected = variant in ('a', 'b') or (variant == 'start' and task in CONTROLS)
-        good = passed[name] is expected and passed[name + '_guard'] is True
+        regression = variant == 'wrong' and task in mutations.REGRESSIONS
+        broken = regression or (variant == 'wrong' and task == 'invoice')
+        good = passed[name] is (expected or regression) and passed[name + '_guard'] is (not broken)
         print(name, passed[name], passed[name + '_guard'], 'ok' if good else 'UNEXPECTED')
         ok &= good
     return ok
@@ -140,10 +155,14 @@ def prove(folder, hn, tasks):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--hn', type=Path, default=ROOT.parent / 'hn_reader')
-    parser.add_argument('--tasks', default=','.join(TASKS))
+    parser.add_argument('--suite', choices=SUITES, default='small')
+    parser.add_argument('--tasks', default='all')
     args = parser.parse_args()
+    tasks = list(SUITES[args.suite]) if args.tasks == 'all' else args.tasks.split(',')
+    if not set(tasks) <= SUITES[args.suite].keys():
+        parser.error('Unknown task in this suite')
     folder = Path(tempfile.mkdtemp()).resolve()
     print(folder, flush=True)
-    if not prove(folder, args.hn.resolve(), args.tasks.split(',')):
+    if not prove(folder, args.hn.resolve(), tasks):
         raise SystemExit(1)
     shutil.rmtree(folder)

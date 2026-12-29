@@ -7,7 +7,7 @@ skills, hooks or apps. Keep the judge sources outside the agent's workspace.
 Workspace-write restricts writes. It does not hide files from a hostile reader.
 
 1. Copy `config.json` outside the repo. Set absolute paths to both checkouts
-   and the sibling `hn_reader` sample, including its path dependencies. Relative
+   and, for the small suite, the sibling `hn_reader` sample. Relative
    paths resolve from the config file. Pin the same model and effort in both
    argument arrays if needed. Placeholders expand to argv without a shell.
 2. Run the controls below. `prove.py` checks the start, two solutions, one
@@ -20,16 +20,61 @@ Workspace-write restricts writes. It does not hide files from a hostile reader.
 python3 self_test.py
 python3 prove.py
 python3 self_test.py --flutter
+python3 prove.py --suite hard
+python3 self_test.py --flows
+python3 run.py --config /path/to/config.json --suite hard --arms none,new,flows --repeat 3 --jobs 1
 python3 run.py --config /path/to/config.json --arms old,new --tasks all --repeat 3 --jobs 1
 ```
 
 Add `none` to the arm list for a baseline without SDK, plugins, guide,
 FlutterPilot MCP or Stop check. All arms have the code-only Dart MCP.
-Use comma-separated task IDs from `tasks.json` for subsets. Trial order
+Use comma-separated task IDs from `tasks.json` (default `--suite small`)
+or `hard/tasks.json` (`--suite hard`) for subsets. Trial order
 rotates by task and repeat. Use one job for timing and up to three for
 throughput. Reuse the same command and output directory to resume or
 increase repeats. Change `--out` for changed inputs. Keep raw logs, final
-messages and local paths in the ignored `benchmark-results/agent` private.
+messages and local paths private. The default output under
+`benchmark-results/` is `agent` for small and `agent-hard` for hard.
+
+## Hard suite
+
+The two offline Flutter apps use only Flutter and flutter_test before
+instrumentation. Each `// file` marker starts a Dart library under `lib/`.
+The judge and proof variants stay outside the trial. Every arm gets the
+same verification and reporting instructions. Instrumented arms also get
+their own checkout's skill.
+
+| App | Requests | Bug start | Already correct |
+| --- | --- | --- | --- |
+| Harbour Film Weekend | az, doors, guest, move | double | stars |
+| Benchworks | lookup, amend, stock, labour | invoice | retryjob |
+
+The judges use the app's public UI. They exercise repeated shows, seat
+inventory, a 320-pixel layout at 1.7×, out-of-order searches, receipt edits,
+refreshes, draft isolation and billing. The proof prints the goal result
+followed by the guard result. A wrong edit can pass the goal and fail the
+guard. The proof batches the in-memory apps in one test shell. Each trial
+still runs goal and guard independently on a disposable copy.
+
+## Saved journeys
+
+Add `flows` to either suite. Set `arms.flows` to its checkout, or leave it
+unset to use `arms.new`. Before any agents run, the staged CLI runs
+`fp explore --save-flows` with that stage's server on a fresh copy of each
+selected starting build, one at a time. Each bug start (including small's
+`sort`) gets its own baseline. No edits, filtering by content or selection
+of successful subsets. Only `journey-*.json` files enter a fresh trial,
+before the check stamp. The usual finish check and resume policy apply.
+
+Generation time, load, exit status and journey count appear under
+`flows.generation` in `summary.json`, outside agent time. Raw files, output
+and fingerprints live under `journeys/<checkout digest>/<fixture>/` in the
+run directory. Repeats and resumed runs reuse the same files. Exit 1 or 2
+can still produce journeys. A changed cache or no journeys stops setup.
+Inspect the generation logs before interpreting a partial exploration.
+`self_test.py --flows` uses real generation on all four hard starts. The
+fake agent temporarily replaces the app with a maintenance page, then
+restores it on hook feedback. The second run checks cache reuse.
 
 ## What runs
 

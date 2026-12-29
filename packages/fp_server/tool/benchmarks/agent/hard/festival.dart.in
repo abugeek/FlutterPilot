@@ -1,0 +1,1210 @@
+// file main
+import 'package:flutter/material.dart';
+
+import 'box_office.dart';
+import 'desk.dart';
+import 'home.dart';
+import 'routes.dart';
+
+void main() {
+  runApp(const Festival());
+}
+
+class Festival extends StatefulWidget {
+  const Festival({super.key});
+  @override
+  State<Festival> createState() => _FestivalState();
+}
+
+class _FestivalState extends State<Festival> {
+  final desk = Desk(BoxOffice());
+
+  @override
+  void initState() {
+    super.initState();
+    desk.load();
+  }
+
+  @override
+  void dispose() {
+    desk.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FestivalScope(
+      notifier: desk,
+      child: MaterialApp(
+        title: 'Harbour Film Weekend',
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepOrange),
+          inputDecorationTheme: const InputDecorationTheme(
+            border: OutlineInputBorder(),
+          ),
+        ),
+        home: const Home(),
+        onGenerateRoute: festivalRoute,
+      ),
+    );
+  }
+}
+// file models
+class Film {
+  final String slug;
+  final String title;
+  final String director;
+  final int minutes;
+  final String language;
+  final String synopsis;
+
+  const Film(
+    this.slug,
+    this.title,
+    this.director,
+    this.minutes,
+    this.language,
+    this.synopsis,
+  );
+}
+
+class Venue {
+  final String name;
+  final String address;
+  final String access;
+  final String travel;
+
+  const Venue(this.name, this.address, this.access, this.travel);
+}
+
+class Show {
+  final String id;
+  final Film film;
+  final Venue venue;
+  final int day;
+  final int start;
+  final int capacity;
+  final bool discussion;
+
+  const Show(
+    this.id,
+    this.film,
+    this.venue,
+    this.day,
+    this.start,
+    this.capacity, {
+    this.discussion = false,
+  });
+
+  int get end => start + film.minutes + (discussion ? 20 : 0);
+
+  bool clashes(Show other) =>
+      day == other.day && start < other.end && other.start < end;
+}
+
+class Pass {
+  final String code;
+  final Show show;
+  final String holder;
+  final int seats;
+
+  const Pass(this.code, this.show, this.holder, this.seats);
+
+  Pass rename(String name) => Pass(code, show, name, seats);
+}
+// file schedule
+import 'models.dart';
+
+const loft = Venue(
+  'Loft',
+  '4 Bridge Lane',
+  'Lift at the blue door. Two wheelchair places in the front row.',
+  'Tram 2 to Old Port. Follow the signs across the footbridge.',
+);
+const quay = Venue(
+  'Quay Cinema',
+  '17 Fish Market',
+  'Step-free from the market entrance. Hearing loop in rows B–F.',
+  'Bus 16 to Pier Street. The last bus leaves at 23:30.',
+);
+const hall = Venue(
+  'Mariners Hall',
+  '9 Bay Walk',
+  'Ramp along the east wall. Accessible toilets by the box office.',
+  'A ten minute walk from Central Station along the water.',
+);
+const venues = [loft, quay, hall];
+const days = ['Friday', 'Saturday'];
+
+const moss = Film(
+  'moss',
+  'Moss',
+  'M. Vale',
+  74,
+  'English',
+  'Two sisters return to the island where their grandmother kept a lighthouse.',
+);
+const drift = Film(
+  'drift',
+  'Drift',
+  'P. Reed',
+  95,
+  'French',
+  'A salvage diver finds a camera on the riverbed and tries to return its last roll of film.',
+);
+const aurora = Film(
+  'aurora',
+  'Aurora',
+  'N. Fox',
+  111,
+  'Icelandic',
+  'Five friends wait out a storm on an abandoned research station.',
+);
+const shift = Film(
+  'shift',
+  'Night Shift',
+  'J. River',
+  88,
+  'Spanish',
+  'A night on the loading docks through the eyes of a first-time forklift driver.',
+);
+const birds = Film(
+  'birds',
+  'Bird Count',
+  'T. Dale',
+  63,
+  'English',
+  'Each autumn the marsh changes hands as a million visitors pass through.',
+);
+const screenings = [
+  Show('F01', moss, loft, 0, 9 * 60 + 5, 4),
+  Show('F02', drift, quay, 0, 11 * 60 + 55, 3, discussion: true),
+  Show('F03', moss, hall, 0, 14 * 60 + 20, 1),
+  Show('F04', aurora, loft, 0, 18 * 60, 2),
+  Show('F05', birds, quay, 0, 18 * 60 + 15, 0),
+  Show('S01', shift, hall, 1, 5, 3),
+  Show('S02', drift, loft, 1, 12 * 60 + 10, 2),
+  Show('S03', birds, quay, 1, 12 * 60 + 30, 2),
+  Show('S04', aurora, quay, 1, 19 * 60 + 45, 6, discussion: true),
+];
+// file format
+import 'models.dart';
+import 'schedule.dart';
+
+String digits(int value) => value.toString().padLeft(2, '0');
+String clock(int minutes) =>
+    '${digits(minutes ~/ 60 % 24)}:${digits(minutes % 60)}';
+
+String slot(Show show) => '${days[show.day]} · ${clock(show.start)}';
+String places(int n) => n == 1 ? '1 seat' : '$n seats';
+String availability(int remaining) =>
+    remaining == 0 ? 'Sold out' : '${places(remaining)} left';
+
+String duration(Film film) {
+  final hours = film.minutes ~/ 60;
+  final rest = film.minutes % 60;
+  return [if (hours > 0) '${hours}h', if (rest > 0) '${rest}m'].join(' ');
+}
+// file box_office
+import 'models.dart';
+import 'schedule.dart';
+
+class BookingError implements Exception {
+  final String message;
+  const BookingError(this.message);
+}
+
+class BoxOffice {
+  final _issued = <Pass>[];
+  int _next = 100;
+  bool _busy = true;
+
+  Future<List<Show>> programme() async {
+    await Future<void>.delayed(const Duration(milliseconds: 240));
+    return List.of(screenings);
+  }
+
+  Future<Pass> reserve(Show show, String name, int seats) async {
+    await Future<void>.delayed(const Duration(milliseconds: 380));
+    if (show.id == 'F04' && _busy) {
+      _busy = false;
+      throw const BookingError('Box office busy. Please try again.');
+    }
+    final taken = _issued
+        .where((p) => p.show.id == show.id)
+        .fold<int>(0, (sum, p) => sum + p.seats);
+    if (seats < 1 || taken + seats > show.capacity) {
+      throw const BookingError('Not enough seats. Choose another screening.');
+    }
+    final pass = Pass('HW-${_next++}', show, name, seats);
+    _issued.add(pass);
+    return pass;
+  }
+
+  Future<void> release(Pass pass) async {
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    _issued.removeWhere((p) => p.code == pass.code);
+  }
+}
+// file desk
+import 'package:flutter/material.dart';
+
+import 'box_office.dart';
+import 'models.dart';
+
+class FestivalScope extends InheritedNotifier<Desk> {
+  const FestivalScope({
+    super.key,
+    required super.notifier,
+    required super.child,
+  });
+
+  static Desk watch(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FestivalScope>()!.notifier!;
+}
+
+class Desk extends ChangeNotifier {
+  Desk(this.office);
+
+  final BoxOffice office;
+  List<Show> shows = [];
+  final stars = <String>{};
+  final passes = <Pass>[];
+  bool loading = true;
+  bool _closed = false;
+
+  Future<void> load() async {
+    shows = await office.programme();
+    loading = false;
+    if (!_closed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+
+  Iterable<Show> onDay(int day) => shows.where((s) => s.day == day);
+
+  Pass? booking(Show show) =>
+      passes.where((p) => p.show.id == show.id).firstOrNull;
+
+  Pass? conflict(Show show) => passes
+      .where((p) => p.show.id != show.id && p.show.clashes(show))
+      .firstOrNull;
+
+  int remaining(Show show) => show.capacity - (booking(show)?.seats ?? 0);
+
+  void toggle(Show show) {
+    if (!stars.add(show.id)) stars.remove(show.id);
+    notifyListeners();
+  }
+
+  Future<void> book(Show show, String name, int count) async {
+    final pass = await office.reserve(show, name.trim(), count);
+    passes.add(pass);
+    notifyListeners();
+  }
+
+  void rename(Pass pass, String name) {
+    final index = passes.indexOf(pass);
+    passes[index] = pass.rename(name.trim());
+    notifyListeners();
+  }
+
+  Future<void> cancel(Pass pass) async {
+    await office.release(pass);
+    passes.removeWhere((entry) => entry.code == pass.code);
+    notifyListeners();
+  }
+}
+// file routes
+import 'package:flutter/material.dart';
+
+import 'booking.dart';
+import 'film.dart';
+import 'models.dart';
+import 'pass.dart';
+import 'venue.dart';
+
+Route<void>? festivalRoute(RouteSettings settings) {
+  final args = settings.arguments;
+  final page = switch (settings.name) {
+    '/film' => FilmPage(args as Show),
+    '/reserve' => BookingPage(args as Show),
+    '/pass' => PassPage(args as String),
+    '/venue' => VenuePage(args as Venue),
+    _ => null,
+  };
+  if (page == null) return null;
+  return MaterialPageRoute<void>(settings: settings, builder: (_) => page);
+}
+// file home
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'guide.dart';
+import 'planner.dart';
+import 'programme.dart';
+import 'stars.dart';
+import 'wallet.dart';
+import 'venue.dart';
+
+class Home extends StatefulWidget {
+  const Home({super.key});
+  @override
+  State<Home> createState() => _HomeState();
+}
+
+class _HomeState extends State<Home> {
+  int index = 0;
+  static const pages = [Programme(), Stars(), Wallet(), Venues()];
+  static const labels = ['Programme', 'Stars', 'Passes', 'Venues'];
+  static const icons = [
+    Icons.movie_outlined,
+    Icons.star_outline,
+    Icons.confirmation_number_outlined,
+    Icons.map_outlined,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Harbour Film Weekend'),
+        actions: [
+          IconButton(
+            tooltip: 'Film finder',
+            icon: const Icon(Icons.search),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const Guide()),
+            ),
+          ),
+          IconButton(
+            tooltip: 'My weekend',
+            icon: const Icon(Icons.date_range),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const Planner()),
+            ),
+          ),
+        ],
+      ),
+      body: desk.loading
+          ? const Center(child: CircularProgressIndicator())
+          : IndexedStack(index: index, children: pages),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: index,
+        onDestinationSelected: (value) => setState(() => index = value),
+        destinations: [
+          for (var i = 0; i < pages.length; i++)
+            NavigationDestination(icon: Icon(icons[i]), label: labels[i]),
+        ],
+      ),
+    );
+  }
+}
+// file programme
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'listing.dart';
+import 'schedule.dart';
+
+class Programme extends StatefulWidget {
+  const Programme({super.key});
+  @override
+  State<Programme> createState() => _ProgrammeState();
+}
+
+class _ProgrammeState extends State<Programme> {
+  int day = 0;
+  bool availableOnly = false;
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final items = desk
+        .onDay(day)
+        .where((s) => !availableOnly || desk.remaining(s) > 0);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (var i = 0; i < days.length; i++)
+                ChoiceChip(
+                  label: Text(days[i]),
+                  selected: day == i,
+                  onSelected: (_) => setState(() => day = i),
+                ),
+              FilterChip(
+                label: const Text('Seats left'),
+                selected: availableOnly,
+                onSelected: (value) => setState(() => availableOnly = value),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            key: PageStorageKey(day),
+            children: [
+              for (final show in items) Listing(show),
+              if (items.isEmpty) const Center(child: Text('No matching shows')),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+// file listing
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'format.dart';
+import 'models.dart';
+
+class Listing extends StatelessWidget {
+  final Show show;
+  final bool showDay;
+  const Listing(this.show, {super.key, this.showDay = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final booked = desk.booking(show);
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: InkWell(
+        onTap: () => Navigator.pushNamed(context, '/film', arguments: show),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      show.film.title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    Text(showDay ? slot(show) : clock(show.start)),
+                    Text(show.venue.name),
+                    Text(
+                      booked == null
+                          ? availability(desk.remaining(show))
+                          : 'Reserved · ${places(booked.seats)}',
+                    ),
+                  ],
+                ),
+              ),
+              StarButton(show),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class StarButton extends StatelessWidget {
+  final Show show;
+  const StarButton(this.show, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final starred = desk.stars.contains(show.id);
+    return IconButton(
+      tooltip:
+          '${starred ? 'Unstar' : 'Star'} ${show.film.title} ${clock(show.start)}',
+      onPressed: () => desk.toggle(show),
+      icon: Icon(starred ? Icons.star : Icons.star_border),
+      color: Theme.of(context).colorScheme.primary,
+    );
+  }
+}
+// file film
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'format.dart';
+import 'listing.dart';
+import 'models.dart';
+
+class FilmPage extends StatelessWidget {
+  final Show show;
+  const FilmPage(this.show, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final film = show.film;
+    final pass = desk.booking(show);
+    final conflict = desk.conflict(show);
+    final other = desk.shows.where((s) => s.film == film && s != show);
+
+    return Scaffold(
+      appBar: AppBar(title: Text(film.title), actions: [StarButton(show)]),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(slot(show), style: Theme.of(context).textTheme.headlineSmall),
+          Text('Ends ${clock(show.end)}'),
+          if (show.discussion) const Text('Includes a 20 minute Q&A'),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(show.venue.name),
+            subtitle: Text(show.venue.address),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () =>
+                Navigator.pushNamed(context, '/venue', arguments: show.venue),
+          ),
+          if (conflict != null)
+            Text('Overlaps your pass for ${conflict.show.film.title}'),
+          if (pass != null)
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pushNamed(context, '/pass', arguments: pass.code),
+              child: const Text('View pass'),
+            )
+          else ...[
+            Text(availability(desk.remaining(show))),
+            FilledButton(
+              onPressed: desk.remaining(show) == 0 || conflict != null
+                  ? null
+                  : () => Navigator.pushNamed(
+                      context,
+                      '/reserve',
+                      arguments: show,
+                    ),
+              child: const Text('Reserve'),
+            ),
+          ],
+          const Divider(height: 32),
+          Text('About the film', style: Theme.of(context).textTheme.titleLarge),
+          Text('${film.director} · ${film.language} · ${duration(film)}'),
+          const SizedBox(height: 12),
+          Text(film.synopsis),
+          if (other.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            Text('Also showing', style: Theme.of(context).textTheme.titleLarge),
+            for (final alt in other) Listing(alt, showDay: true),
+          ],
+        ],
+      ),
+    );
+  }
+}
+// file booking
+import 'package:flutter/material.dart';
+
+import 'box_office.dart';
+import 'desk.dart';
+import 'format.dart';
+import 'models.dart';
+import 'visitor.dart';
+
+class BookingPage extends StatefulWidget {
+  final Show show;
+  const BookingPage(this.show, {super.key});
+  @override
+  State<BookingPage> createState() => _BookingPageState();
+}
+
+class _BookingPageState extends State<BookingPage> {
+  final form = GlobalKey<FormState>();
+  final name = TextEditingController();
+  int count = 1;
+  bool saving = false;
+  String? error;
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit(Desk desk) async {
+    if (!form.currentState!.validate()) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      await desk.book(widget.show, name.text, count);
+      if (mounted) Navigator.pop(context);
+    } on BookingError catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final show = widget.show;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Reserve seats')),
+      body: Form(
+        key: form,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              show.film.title,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            Text('${slot(show)} · ${show.venue.name}'),
+            const SizedBox(height: 24),
+            VisitorField(name),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: 'Fewer seats',
+                  onPressed: count == 1 ? null : () => setState(() => count--),
+                  icon: const Icon(Icons.remove),
+                ),
+                Text(places(count)),
+                IconButton(
+                  tooltip: 'More seats',
+                  onPressed: count == desk.remaining(show)
+                      ? null
+                      : () => setState(() => count++),
+                  icon: const Icon(Icons.add),
+                ),
+              ],
+            ),
+            const Text(
+              'Collect your wristbands at the venue before the screening.',
+            ),
+            const SizedBox(height: 16),
+            if (error != null)
+              Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            if (saving) const LinearProgressIndicator(),
+            FilledButton(
+              onPressed: saving ? null : () => submit(desk),
+              child: const Text('Confirm'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+// file visitor
+import 'package:flutter/material.dart';
+
+class VisitorField extends StatelessWidget {
+  final TextEditingController controller;
+  const VisitorField(this.controller, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return TextFormField(
+      controller: controller,
+      textCapitalization: TextCapitalization.words,
+      decoration: const InputDecoration(labelText: 'Name on pass'),
+      validator: (value) {
+        final text = value?.trim() ?? '';
+        if (text.isEmpty) return 'Enter a name';
+        if (text.length > 40) return 'Use 40 characters or fewer';
+        return null;
+      },
+    );
+  }
+}
+
+class RenameDialog extends StatefulWidget {
+  final String initial;
+  const RenameDialog(this.initial, {super.key});
+  @override
+  State<RenameDialog> createState() => _RenameDialogState();
+}
+
+class _RenameDialogState extends State<RenameDialog> {
+  final form = GlobalKey<FormState>();
+  late final name = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Change name'),
+      content: Form(key: form, child: VisitorField(name)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (form.currentState!.validate())
+              Navigator.pop(context, name.text);
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+// file pass
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'format.dart';
+import 'models.dart';
+import 'visitor.dart';
+
+class PassPage extends StatefulWidget {
+  final String code;
+  const PassPage(this.code, {super.key});
+  @override
+  State<PassPage> createState() => _PassPageState();
+}
+
+class _PassPageState extends State<PassPage> {
+  bool busy = false;
+
+  Future<void> rename(Desk desk, Pass pass) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => RenameDialog(pass.holder),
+    );
+    if (name != null) desk.rename(pass, name);
+  }
+
+  Future<void> cancel(Desk desk, Pass pass) async {
+    setState(() => busy = true);
+    await desk.cancel(pass);
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final pass = desk.passes.where((p) => p.code == widget.code).firstOrNull;
+    if (pass == null) return const Scaffold();
+    final show = pass.show;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Admission')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    show.film.title,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  Text(slot(show)),
+                  Text(show.venue.name),
+                  const Divider(height: 32),
+                  Text(pass.holder),
+                  Text(places(pass.seats)),
+                  Text(
+                    pass.code,
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          OutlinedButton(
+            onPressed: busy ? null : () => rename(desk, pass),
+            child: const Text('Rename'),
+          ),
+          OutlinedButton(
+            onPressed: busy ? null : () => cancel(desk, pass),
+            child: const Text('Cancel booking'),
+          ),
+          if (busy) const LinearProgressIndicator(),
+        ],
+      ),
+    );
+  }
+}
+// file stars
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'listing.dart';
+
+class Stars extends StatelessWidget {
+  const Stars({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final selected = desk.shows.where((show) => desk.stars.contains(show.id));
+    if (selected.isEmpty) {
+      return const Center(child: Text('Star screenings to plan your weekend.'));
+    }
+    return ListView(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      children: [for (final show in selected) Listing(show, showDay: true)],
+    );
+  }
+}
+// file wallet
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'format.dart';
+import 'models.dart';
+import 'schedule.dart';
+
+class Wallet extends StatelessWidget {
+  const Wallet({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    if (desk.passes.isEmpty)
+      return const Center(child: Text('No reservations'));
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        for (var day = 0; day < days.length; day++)
+          if (desk.passes.any((p) => p.show.day == day)) ...[
+            Text(days[day], style: Theme.of(context).textTheme.titleLarge),
+            for (final show in desk.onDay(day))
+              if (desk.booking(show) case final pass?) PassTile(pass),
+          ],
+      ],
+    );
+  }
+}
+
+class PassTile extends StatelessWidget {
+  final Pass pass;
+  const PassTile(this.pass, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final show = pass.show;
+    return Card(
+      child: ListTile(
+        title: Text(show.film.title),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(slot(show)),
+            Text('${pass.holder} · ${places(pass.seats)}'),
+          ],
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () =>
+            Navigator.pushNamed(context, '/pass', arguments: pass.code),
+      ),
+    );
+  }
+}
+// file venue
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'format.dart';
+import 'models.dart';
+import 'schedule.dart';
+
+class Venues extends StatelessWidget {
+  const Venues({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        for (final venue in venues)
+          Card(
+            child: ListTile(
+              title: Text(venue.name),
+              subtitle: Text(venue.address),
+              trailing: const Icon(Icons.map),
+              onTap: () =>
+                  Navigator.pushNamed(context, '/venue', arguments: venue),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class VenuePage extends StatelessWidget {
+  final Venue venue;
+  const VenuePage(this.venue, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    return Scaffold(
+      appBar: AppBar(title: Text(venue.name)),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(venue.address, style: Theme.of(context).textTheme.titleMedium),
+          Text(venue.travel),
+          const SizedBox(height: 16),
+          Text('Access', style: Theme.of(context).textTheme.titleMedium),
+          Text(venue.access),
+          const Divider(height: 32),
+          Text('In time order', style: Theme.of(context).textTheme.titleLarge),
+          for (final show in desk.shows.where((s) => s.venue == venue))
+            ListTile(
+              title: Text(show.film.title),
+              subtitle: Text(slot(show)),
+              onTap: () =>
+                  Navigator.pushNamed(context, '/film', arguments: show),
+            ),
+        ],
+      ),
+    );
+  }
+}
+// file planner
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'format.dart';
+import 'models.dart';
+import 'schedule.dart';
+
+class Planner extends StatelessWidget {
+  const Planner({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final selected = desk.shows.where(
+      (s) => desk.stars.contains(s.id) || desk.booking(s) != null,
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text('My weekend')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(
+            'Stars and reservations',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const Text('Allow 15 minutes to change venues.'),
+          for (var d = 0; d < days.length; d++)
+            DayPlan(
+              day: days[d],
+              shows: selected.where((s) => s.day == d).toList(),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class DayPlan extends StatelessWidget {
+  final String day;
+  final List<Show> shows;
+  const DayPlan({super.key, required this.day, required this.shows});
+
+  @override
+  Widget build(BuildContext context) {
+    final minutes = shows.fold<int>(0, (sum, s) => sum + s.film.minutes);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 32),
+        Text(day, style: Theme.of(context).textTheme.headlineSmall),
+        if (shows.isEmpty)
+          const Text('No plans yet')
+        else ...[
+          Text('$minutes minutes of film'),
+          for (var i = 0; i < shows.length; i++) ...[
+            if (i > 0) Connection(shows[i - 1], shows[i]),
+            PlanStop(shows[i]),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+class Connection extends StatelessWidget {
+  final Show from;
+  final Show to;
+  const Connection(this.from, this.to, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final gap = to.start - from.end;
+    final travel = from.venue == to.venue ? 0 : 15;
+    final warning = gap < travel;
+    final colors = Theme.of(context).colorScheme;
+    final message = switch (gap) {
+      < 0 => 'Overlap: ${-gap} minutes',
+      _ when warning => 'Tight connection: $gap minutes to change venues',
+      _ => '$gap minutes between shows',
+    };
+    return Row(
+      children: [
+        Icon(
+          warning ? Icons.warning_amber : Icons.schedule,
+          color: warning ? colors.error : colors.secondary,
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Text(message)),
+      ],
+    );
+  }
+}
+
+class PlanStop extends StatelessWidget {
+  final Show show;
+  const PlanStop(this.show, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final pass = FestivalScope.watch(context).booking(show);
+    return Card(
+      child: ListTile(
+        title: Text(show.film.title),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${clock(show.start)}–${clock(show.end)}'),
+            Text(show.venue.name),
+            Text(pass == null ? 'Starred' : pass.code),
+          ],
+        ),
+        trailing: Icon(
+          pass == null ? Icons.star_outline : Icons.confirmation_number,
+        ),
+        onTap: () => Navigator.pushNamed(context, '/film', arguments: show),
+      ),
+    );
+  }
+}
+// file guide
+import 'package:flutter/material.dart';
+
+import 'desk.dart';
+import 'format.dart';
+import 'listing.dart';
+import 'models.dart';
+
+class Guide extends StatefulWidget {
+  const Guide({super.key});
+
+  @override
+  State<Guide> createState() => _GuideState();
+}
+
+class _GuideState extends State<Guide> {
+  String language = 'All';
+  bool discussions = false;
+  double minutes = 120;
+
+  bool matches(Show show) {
+    if (discussions && !show.discussion) return false;
+    if (language != 'All' && show.film.language != language) return false;
+    return show.film.minutes <= minutes;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desk = FestivalScope.watch(context);
+    final languages = {'All', ...desk.shows.map((s) => s.film.language)};
+    final matchesByFilm = <Film, List<Show>>{};
+    for (final show in desk.shows.where(matches)) {
+      matchesByFilm.putIfAbsent(show.film, () => []).add(show);
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Film finder'),
+        actions: [
+          TextButton(
+            onPressed: () => setState(() {
+              language = 'All';
+              discussions = false;
+              minutes = 120;
+            }),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text('Language', style: Theme.of(context).textTheme.titleMedium),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final item in languages)
+                ChoiceChip(
+                  label: Text(item),
+                  selected: item == language,
+                  onSelected: (_) => setState(() => language = item),
+                ),
+            ],
+          ),
+          SwitchListTile(
+            title: const Text('With director Q&A'),
+            value: discussions,
+            onChanged: (value) => setState(() => discussions = value),
+          ),
+          Text('Running time up to ${minutes.round()} minutes'),
+          Slider(
+            min: 60,
+            max: 120,
+            divisions: 12,
+            value: minutes,
+            label: '${minutes.round()}',
+            onChanged: (value) => setState(() => minutes = value),
+          ),
+          const Divider(),
+          if (matchesByFilm.isEmpty)
+            const Text('Try another language or a longer running time.'),
+          for (final entry in matchesByFilm.entries)
+            FilmGroup(entry.key, entry.value),
+        ],
+      ),
+    );
+  }
+}
+
+class FilmGroup extends StatelessWidget {
+  final Film film;
+  final List<Show> shows;
+  const FilmGroup(this.film, this.shows, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      title: Text(film.title),
+      subtitle: Text('${film.language} · ${duration(film)}'),
+      children: [
+        Padding(padding: const EdgeInsets.all(12), child: Text(film.synopsis)),
+        for (final show in shows) Listing(show, showDay: true),
+      ],
+    );
+  }
+}

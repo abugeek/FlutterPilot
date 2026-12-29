@@ -2,13 +2,21 @@
 import json
 import shutil
 
-from fixtures import HERE, HN
+from fixtures import APPS, HERE, HN
 
 
 def install(app, task, name, guard=False, phase=0):
-    source = (HERE / ('reader.dart.in' if task in HN else 'gear_test.dart.in')).read_text()
-    source = source.replace("String.fromEnvironment('CASE')", repr('guard' if guard else task))
-    source = source.replace("int.fromEnvironment('PHASE')", str(phase))
+    if task in APPS:
+        hard = HERE / 'hard'
+        steps = (hard / (APPS[task] + '_test.dart.in')).read_text()
+        source = (hard / 'test.dart.in').read_text().replace('    // scenarios', steps)
+        source = source.replace("bool.fromEnvironment('GUARD')", str(guard).lower())
+    else:
+        source = (HERE / ('reader.dart.in' if task in HN else 'gear_test.dart.in')).read_text()
+        source = source.replace("int.fromEnvironment('PHASE')", str(phase))
+        if guard:
+            task = 'guard'
+    source = source.replace("String.fromEnvironment('CASE')", repr(task))
     path = app / 'test' / (name + '_test.dart')
     path.parent.mkdir(exist_ok=True)
     path.write_text(source.replace("'VERDICT'", repr(name)))

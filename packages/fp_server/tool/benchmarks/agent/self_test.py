@@ -6,10 +6,10 @@ import sys
 import tempfile
 import time
 
-from fixtures import HERE, ROOT
+from fixtures import HERE, ROOT, SUITES, fixture, seed
 from metrics import declaration, events
 from process import Runner
-from run import interact, schedule
+from run import generate, interact, journeys, schedule, trial
 
 config = json.loads((HERE / 'config.json').read_text())
 for command in ['agent', 'resume']:
@@ -58,6 +58,79 @@ exit 2
     print('protocol, resume cap and timeout passed', flush=True)
 
 
+def baselines(root):
+    from unittest.mock import patch
+    assert {fixture(t) for t in SUITES['hard']} == {'festival', 'repairs', 'double', 'invoice'}
+    assert {fixture(t) for t in SUITES['small']} == {'reader', 'gear', 'sort'}
+    seed(root / 'plain', 'az', None)
+    seed(root / 'wired', 'az', None, ROOT)
+    neutral = (root / 'plain/AGENTS.md').read_text()
+    assert (root / 'wired/AGENTS.md').read_text().startswith(neutral)
+    folder = root / 'cache/festival'
+
+    def explore(args, app, name, **kwargs):
+        assert args == [str(root / 'fp'), 'explore', '--save-flows', '--server', str(root / 'fp_server')]
+        flows = app / 'flutterpilot/flows'
+        flows.mkdir(parents=True)
+        (flows / 'journey-a.json').write_bytes(b'{ }\n')
+        (flows / 'other.json').touch()
+        return 1, ''
+
+    with patch('run.prepare'), patch.object(Runner, '__call__', side_effect=explore) as run:
+        first = generate(folder, 'az', config, root)
+        assert generate(folder, 'stars', config, root)['files'] == first['files']
+        assert run.call_count == 1 and first['count'] == 1
+        assert (folder / 'journey-a.json').read_bytes() == b'{ }\n'
+        assert not (folder / 'other.json').exists()
+        def play(app, checkout, config, task, runner, row):
+            assert journeys(app / 'flutterpilot/flows') == first['files']
+            (app / 'flutterpilot/flows/journey-a.json').write_text('changed in trial')
+            row['final'] = 'STATUS DONE'
+
+        with patch('run.prepare', side_effect=lambda app, *args: seed(app, 'stars', None)), \
+                patch('run.interact', side_effect=play), patch('run.judge', return_value=(True, False)):
+            result = trial(config, root, root, 'stars', 'flows', 0, folder.parent)
+            assert result['solved'] and (root / 'stars-0-flows/result.json').exists()
+            assert journeys(folder) == first['files']
+        (folder / 'journey-a.json').write_text('{}')
+        try:
+            generate(folder, 'az', config, root)
+            raise AssertionError('accepted a modified baseline')
+        except RuntimeError:
+            pass
+    print('neutral instructions, baseline isolation and cache passed', flush=True)
+
+
+def flows(root):
+    path = root / 'flows.json'
+    for key in ['agent', 'resume']:
+        config[key].insert(2, '--exercise')
+    path.write_text(json.dumps(config))
+    out = root / 'flows'
+    command = [sys.executable, str(HERE / 'run.py'), '--config', str(path), '--out', str(out),
+               '--suite', 'hard', '--tasks', 'stars,retryjob,double,invoice', '--arms', 'flows,none']
+    for i in range(2):
+        Runner(root)(command, root, f'flows{i}', limit=3600)
+        files = sorted(out.glob('journeys/*/*/generation.json'))
+        assert len(files) == 4
+        stamps = [p.stat().st_mtime_ns for p in files]
+        if i:
+            assert stamps == first
+        first = stamps
+        for p in files:
+            data = json.loads(p.read_text())
+            assert data['count'] > 0 and data['files'] == journeys(p.parent)
+        rows = [json.loads(p.read_text()) for p in out.glob('*/result.json')]
+        assert len(rows) == 8
+        for row in rows:
+            assert row['solved'] == row['control'] and not row['broke']
+            if row['arm'] == 'flows':
+                assert row['journeys'] > 0 and row['resumes'] >= 1 and not row['changed']
+            if not i:
+                print(row['arm'], row['task'], row['resumes'], row['seconds'], row['load'], row['end_load'], flush=True)
+    print((out / 'summary.json').read_text())
+
+
 def dry(root):
     path = root / 'config.json'
     path.write_text(json.dumps(config))
@@ -89,6 +162,9 @@ if __name__ == '__main__':
     folder = Path(tempfile.mkdtemp()).resolve()
     print(folder, flush=True)
     protocol(folder)
+    baselines(folder)
     if '--flutter' in sys.argv:
         dry(folder)
+    if '--flows' in sys.argv:
+        flows(folder)
     shutil.rmtree(folder)

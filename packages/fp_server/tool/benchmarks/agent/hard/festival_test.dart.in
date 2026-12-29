@@ -1,0 +1,173 @@
+    void ordered(List<String> values) {
+      double last = -1;
+      for (final s in values) {
+        final y = t.getCenter(text(s).first).dy;
+        expect(y, greaterThan(last), reason: s);
+        last = y;
+      }
+    }
+
+    Future<void> reserve(String time, String name, [int count = 1]) async {
+      await tap(time);
+      await tap('Reserve');
+      if (name.isNotEmpty) await type(name);
+      for (var i = 1; i < count; i++) {
+        await tap('More seats');
+      }
+      await tap('Confirm');
+    }
+
+    Future<void> wallet() async {
+      for (var i = 0; i < 4 && find.text('Passes').evaluate().isEmpty; i++) {
+        await back();
+      }
+      await tap('Passes');
+    }
+
+    if (guard) {
+      // The venue timetable and personalised plan have always been chronological.
+      await tap('Venues');
+      await tap('Quay Cinema');
+      ordered(['11:55', '18:15', '12:30', '19:45']);
+      await back();
+      await tap('Programme');
+      await tap('Star Drift 11:55');
+      await tap('Star Moss 09:05');
+      await tap('My weekend');
+      ordered(['09:05', '11:55']);
+      await back();
+      await reserve('09:05', 'Ash', 2);
+      await tap('View pass');
+      see('Ash');
+      see('2 seats');
+      if (task == 'move') {
+        // The other room holds only one. A refused move must leave both seats intact.
+        if (text('Move').evaluate().isNotEmpty || find.byTooltip('Move').evaluate().isNotEmpty) {
+          await tap('Move');
+        }
+        await wallet();
+        see('09:05');
+        absent('14:20');
+        await tap('09:05');
+        see('2 seats');
+      }
+      await tap('Rename');
+      await type('Lark');
+      await tap('Save');
+      await wallet();
+      see('Lark');
+      await tap('09:05');
+      await tap('Cancel booking');
+      see('No reservations');
+      await tap('Programme');
+      await reserve('09:05', 'River', 4);
+      await tap('View pass');
+      see('4 seats');
+      return;
+    }
+
+    switch (task) {
+      case 'az':
+        ordered(['18:00', '18:15', '11:55', '09:05', '14:20']);
+        await tap('14:20');
+        see('Mariners Hall');
+        see('Friday');
+        await back();
+        await tap('Seats left');
+        absent('Bird Count');
+        ordered(['18:00', '11:55', '09:05', '14:20']);
+        await tap('Saturday');
+        ordered(['19:45', '12:30', '12:10', '00:05']);
+      case 'doors':
+        ordered(['08:45', '11:35', '14:00', '17:40', '17:55']);
+        await tap('Saturday');
+        t.view.physicalSize = const Size(320, 1120);
+        addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+        t.platformDispatcher.textScaleFactorTestValue = 1.7;
+        await settle();
+        for (final s in ['00:05', '23:45', 'Mariners Hall', '12:10', '11:50', 'Loft']) {
+          await reveal(text(s));
+          final paragraph = t.renderObject<RenderParagraph>(text(s).first);
+          expect(paragraph.didExceedMaxLines, isFalse);
+          final rect = t.getRect(text(s).first);
+          expect(rect.left, greaterThanOrEqualTo(0));
+          expect(rect.right, lessThanOrEqualTo(320));
+        }
+      case 'guest':
+        for (final name in ['', '   ']) {
+          await reserve(name.isEmpty ? '09:05' : '11:55', name);
+          await tap('View pass');
+          see('Guest');
+          await wallet();
+          see('Guest');
+          await tap('Programme');
+        }
+        await tap('Passes');
+        expect(text('Guest'), findsNWidgets(2));
+        await tap('11:55');
+        await tap('Rename');
+        await type('Reed');
+        await tap('Save');
+        see('Reed');
+        absent('Guest');
+      case 'move':
+        await reserve('11:55', 'Brook', 2);
+        await tap('View pass');
+        await tap('Move');
+        await wallet();
+        absent('11:55');
+        see('12:10');
+        await tap('12:10');
+        see('Drift');
+        see('2 seats');
+        see('Brook');
+        see('Loft');
+        await tap('Cancel booking');
+        see('No reservations');
+        await tap('Programme');
+        await reserve('11:55', 'Fox', 3);
+        await tap('View pass');
+        see('3 seats');
+        await wallet();
+        await tap('Programme');
+        await tap('Saturday');
+        await reserve('12:10', 'Pine', 2);
+        await tap('View pass');
+        see('Pine');
+      case 'double':
+        await reserve('11:55', 'Ash', 2);
+        await back();
+        await tap('Saturday');
+        await reserve('12:10', 'Bay', 2);
+        await wallet();
+        await tap('12:10');
+        await tap('Cancel booking');
+        absent('12:10');
+        see('11:55');
+        await tap('11:55');
+        see('Ash');
+        await wallet();
+        await tap('Programme');
+        await reserve('12:10', 'Sky', 2);
+        await wallet();
+        await tap('11:55');
+        await tap('Cancel booking');
+        absent('11:55');
+        see('Sky');
+      case 'stars':
+        await tap('Star Moss 09:05');
+        await tap('Star Drift 11:55');
+        await reserve('11:55', 'Robin');
+        await wallet();
+        await tap('11:55');
+        await tap('Cancel booking');
+        await tap('Stars');
+        see('09:05');
+        see('11:55');
+        absent('14:20');
+        await tap('Drift');
+        see('3 seats left');
+        expect(find.byTooltip('Unstar Drift 11:55'), findsOneWidget);
+      default:
+        fail(task);
+    }

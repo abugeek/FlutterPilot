@@ -12,7 +12,7 @@ import signal
 import tempfile
 import time
 
-from fixtures import CONTROLS, HERE, ROOT, TASKS, digest, seed
+from fixtures import CONTROLS, HERE, ROOT, SUITES, digest, fixture, seed
 from judge import judge
 from metrics import declaration, events, summary
 from process import Runner, cancel, stop_apps
@@ -61,6 +61,56 @@ def mcp(app, checkout):
     return options
 
 
+def prepare(app, task, config, checkout, run):
+    seed(app, task, config['hn'], checkout)
+    run(['flutter', 'pub', 'get', '--offline'], app, 'pub')
+    run(['dart', 'format', 'lib/main.dart'], app, 'format')
+
+
+def generate(folder, task, config, checkout):
+    # The output lock serializes generation. Publish metadata last so partial
+    # writes from an interrupted run are never used as a baseline.
+    folder.mkdir(parents=True, exist_ok=True)
+    meta = folder / 'generation.json'
+    if meta.exists():
+        data = json.loads(meta.read_text())
+        if data['files'] != journeys(folder):
+            raise RuntimeError(f'Changed journey cache in {folder}')
+        return data
+
+    run = Runner(folder)
+    with tempfile.TemporaryDirectory() as scratch:
+        app = Path(scratch).resolve() / 'app'
+        prepare(app, task, config, checkout, run)
+        load = os.getloadavg()
+        start = time.monotonic()
+        try:
+            code, _ = run([str(checkout / 'fp'), 'explore', '--save-flows',
+                           '--server', str(checkout / 'fp_server')],
+                          app, 'explore', limit=420, check=False)
+        finally:
+            stop_apps(app)
+        for old in folder.glob('journey-*.json'):
+            old.unlink()
+        for path in (app / 'flutterpilot/flows').glob('journey-*.json'):
+            shutil.copyfile(path, folder / path.name)
+        files = journeys(folder)
+        data = dict(seconds=round(time.monotonic() - start, 3), load=load, end_load=os.getloadavg(),
+                    count=len(files), files=files, exit=code)
+        # Explore may report findings (1) or incomplete coverage (2) and
+        # still save journeys. Never silently substitute an unseeded arm.
+        if code not in (0, 1, 2) or not files:
+            save(folder / 'error.json', data)
+            raise RuntimeError(f'Journey generation failed: {folder} {data}')
+        save(meta, data)
+        (folder / 'error.json').unlink(missing_ok=True)
+        return data
+
+
+def journeys(folder):
+    return {p.name: digest([p]) for p in sorted(folder.glob('journey-*.json'))}
+
+
 def interact(app, checkout, config, task, run, row):
     hook = checkout and (checkout / 'packages/fp_cli/lib/src/commands/check_command.dart').exists()
     row['stop'] = 'external fp check --hook, up to 3 resumes' if hook else 'unavailable'
@@ -75,7 +125,7 @@ def interact(app, checkout, config, task, run, row):
     row.update(turns=0, calls=0, tokens=0, mcp=0, resumes=0, final='', load=os.getloadavg())
     start = time.monotonic()
     run.deadline = start + config['seconds']
-    params = dict(prompt=TASKS[task], app=str(app))
+    params = dict(prompt=SUITES[config.get('suite', 'small')][task], app=str(app))
     try:
         for i in range(4):
             args = []
@@ -110,22 +160,31 @@ def interact(app, checkout, config, task, run, row):
             stop_apps(app)
 
 
-def trial(config, output, checkout, task, arm, repeat):
+def trial(config, output, checkout, task, arm, repeat, cache):
     folder = output / f'{task}-{repeat}-{arm}'
     folder.mkdir(exist_ok=True)
-    path = folder / 'result.json'
+    result_path = folder / 'result.json'
     if cancel.is_set():
         return dict(arm=arm, status='error')
-    if path.exists():
-        return json.loads(path.read_text())
+    if result_path.exists():
+        return json.loads(result_path.read_text())
     run = Runner(folder)
     row = dict(task=task, arm=arm, repeat=repeat, control=task in CONTROLS)
     try:
         with tempfile.TemporaryDirectory() as scratch:
             app = Path(scratch).resolve() / 'app'
-            seed(app, task, config['hn'], checkout)
-            run(['flutter', 'pub', 'get', '--offline'], app, 'pub')
-            run(['dart', 'format', 'lib/main.dart'], app, 'format')
+            prepare(app, task, config, checkout, run)
+            if arm == 'flows':
+                row['fixture'] = fixture(task)
+                baseline = cache / row['fixture']
+                target = app / 'flutterpilot/flows'
+                target.mkdir(parents=True)
+                for journey in baseline.glob('journey-*.json'):
+                    shutil.copyfile(journey, target / journey.name)
+                files = journeys(target)
+                if files != json.loads((baseline / 'generation.json').read_text())['files']:
+                    raise RuntimeError(f'Incomplete journey copy from {baseline}')
+                row['journeys'] = len(files)
             def sources():
                 return digest([*app.glob('lib/**/*.dart'), app / 'pubspec.yaml'])
             before = sources()
@@ -152,7 +211,7 @@ def trial(config, output, checkout, task, arm, repeat):
         row.update(status='error', error=str(error))
         save(folder / 'error.json', row)
     else:
-        save(path, row)
+        save(result_path, row)
         (folder / 'error.json').unlink(missing_ok=True)
     print(folder.name, row['status'], row.get('solved'), row.get('error', ''), flush=True)
     return row
@@ -169,22 +228,26 @@ def schedule(arms, tasks, repeat):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=HERE / 'config.json')
-    parser.add_argument('--out', type=Path, default=ROOT / 'benchmark-results/agent')
+    parser.add_argument('--out', type=Path)
     parser.add_argument('--arms', default='old,new')
+    parser.add_argument('--suite', choices=SUITES, default='small')
     parser.add_argument('--tasks', default='all')
     parser.add_argument('--repeat', type=int, default=1)
     parser.add_argument('--jobs', type=int, default=1)
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     base = args.config.resolve().parent
-    config['hn'] = (base / config['hn']).resolve()
+    config['suite'] = args.suite
+    config['hn'] = (base / config['hn']).resolve() if args.suite == 'small' else None
     arms = args.arms.split(',')
-    tasks = list(TASKS) if args.tasks == 'all' else args.tasks.split(',')
+    suite = SUITES[args.suite]
+    tasks = list(suite) if args.tasks == 'all' else args.tasks.split(',')
     if (not 1 <= args.jobs <= 3 or args.repeat < 1 or len(set(arms)) != len(arms)
-            or len(set(tasks)) != len(tasks) or not set(tasks) <= TASKS.keys()
+            or len(set(tasks)) != len(tasks) or not set(tasks) <= suite.keys()
             or any(not re.fullmatch(r'[\w-]+', a) for a in arms)):
         parser.error('Check arm names, task list, repeat and jobs (1..3)')
-    args.out = args.out.resolve()
+    default = 'agent' if args.suite == 'small' else 'agent-hard'
+    args.out = (args.out or ROOT / 'benchmark-results' / default).resolve()
     args.out.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = (args.out / '.lock').open('a')
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -197,7 +260,10 @@ def main():
         for arm in arms:
             stages[arm] = None
             if arm != 'none':
-                source = (base / config['arms'][arm]).resolve()
+                key = 'new' if arm == 'flows' and arm not in config['arms'] else arm
+                if key not in config['arms']:
+                    parser.error(f'Set arms.{arm} to a checkout in {args.config}')
+                source = (base / config['arms'][key]).resolve()
                 if not (source / 'packages/fp_server').exists():
                     parser.error(f'Set arms.{arm} to a checkout in {args.config}')
                 pending = any(not (args.out / f'{task}-{repeat}-{arm}/result.json').exists()
@@ -207,20 +273,33 @@ def main():
                 stages[arm] = dest
                 hashes[arm] = digest(p for p in dest.rglob('*') if p.is_file() and
                                      p.suffix in ('.dart', '.yaml', '.lock', '.md'))
+        inputs = [*HERE.iterdir(), *(HERE / 'hard').iterdir()]
         manifest = dict(config=args.config.read_text(), arms=arms, builds=hashes, tasks=tasks,
-                        jobs=args.jobs,
-                        harness=digest(p for p in HERE.iterdir() if p.suffix in ('.py', '.in', '.json')),
-                        reader=digest([*config['hn'].glob('lib/**/*.dart'), config['hn'] / 'pubspec.yaml']))
+                        jobs=args.jobs, suite=args.suite,
+                        harness=digest(p for p in inputs if p.suffix in ('.py', '.in', '.json')),
+                        reader=digest([*config['hn'].glob('lib/**/*.dart'), config['hn'] / 'pubspec.yaml']) if config['hn'] else None)
         path = args.out / 'manifest.json'
         if path.exists() and json.loads(path.read_text()) != manifest:
             parser.error('Different inputs. Use a new --out.')
         save(path, manifest)
+        cache = args.out / 'journeys' / hashes.get('flows', '')
+        generation = {}
+        if 'flows' in arms:
+            for task in tasks:
+                key = fixture(task)
+                if key not in generation:
+                    data = generate(cache / key, task, config, stages['flows'])
+                    generation[key] = {k: v for k, v in data.items() if k != 'files'}
+                    print('Baseline', key, generation[key], flush=True)
+
         def work(case):
             task, arm, rep = case
-            return trial(config, args.out, stages[arm], task, arm, rep)
+            return trial(config, args.out, stages[arm], task, arm, rep, cache)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             rows = list(pool.map(work, schedule(arms, tasks, args.repeat)))
         report = summary(rows, arms)
+        if generation:
+            report['flows']['generation'] = generation
         save(args.out / 'summary.json', report)
         print(json.dumps(report, indent=2))
         return int(any(r['status'] == 'error' for r in rows))
