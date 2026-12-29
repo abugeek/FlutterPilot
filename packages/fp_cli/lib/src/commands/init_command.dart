@@ -519,9 +519,7 @@ class InitCommand extends Command<void> {
     if (asked == 'auto' && ref == null && current is Map) {
       // Set up already: a new plugin joins the SDK where that comes from.
       if (current['path'] case final String path) {
-        return checkout(
-          p.normalize(p.join(p.absolute(rootPath), path, '..', '..')),
-        );
+        return checkout(p.normalize(p.join(_real(rootPath), path, '..', '..')));
       }
       if (current['git'] case final Map from when from['ref'] is String) {
         return git('${from['url']}', '${from['ref']}', ', as this app does');
@@ -567,7 +565,7 @@ class InitCommand extends Command<void> {
       for (final member in data['packages'] as List) {
         final dir = member['path'] as String;
         for (final name in ['pubspec_overrides.yaml', 'pubspec.yaml']) {
-          if (name == 'pubspec.yaml' && p.equals(dir, p.absolute(project))) {
+          if (name == 'pubspec.yaml' && p.equals(_real(dir), _real(project))) {
             continue;
           }
           final file = File(p.join(dir, name));
@@ -579,7 +577,10 @@ class InitCommand extends Command<void> {
           if (!overrides.containsKey('fp_sdk')) break;
           final matches = switch ((sdk, overrides['fp_sdk'])) {
             ({'path': final String wanted}, {'path': final String path}) =>
-              p.equals(p.absolute(project, wanted), p.absolute(dir, path)),
+              p.equals(
+                _real(p.join(_real(project), wanted)),
+                _real(p.join(_real(dir), path)),
+              ),
             ({'git': final Map wanted}, {'git': final Map git}) =>
               wanted.keys.every((key) => wanted[key] == git[key]),
             _ => false,
@@ -691,7 +692,18 @@ class InitCommand extends Command<void> {
   /// test #326). A Windows file name cannot contain a backslash, so replacing
   /// the separator is enough.
   static String relativePosix(String to, {required String from}) =>
-      p.relative(p.absolute(to), from: p.absolute(from)).replaceAll(r'\', '/');
+      p.relative(_real(to), from: _real(from)).replaceAll(r'\', '/');
+
+  /// `..` climbs the real folders, so a path through a symlink (macOS's own
+  /// /var is one) needs its target before counting them.
+  static String _real(String path) {
+    final absolute = p.normalize(p.absolute(path));
+    try {
+      return Directory(absolute).resolveSymbolicLinksSync();
+    } on FileSystemException {
+      return absolute;
+    }
+  }
 
   /// macOS apps run sandboxed: without `com.apple.security.network.client`
   /// every HTTP request fails with errno = 1. Adds it to both entitlement
