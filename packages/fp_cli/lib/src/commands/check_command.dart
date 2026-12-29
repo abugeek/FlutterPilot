@@ -229,8 +229,13 @@ class CheckCommand extends Command<void> {
   /// wrong, or that no reload happened for a reason outside it.
   static ({bool ran, String? problem}) verdict(McpAnswer reload) {
     final text = reload.text.trim();
-    if (!reload.isError) return (ran: true, problem: null);
+    if (!reload.isError && reload.structured?['status'] == 'clean') {
+      return (ran: true, problem: null);
+    }
+    // A successful RPC alone confirms neither settlement nor the error read.
     final found =
+        !reload.isError ||
+        text.contains('Syntax errors on disk:') ||
         const {'error', 'overflow'}.contains(reload.structured?['status']) ||
         text.contains('the code does not compile') ||
         // It failed, and finding out where took too long.
@@ -244,7 +249,11 @@ class CheckCommand extends Command<void> {
     }
     return (
       ran: true,
-      problem: text.length > 3000 ? '${text.substring(0, 3000)}…' : text,
+      problem: !reload.isError
+          ? 'Reload verification incomplete. $text'
+          : text.length > 3000
+          ? '${text.substring(0, 3000)}…'
+          : text,
     );
   }
 

@@ -160,15 +160,28 @@ class TestRecorder {
   static bool privateField(EditableTextState state, String? target) {
     if (!state.mounted || state.widget.obscureText) return true;
     final names = <String>[];
+    var identified = false;
     void inspect(Widget w) {
-      if (w.key case ValueKey<String>(:final value)) names.add(value);
+      if (w.key case ValueKey<String>(:final value)) {
+        names.add(value);
+        // An enclosing page or form key can warn of private data, but
+        // cannot identify which field received a focused edit.
+        if (value.trim().isNotEmpty &&
+            (w is EditableText ||
+                TestFinder._isField(w) ||
+                TestFinder._isFormField(w))) {
+          identified = true;
+        }
+      }
       if (w is InputDecorator) {
         final d = w.decoration;
-        names.addAll([
+        final labels = [
           ?d.labelText,
           ?d.hintText,
           if (d.label case Text(:final data)) ?data,
-        ]);
+        ];
+        names.addAll(labels);
+        identified |= labels.any((s) => s.trim().isNotEmpty);
       }
     }
 
@@ -177,7 +190,7 @@ class TestRecorder {
       inspect(element.widget);
       return element.widget is! Scrollable || names.isEmpty;
     });
-    if (names.isEmpty) return true;
+    if (!identified) return true;
     names.addAll([?target, ...?state.widget.autofillHints]);
     return names.any(
       (name) =>

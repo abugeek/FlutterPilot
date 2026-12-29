@@ -284,9 +284,11 @@ Future<int> _search(
     return severity != 0 ? severity : a.issue.id.compareTo(b.issue.id);
   });
   final root = build.root;
-  final report = Directory(
-    '${root.path}/flutterpilot/reports/${path_pkg.basename(snapshot.path)}',
-  )..createSync(recursive: true);
+  final reportFile = newProjectFile(
+    root.path,
+    'flutterpilot/reports/${path_pkg.basename(snapshot.path)}/report.txt',
+  );
+  final report = reportFile.parent..createSync(recursive: true);
   final missed = [
     for (final e in frontier.controls.entries)
       if (!frontier.tried.contains(e.key)) e.value,
@@ -315,19 +317,22 @@ Future<int> _search(
         _step('assert_recovered', {'kind': f.issue.kind.name}),
       ],
     };
-    final shot = File('${report.path}/${i + 1}.png')
+    final shot = newProjectFile(root.path, '${report.path}/${i + 1}.png')
+      ..createSync(exclusive: true)
       ..writeAsBytesSync(base64Decode(f.png));
     final name =
         'explore-${f.issue.kind.name}-${f.issue.location.replaceAll(RegExp(r"[^a-zA-Z0-9]"), "-")}';
-    final dir = Directory('${root.path}/flutterpilot/flows')
-      ..createSync(recursive: true);
+    final dir = Directory('${root.path}/flutterpilot/flows');
     final json = const JsonEncoder.withIndent('  ').convert(flow);
     var file = File('${dir.path}/$name.json');
     for (var n = 2; file.existsSync() && file.readAsStringSync() != json; n++) {
       file = File('${dir.path}/$name-$n.json');
     }
     if (!file.existsSync()) {
-      file.createSync(exclusive: true);
+      newProjectFile(
+        root.path,
+        file.path,
+      ).createSync(exclusive: true, recursive: true);
       file.writeAsStringSync(json);
     }
     summary
@@ -337,7 +342,8 @@ Future<int> _search(
         '   ${path_pkg.relative(shot.path, from: root.path)} · fp flows ${path_pkg.relative(file.path, from: root.path)}',
       );
   }
-  File('${report.path}/report.txt').writeAsStringSync(
+  reportFile.createSync(exclusive: true);
+  reportFile.writeAsStringSync(
     'Seed $seed, workers $workers, budget ${seconds}s, scenario ${scenario ?? "none"}. SDK HTTP mocked or blocked.\n'
     '$summary\nControls:\n${frontier.controls.entries.map((e) => "${frontier.tried.contains(e.key) ? "tried" : "missed"} ${e.value}").join("\n")}\nAttempts:\n${attempts.join("\n")}',
   );

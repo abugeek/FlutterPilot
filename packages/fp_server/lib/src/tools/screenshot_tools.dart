@@ -132,6 +132,41 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
   String _baselineKey(String name) =>
       '${_fleetManager.activeDeviceId ?? 'default'}::$name';
 
+  CallToolResult _missingBox(String key, {bool mask = false}) => CallToolResult(
+    isError: true,
+    content: [
+      TextContent(
+        text:
+            'Cannot ${mask ? "mask" : "crop"} "$key". Check that it is on screen.',
+      ),
+    ],
+  );
+
+  Future<ScreenshotMask?> _widgetBox(
+    String key,
+    _ExtensionResult capture,
+    double scale,
+  ) async {
+    final info = await _callExtensionRaw('ext.flutterpilot.inspectWidget', {
+      'key': key,
+      'autoScroll': 'false',
+    });
+    if (info.isError) return null;
+    var ratio = capture.data?['pixelRatio'] as num?;
+    if (ratio == null) {
+      // Older SDKs report device density separately.
+      final ping = await _callExtensionRaw('ext.flutterpilot.ping', {});
+      final dpr = ping.data?['devicePixelRatio'];
+      if (dpr is! num) return null;
+      ratio = dpr * scale;
+    }
+    return screenshotBox(
+      key,
+      info.data?['widget']?['bounds'],
+      ratio.toDouble(),
+    );
+  }
+
   Future<CallToolResult> _saveBaseline(Map<String, dynamic> p) async {
     final name = p['name']?.toString();
     if (name == null || name.isEmpty) {
@@ -156,41 +191,14 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
     Uint8List decoded;
     try {
       decoded = base64Decode(base64Str);
-      final cropKey = p['key']?.toString();
-      if (cropKey != null && cropKey.isNotEmpty) {
-        final info = await _callExtensionRaw('ext.flutterpilot.inspectWidget', {
-          'key': cropKey,
-        });
-        final b = info.data?['widget']?['bounds'] as Map?;
-        if (b != null) {
-          final decodedImg = img.decodeImage(decoded);
-          if (decodedImg != null) {
-            final x = (((b['x'] as num).toDouble()) * scale).round().clamp(
-              0,
-              decodedImg.width,
-            );
-            final y = (((b['y'] as num).toDouble()) * scale).round().clamp(
-              0,
-              decodedImg.height,
-            );
-            final w = (((b['w'] as num).toDouble()) * scale).round().clamp(
-              1,
-              decodedImg.width - x,
-            );
-            final h = (((b['h'] as num).toDouble()) * scale).round().clamp(
-              1,
-              decodedImg.height - y,
-            );
-            final cropped = img.copyCrop(
-              decodedImg,
-              x: x,
-              y: y,
-              width: w,
-              height: h,
-            );
-            decoded = Uint8List.fromList(img.encodePng(cropped));
-          }
-        }
+      if (p['key'] case final String key) {
+        final box = await _widgetBox(key, res, scale);
+        if (box == null) return _missingBox(key);
+        final image = ScreenshotFrame(decoded).decode();
+        if (image == null) return _invalidScreenshot();
+        final crop = cropScreenshot(image, box);
+        if (crop == null) return _missingBox(key);
+        decoded = img.encodePng(crop);
       }
     } on FormatException {
       return CallToolResult(
@@ -223,7 +231,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
       final removed = _screenshotBaselines.remove(firstKey);
       _screenshotBaselineBytes -= removed?.length ?? 0;
     }
-    final frame = ScreenshotFrame(decoded);
+    final frame = ScreenshotFrame(decoded, cropKey: p['key']);
     _screenshotBaselines[baselineKey] = frame;
     _activeContext?.previousScreenshot = frame;
     _screenshotBaselineBytes += decoded.length;
@@ -233,7 +241,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           text:
               'Baseline "$name" saved for device "${_fleetManager.activeDeviceId ?? 'default'}" '
               '(${_screenshotBaselines[baselineKey]!.length} bytes). '
-              'Compare against it later with compare_screenshot(name).',
+              'Compare later with compare_screenshot(name${frame.cropKey == null ? "" : ", key"}).',
         ),
       ],
     );
@@ -643,7 +651,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           final same = wait == null ? false : previous!.samePixels(frame);
           if (same == null) return _invalidScreenshot();
           if (!same) {
-            _activeContext?.previousScreenshot = frame;
+            if (p['key'] == null) _activeContext?.previousScreenshot = frame;
             break;
           }
           final left = wait - timer.elapsedMilliseconds;
@@ -656,47 +664,23 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         String mimeType = 'image/png';
 
         final cropKey = p['key']?.toString();
-        if (cropKey != null && cropKey.isNotEmpty) {
-          final info = await _callExtensionRaw(
-            'ext.flutterpilot.inspectWidget',
-            {'key': cropKey},
-          );
-          final b = info.data?['widget']?['bounds'] as Map?;
-          if (b != null) {
-            try {
-              final decoded = img.decodeImage(rawBytes);
-              if (decoded != null) {
-                final x = (((b['x'] as num).toDouble()) * scale).round().clamp(
-                  0,
-                  decoded.width,
-                );
-                final y = (((b['y'] as num).toDouble()) * scale).round().clamp(
-                  0,
-                  decoded.height,
-                );
-                final w = (((b['w'] as num).toDouble()) * scale).round().clamp(
-                  1,
-                  decoded.width - x,
-                );
-                final h = (((b['h'] as num).toDouble()) * scale).round().clamp(
-                  1,
-                  decoded.height - y,
-                );
-                final cropped = img.copyCrop(
-                  decoded,
-                  x: x,
-                  y: y,
-                  width: w,
-                  height: h,
-                );
-                final bytes = format == 'jpeg'
-                    ? img.encodeJpg(cropped, quality: quality)
-                    : img.encodePng(cropped);
-                finalBase64 = base64Encode(bytes);
-                mimeType = format == 'jpeg' ? 'image/jpeg' : 'image/png';
-              }
-            } catch (_) {}
+        if (cropKey != null) {
+          final box = await _widgetBox(cropKey, res, scale);
+          if (changedContext()) {
+            return error('App changed during capture. Capture again.');
           }
+          if (box == null) return _missingBox(cropKey);
+          final image = ScreenshotFrame(rawBytes).decode();
+          if (image == null) return _invalidScreenshot();
+          final crop = cropScreenshot(image, box);
+          if (crop == null) return _missingBox(cropKey);
+          _activeContext?.previousScreenshot = ScreenshotFrame(rawBytes);
+          finalBase64 = base64Encode(
+            format == 'jpeg'
+                ? img.encodeJpg(crop, quality: quality)
+                : img.encodePng(crop),
+          );
+          mimeType = format == 'jpeg' ? 'image/jpeg' : 'image/png';
         } else if (format == 'jpeg') {
           try {
             final decoded = img.decodeImage(rawBytes);
@@ -864,31 +848,30 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
         final ignoreKeys = rawKeys is List
             ? rawKeys.map((k) => k.toString()).toList()
             : const <String>[];
+        if (baseline.cropKey != null && cropKey != baseline.cropKey) {
+          return _missingBox(baseline.cropKey!);
+        }
+        final crop = cropKey == null
+            ? null
+            : await _widgetBox(cropKey, res, scale);
+        if (cropKey != null && crop == null) return _missingBox(cropKey);
         final maskedBoxes = <ScreenshotMask>[];
-        final masks = await Future.wait([
-          for (final k in ignoreKeys)
-            _callExtensionRaw('ext.flutterpilot.inspectWidget', {'key': k}),
-        ]);
-        for (final (i, info) in masks.indexed) {
-          final k = ignoreKeys[i];
-          final b = info.data?['widget']?['bounds'] as Map?;
-          if (b != null) {
-            final x = (b['x'] as num).toDouble() * scale;
-            final y = (b['y'] as num).toDouble() * scale;
-            final w = (b['w'] as num).toDouble() * scale;
-            final h = (b['h'] as num).toDouble() * scale;
-            maskedBoxes.add((
-              left: x,
-              top: y,
-              right: x + w,
-              bottom: y + h,
-              key: k,
-            ));
-          }
+        for (final k in ignoreKeys) {
+          final box = await _widgetBox(k, res, scale);
+          if (box == null) return _missingBox(k, mask: true);
+          final x = max(0, crop?.left.floor() ?? 0);
+          final y = max(0, crop?.top.floor() ?? 0);
+          maskedBoxes.add((
+            left: box.left - x,
+            top: box.top - y,
+            right: box.right - x,
+            bottom: box.bottom - y,
+            key: k,
+          ));
         }
 
         final ScreenshotDiff diff;
-        if ((cropKey == null || cropKey.isEmpty) && baseline.matches(current)) {
+        if (crop == null && baseline.matches(current)) {
           diff = const ScreenshotDiff();
           context?.previousScreenshot = baseline;
         } else {
@@ -910,48 +893,13 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           if (baselineImg == null || currentImg == null) {
             return _invalidScreenshot();
           }
-          if (cropKey != null && cropKey.isNotEmpty) {
-            final info = await _callExtensionRaw(
-              'ext.flutterpilot.inspectWidget',
-              {'key': cropKey},
-            );
-            final b = info.data?['widget']?['bounds'] as Map?;
-            if (b != null) {
-              final x = (((b['x'] as num).toDouble()) * scale).round().clamp(
-                0,
-                currentImg.width,
-              );
-              final y = (((b['y'] as num).toDouble()) * scale).round().clamp(
-                0,
-                currentImg.height,
-              );
-              final w = (((b['w'] as num).toDouble()) * scale).round().clamp(
-                1,
-                currentImg.width - x,
-              );
-              final h = (((b['h'] as num).toDouble()) * scale).round().clamp(
-                1,
-                currentImg.height - y,
-              );
-              currentImg = img.copyCrop(
-                currentImg,
-                x: x,
-                y: y,
-                width: w,
-                height: h,
-              );
-              if (baselineImg.width != currentImg.width ||
-                  baselineImg.height != currentImg.height) {
-                if (baselineImg.width > w && baselineImg.height > h) {
-                  baselineImg = img.copyCrop(
-                    baselineImg,
-                    x: x.clamp(0, baselineImg.width - 1),
-                    y: y.clamp(0, baselineImg.height - 1),
-                    width: w.clamp(1, baselineImg.width - x),
-                    height: h.clamp(1, baselineImg.height - y),
-                  );
-                }
-              }
+          if (crop != null) {
+            currentImg = cropScreenshot(currentImg, crop);
+            if (baseline.cropKey == null) {
+              baselineImg = cropScreenshot(baselineImg, crop);
+            }
+            if (currentImg == null || baselineImg == null) {
+              return _missingBox(crop.key);
             }
           }
 

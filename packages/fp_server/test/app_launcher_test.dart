@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fp_server/fp_server.dart';
 import 'package:fp_server/src/app_launcher.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -21,6 +22,64 @@ void main() {
     }
     return dir;
   }
+
+  test('a relaunch never signals a replacement in the same slot', () async {
+    final root = app('sample');
+    final file = File(
+      p.join(root.path, launchFileFor(launchPidFile, 'review-slot')),
+    )..createSync(recursive: true);
+    File(p.join(root.path, launchConfigFile))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(r'{"command":["/usr/bin/false","${device}"]}');
+    // Hold both locks through teardown. Even on a regression the only
+    // signal target is a disposable child and no build can start.
+    final helper = File(p.join(tmp.path, 'hold.dart'))
+      ..writeAsStringSync(r'''
+import 'dart:io';
+void main(List<String> args) {
+  final locks = <RandomAccessFile>[];
+  for (final entry in {args.first:'$pid', '${args.first}.next':args.last}.entries) {
+    locks.add(File(entry.key).openSync(mode:FileMode.write)
+      ..lockSync()
+      ..writeStringSync('locked ${entry.value}'));
+  }
+  stdout.writeln('ready');
+  stdin.readLineSync();
+  for(final lock in locks) {lock.closeSync();}
+}
+''');
+    final next = await Process.start('/bin/sleep', ['30']);
+    addTearDown(() async {
+      next.kill();
+      await next.exitCode;
+    });
+    final holder = await Process.start(Platform.resolvedExecutable, [
+      helper.path,
+      file.path,
+      '${next.pid}',
+    ]);
+    addTearDown(() async {
+      await holder.stdin.close();
+      await holder.exitCode;
+    });
+    await holder.stdout.first;
+    final server = FlutterPilotServer(
+      projectRoot: root,
+      staticTools: true,
+      callLog: false,
+    );
+    addTearDown(server.stop);
+    final call = server.callToolForTest('launch_app', {
+      'device': 'review-slot',
+      'relaunch': true,
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    File('${file.path}.next').renameSync(file.path);
+    final result = await call;
+    expect(result.isError, true);
+    expect(result.content.first.toJson()['text'], contains('Launcher changed'));
+    expect(next.kill(), true);
+  }, skip: Platform.isWindows);
 
   group('launchCommandFor', () {
     test('flutter run with the URI file, device, target and mode', () {
@@ -348,6 +407,7 @@ void main(List<String> args) {
         ('headless', 'http://127.0.0.1:1/a=/'),
         ('headless-2', 'http://127.0.0.1:2/b=/'),
         ('macos', 'http://127.0.0.1:3/c=/'),
+        ('default', 'http://127.0.0.1:4/d=/'),
       ]) {
         File('${tmp.path}/${launchFileFor(launchLogFile, name)}')
           ..createSync(recursive: true)

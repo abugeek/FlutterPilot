@@ -343,11 +343,7 @@ Future<bool> _replayProbe(
     ...result.issues.values.map((i) => i.toString()),
   ];
   if (result.image case final png?) {
-    final file = File(
-      '${build.root.path}/flutterpilot/reports/$reportName/$index.png',
-    );
-    file.parent.createSync(recursive: true);
-    file.writeAsBytesSync(base64Decode(png));
+    final file = _flowScreenshot(build.root, reportName, index, png);
     errors.add(path_pkg.relative(file.path, from: build.root.path));
   }
   emit(

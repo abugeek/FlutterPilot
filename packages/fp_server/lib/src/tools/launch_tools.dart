@@ -272,9 +272,10 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     // A launch a previous call started is only waited for, as before: the
     // device is not chosen, `flutter devices` is not run and nothing is
     // stopped. Settled before the device question (review of PR #128).
+    final launcher = runningLaunchPid(root, device: asked);
     final inProgress = waitsForRunningLaunch(
       relaunch: relaunch,
-      launchRunning: runningLaunchPid(root, device: asked) != null,
+      launchRunning: launcher != null,
       connected: runningHere,
     );
     // Where this launch runs and what starts it, decided before the app it
@@ -301,7 +302,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           target: params['target'] as String?,
           mode: params['mode'] as String?,
         ),
-        stop: () => _stopRunningApp(root, asked, guard: guard),
+        stop: () => _stopRunningApp(root, asked, launcher, guard: guard),
       );
     } on FormatException catch (e) {
       return _launchResult(e.message, isError: true);
@@ -596,11 +597,25 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
   /// there.
   Future<void> _stopRunningApp(
     Directory root,
-    String? device, {
+    String? device,
+    int? launcher, {
     String? guard,
   }) async {
+    // The VM can exit and another agent can acquire this slot while we
+    // await a response or drain the log. Never signal the new owner.
+    int? currentLauncher() {
+      final current = runningLaunchPid(root, device: device);
+      if (current != null && current != launcher) {
+        throw const FormatException(
+          'Launcher changed during relaunch. Check the running device.',
+        );
+      }
+      return current;
+    }
+
     final call = _SessionCall.current;
     void checkCancelled() {
+      currentLauncher();
       if (call?.cancelled == true) {
         throw const FormatException('Relaunch cancelled.');
       }
@@ -681,14 +696,10 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
         if (own) unawaited(vm.dispose());
       }
     }
-    for (
-      var i = 0;
-      i < 20 && runningLaunchPid(root, device: device) != null;
-      i++
-    ) {
+    for (var i = 0; i < 20 && currentLauncher() != null; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
-    final pid = runningLaunchPid(root, device: device);
+    final pid = currentLauncher();
     if (pid != null) {
       if (guard != null) {
         throw const FormatException(
@@ -697,11 +708,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
       }
       checkCancelled();
       await killLaunchTree(pid);
-      for (
-        var i = 0;
-        i < 20 && runningLaunchPid(root, device: device) != null;
-        i++
-      ) {
+      for (var i = 0; i < 20 && currentLauncher() != null; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
     }

@@ -1333,7 +1333,9 @@ class FlutterPilot {
     }
   }
 
-  static Future<({Uint8List bytes, List<Map<String, dynamic>> marks})?>
+  static Future<
+    ({Uint8List bytes, List<Map<String, dynamic>> marks, double pixelRatio})?
+  >
   _captureScreenshotData({
     double scale = 1.0,
     bool labeled = false,
@@ -1364,7 +1366,11 @@ class FlutterPilot {
       trace?.stage('encode');
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       if (byteData == null) throw StateError('PNG encoding failed.');
-      return (bytes: Uint8List.sublistView(byteData), marks: marks);
+      return (
+        bytes: Uint8List.sublistView(byteData),
+        marks: marks,
+        pixelRatio: targetPixelRatio,
+      );
     } finally {
       image.dispose();
     }

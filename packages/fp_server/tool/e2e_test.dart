@@ -1434,6 +1434,20 @@ Future<void> main() async {
         {'name': 'home', 'threshold': 5},
         ['PASSED'],
       );
+      if (isHeadless) {
+        for (final name in ['capture_screenshot', 'compare_screenshot']) {
+          await check(
+            'missing crop fails in $name',
+            name,
+            {
+              if (name == 'compare_screenshot') 'name': 'home',
+              'key': 'no-such-crop',
+            },
+            ['Cannot crop'],
+            true,
+          );
+        }
+      }
       // A tap that changes nothing: its 🤖 badge (700 ms) is not in the picture.
       await check('tap that changes nothing', 'tap_widget', {'key': 'card'});
       await check(
@@ -1479,6 +1493,69 @@ Future<void> main() async {
       await check('assert_widget needs a check', 'assert_widget', {}, [
         'Say what to check',
       ], true);
+
+      if (isHeadless) {
+        final step = {
+          'tool': 'assert_widget',
+          'arguments': {'text': 'Version A', 'exact': true},
+        };
+        for (final alias in ['selector', 'identifier']) {
+          await check(
+            'text cannot hide a missing $alias',
+            'assert_widget',
+            {alias: 'no-such-widget', 'text': 'Version A'},
+            ['not found'],
+            true,
+          );
+        }
+        await check(
+          'a batch cannot hide a missing check',
+          'execute_action_chain',
+          {
+            'steps': [
+              {
+                'tool': 'assert_widget',
+                'arguments': {
+                  'text': 'Version A',
+                  'asserts': [
+                    {'text': 'Missing'},
+                  ],
+                },
+              },
+            ],
+          },
+          ['asserts'],
+          true,
+        );
+        await check(
+          'reject export outside the app',
+          'execute_action_chain',
+          {
+            'steps': [step],
+            'exportAsTest': true,
+            'testFilePath': '../outside_test.dart',
+          },
+          ['inside'],
+          true,
+        );
+        await check(
+          'export an assertion',
+          'execute_action_chain',
+          {
+            'steps': [step],
+            'exportAsTest': true,
+            'testName': 'version',
+          },
+          ['Exported'],
+        );
+        final test = File('$app/integration_test/version_test.dart');
+        final source = test.readAsStringSync();
+        if (!source.contains("find.text('Version A')") ||
+            source.contains('tester.tap(')) {
+          throw StateError('Export did not preserve the assertion.');
+        }
+        test.deleteSync();
+      }
 
       // Keyboard, context menu, pinch, discovery, and on-screen-only assertions.
       // enter_text focuses the field (the tap on Send above moved focus away).

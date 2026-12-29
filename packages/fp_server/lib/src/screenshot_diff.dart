@@ -5,10 +5,14 @@ import 'package:image/image.dart' as img;
 
 /// Owns one compressed capture. Its encoded bytes never change.
 class ScreenshotFrame {
-  ScreenshotFrame(Uint8List bytes, {this.fullScreenScale}) : _bytes = bytes;
+  ScreenshotFrame(Uint8List bytes, {this.fullScreenScale, this.cropKey})
+    : _bytes = bytes;
   ScreenshotFrame.fromBase64(String base64)
     : _base64 = base64,
-      fullScreenScale = null;
+      fullScreenScale = null,
+      cropKey = null;
+
+  final String? cropKey;
 
   /// Only plain full-screen PNG captures can seed a visual wait.
   final double? fullScreenScale;
@@ -117,6 +121,35 @@ typedef ScreenshotMask = ({
   double bottom,
   String key,
 });
+
+/// inspect_widget returns logical coordinates. The PNG is in capture
+/// pixels (device pixel ratio times the requested scale).
+ScreenshotMask? screenshotBox(String key, Object? bounds, double ratio) {
+  if (bounds case {
+    'x': num x,
+    'y': num y,
+    'w': num w,
+    'h': num h,
+  } when w > 0 && h > 0) {
+    return (
+      left: x * ratio,
+      top: y * ratio,
+      right: (x + w) * ratio,
+      bottom: (y + h) * ratio,
+      key: key,
+    );
+  }
+  return null;
+}
+
+img.Image? cropScreenshot(img.Image frame, ScreenshotMask box) {
+  final x = box.left.floor().clamp(0, frame.width);
+  final y = box.top.floor().clamp(0, frame.height);
+  final w = box.right.ceil().clamp(0, frame.width) - x;
+  final h = box.bottom.ceil().clamp(0, frame.height) - y;
+  if (w <= 0 || h <= 0) return null;
+  return img.copyCrop(frame, x: x, y: y, width: w, height: h);
+}
 
 class ScreenshotDiff {
   const ScreenshotDiff({

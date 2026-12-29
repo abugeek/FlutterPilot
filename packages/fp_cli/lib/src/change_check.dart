@@ -41,7 +41,9 @@ class ChangeCheck {
       if (!dir.existsSync()) continue;
       try {
         for (final f in dir.listSync(recursive: true, followLinks: false)) {
-          if (f is! File || !f.path.endsWith(type)) continue;
+          if (!f.path.endsWith(type)) continue;
+          if (f is Link && type == '.json') files.add('link:${f.path}');
+          if (f is! File) continue;
           final stat = f.statSync();
           files.add(
             '${f.path}:${stat.modified.microsecondsSinceEpoch}:${stat.size}',

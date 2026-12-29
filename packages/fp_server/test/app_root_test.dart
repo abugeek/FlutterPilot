@@ -1,7 +1,35 @@
+import 'dart:io';
+
 import 'package:fp_server/src/app_root.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('new outputs stay in the app and leave existing files alone', () {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final app = Directory('${dir.path}/app')..createSync();
+    File output(String path) => newProjectFile(app.path, path);
+    expect(() => output('../outside.dart'), throwsFormatException);
+    expect(() => output('${dir.path}/other.dart'), throwsFormatException);
+    final saved = output('integration_test/save_test.dart')
+      ..createSync(recursive: true);
+    expect(() => output(saved.path), throwsFormatException);
+    if (!Platform.isWindows) {
+      final report = Directory('${app.path}/flutterpilot')..createSync();
+      Link('${report.path}/reports').createSync(dir.path);
+      expect(
+        () => output('flutterpilot/reports/explore-a/report.txt'),
+        throwsFormatException,
+      );
+      report.deleteSync(recursive: true);
+      Link('${app.path}/flutterpilot').createSync(dir.path);
+      expect(
+        () => output('flutterpilot/flows/test.json'),
+        throwsFormatException,
+      );
+    }
+  });
+
   test('a POSIX path is unchanged', () {
     expect(creationLocationRoot('/Users/me/app'), '/Users/me/app');
     expect(creationLocationRoot('/Users/me/app/'), '/Users/me/app');

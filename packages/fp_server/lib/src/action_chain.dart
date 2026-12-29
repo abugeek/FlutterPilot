@@ -2,6 +2,8 @@ import 'package:mcp_dart/mcp_dart.dart';
 
 import 'redaction.dart';
 import 'retired_tools.dart';
+import 'sdk_protocol.dart';
+import 'test_writer.dart';
 
 /// execute_action_chain: steps in the shape every tool that runs other tools
 /// takes (run_on_devices, profile_action, a leak-check cycle).
@@ -14,14 +16,10 @@ typedef ChainStep = ({String tool, Map<String, dynamic> arguments});
 ///
 /// Deliberately compact: the step tool's own argument constraints stay
 /// authoritative in its registered schema, because copying every schema into
-/// every composite would be an enormous union. Extra step fields are ignored by
-/// [chainStep]; the `steps`/`cycle` description carries the tool list and an
-/// example.
+/// every composite would be an enormous union. Reject misplaced arguments
+/// rather than silently dropping them.
 JsonSchema compositeStepSchema() => JsonSchema.object(
-  properties: {
-    'tool': JsonSchema.string(description: 'Tool name.'),
-    'arguments': JsonSchema.object(description: 'Tool arguments.'),
-  },
+  properties: {'tool': JsonSchema.string(), 'arguments': JsonSchema.object()},
   required: ['tool'],
 );
 
@@ -30,7 +28,9 @@ JsonSchema compositeStepSchema() => JsonSchema.object(
 /// (task 02 §3): an old `{"action": ..., "target": ...}` entry reads as
 /// nothing and is refused with the shape spelled out, never translated.
 ChainStep? chainStep(Object? raw) {
-  if (raw is! Map) return null;
+  if (raw is! Map || raw.keys.any((k) => k != 'tool' && k != 'arguments')) {
+    return null;
+  }
   final tool = raw['tool'];
   if (tool is! String) return null;
   final arguments = raw['arguments'];
@@ -46,12 +46,8 @@ ChainStep? chainStep(Object? raw) {
 /// navigation, toggling, scrolling, assertions, waits, or clearing fields.
 Map<String, String>? inAppChainAction(ChainStep step) {
   final arguments = step.arguments;
-  final target =
-      (arguments['key'] ??
-              arguments['target'] ??
-              arguments['text'] ??
-              arguments['selector'])
-          ?.toString();
+  final field = widgetTarget(arguments);
+  final target = field ?? arguments['text']?.toString();
   final exact = arguments['exact'] == true;
   final timeout = arguments['timeoutMs']?.toString() ?? '3000';
   final hasWaitOpts =
@@ -113,13 +109,14 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       }
       return null;
     case 'enter_text':
-      if (hasWaitOpts) return null;
+      if (hasWaitOpts ||
+          arguments['mark'] != null ||
+          arguments['submit'] == true) {
+        return null;
+      }
       final text = arguments['text'];
       if (text is! String) return null;
-      final fieldTarget =
-          (arguments['key'] ?? arguments['target'] ?? arguments['selector'])
-              ?.toString() ??
-          'focused';
+      final fieldTarget = field ?? 'focused';
       return {'action': 'enter_text', 'target': fieldTarget, 'text': text};
     case 'press_key':
       if (hasWaitOpts || arguments['modifiers'] != null) return null;
@@ -142,7 +139,13 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       if (route == null || route.isEmpty) return null;
       return {'action': 'navigate_to', 'target': route};
     case 'scroll_into_view':
-      if (target == null || target.isEmpty) return null;
+      if (hasWaitOpts ||
+          arguments['tap'] == true ||
+          arguments['fraction'] != null ||
+          target == null ||
+          target.isEmpty) {
+        return null;
+      }
       return {'action': 'scroll_into_view', 'target': target};
     case 'assert_widget':
       if (target == null || target.isEmpty) return null;
@@ -154,10 +157,7 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       return {
         'action': 'assert_widget',
         'target': target,
-        if (arguments['text'] != null &&
-            (arguments['key'] != null ||
-                arguments['target'] != null ||
-                arguments['selector'] != null))
+        if (arguments['text'] != null && field != null)
           'text': arguments['text'].toString()
         else if (arguments['text'] != null)
           'matchText': 'true',
@@ -394,4 +394,49 @@ bool recordableStep(ChainStep step) {
     'fill_form' => false,
     _ => true,
   };
+}
+
+/// Only export steps the test writer can express. A missing expectation
+/// would let a generated regression test pass after the feature broke.
+Map<String, dynamic>? chainRecordingStep(ChainStep step) {
+  final a = step.arguments;
+  final key = a['key'];
+  final finder = key is String
+      ? 'find.byKey(const Key(${dartString(key)}))'
+      : null;
+  if (step.tool == 'assert_widget') {
+    if (a['visibility'] != null || a['asserts'] != null) return null;
+    if (a['type'] != null && a['count'] != null) {
+      return {
+        'type': 'expectCount',
+        'widgetType': a['type'],
+        'count': a['count'],
+      };
+    }
+    if (a['text'] != null) {
+      if (a.keys.any((k) => k != 'text' && k != 'exact')) return null;
+      return {
+        'type': 'expectText',
+        'text': a['text'],
+        'exact': a['exact'] == true,
+      };
+    }
+    if (finder == null) return null;
+    return {
+      'type': a['enabled'] == null ? 'expectVisible' : 'expectEnabled',
+      'finder': finder,
+      'enabled': ?a['enabled'],
+    };
+  }
+  if (step.tool == 'press_key') {
+    return key == 'back' ? {'type': 'back'} : {'type': 'pressKey', 'key': key};
+  }
+  if (finder == null) return null;
+  if (step.tool == 'tap_widget' && a.length == 1) {
+    return {'type': 'tap', 'finder': finder};
+  }
+  if (step.tool == 'enter_text') {
+    return {'type': 'enterText', 'finder': finder, 'text': a['text']};
+  }
+  return null;
 }

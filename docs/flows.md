@@ -4,11 +4,15 @@ Run `fp flows` in the Flutter project. It reads `flutterpilot/flows/*.json` in
 filename order and uses two workers. Pass `--workers 1` for serial execution or
 `--workers 3` for more concurrency. To repeat one case, pass its path. Paths are
 relative to the shell. As with `fp smoke`, use `--local CHECKOUT` for development
-or `--server PATH` for a specific server.
+or `--server PATH` for a specific server. Automatic discovery rejects linked
+JSON files. Use regular files and keep report and recording directories
+inside the project without symbolic links.
 
 A file can be an `fp session plan` array or an object like this one.
 Include at least one explicit `assert_widget`. A successful tap alone does
-not verify the feature.
+not verify the feature. Put every parameter under `arguments`. Use
+`asserts` on its own for a batch. Check a field's text and enabled state
+in separate assertions. Pair `type` with `count` in a separate check.
 
 ```json
 {
@@ -35,7 +39,10 @@ This example reads
 {"mocks":[{"urlPattern":"/topstories.json","statusCode":200,"body":"[]"}]}
 ```
 
-Use the `mocks` and `channelMocks` from a scenario. Navigate in steps.
+Use `urlPattern` with optional integer `statusCode` and `delayMs`, string
+`body` and `error` (`timeout` or `connection`). Platform `channelMocks` use
+`channel`, `method`, `result`, `errorCode` and `errorMessage`. Unknown mock
+fields fail setup. Navigate in steps.
 For a DB dump, preferences, state restoration or verification evidence,
 use the regular scenario and feature workflow. For a layout and accessibility
 sweep, use `fp smoke`.
@@ -45,6 +52,8 @@ sweep, use `fp smoke`.
 Run `fp check` to replay every saved flow, even with no app open. It also
 hot reloads the live app if available. Without saved flows the check
 requires a live app. Exit 1 means a failure or incomplete check.
+A live reload needs a structured `clean` verdict. An unverified reload or
+one from a server that omits the verdict counts as incomplete.
 
 `fp check --install` adds a Stop hook for Claude Code or Codex. Trust it
 in Codex with `/hooks`. Changed Dart files under the app's or local packages'
@@ -113,7 +122,11 @@ The server saves the successful in-app chain to a new file. Include
 This selects the scenario for replay only. Run `fp check` to verify that the
 steps work from startup. For a generated Dart integration test use
 `generate_test(start: true)` before driving and `generate_test(name: "search")`
-afterwards.
+afterwards. For a simple chain, `exportAsTest: true` writes a **new** Dart
+file inside the app. Set `testFilePath` to override the default under
+`integration_test/`. The export refuses steps it cannot translate. Review
+the finders before running the file, as key selectors become `find.byKey`.
+A successful export does not run the generated test.
 
 With an active writer session, add the same option to successive calls or
 a whole plan. Only record tools supported by `execute_action_chain`.
@@ -124,7 +137,9 @@ fp session --record-flow saved call assert_widget '{"text":"No saved stories yet
 fp flows flutterpilot/flows/saved.json
 ```
 
-Use synthetic data only. Simple `enter_text` steps require approval from
+Use synthetic data only. `enter_text` replaces the complete field value.
+`clearFirst: false` is refused because the SDK would still replace the value.
+Simple `enter_text` steps require approval from
 the running SDK for **every** edited field. It refuses obscured,
 credential-named and unidentified inputs. Use `press_key` for Enter, Tab
 or Escape. Character keys, forms and ephemeral refs are excluded. The CLI

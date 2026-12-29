@@ -540,7 +540,7 @@ List<File> reloadLogs(Directory root, {required String uri, String? device}) {
 List<File> runningLaunchLogs(Directory root, {String? device}) {
   File log(String? slot) =>
       File(p.join(root.path, launchFileFor(launchLogFile, slot)));
-  if (runningLaunchPid(root, device: device) != null) {
+  if (device != null && runningLaunchPid(root, device: device) != null) {
     if (log(device) case final own when own.existsSync()) return [own];
   }
   try {

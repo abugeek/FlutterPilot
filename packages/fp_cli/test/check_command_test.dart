@@ -16,6 +16,19 @@ void main() {
       ..createSync(recursive: true)
       ..setLastModifiedSync(at);
 
+    test(
+      'adding a flow link triggers the hook even if its target is missing',
+      () {
+        final check = ChangeCheck(root.path);
+        check.done(check.lastEdit());
+        Link(
+          '${root.path}/flutterpilot/flows/example.json',
+        ).createSync('${root.path}/missing.json', recursive: true);
+        expect(check.isNew(check.lastEdit()), true);
+      },
+      skip: Platform.isWindows,
+    );
+
     test('nothing until a Dart file changes, here or in a folder package', () {
       write('app/lib/main.dart', DateTime(2026, 1, 1));
       write('shared/lib/shared.dart', DateTime(2025, 1, 1));
@@ -121,12 +134,27 @@ void main() {
     expect(HookHost.usedBy(root.path), HookHost.values);
   });
 
+  test('an applied reload still needs evidence of a clean screen', () {
+    for (final status in ['unverified', null]) {
+      final answer = McpAnswer(
+        false,
+        'Applied. Error check unavailable.',
+        const [],
+        status == null ? null : {'status': status},
+      );
+      expect(CheckCommand.verdict(answer).problem, isNotNull);
+    }
+  });
+
   test('only a fault in the code is a problem', () {
     McpAnswer failed(String text, [Map<String, dynamic>? structured]) =>
         McpAnswer(true, text, const [], structured);
-    final clean = CheckCommand.verdict(McpAnswer(false, 'Applied', const []));
+    final clean = CheckCommand.verdict(
+      McpAnswer(false, 'Applied', const [], {'status': 'clean'}),
+    );
     expect(clean, (ran: true, problem: null));
     for (final answer in [
+      failed('reloadSources failed. Syntax errors on disk:\nlib/a.dart:1:2'),
       failed('Applied hot reload — ERRORS DETECTED', {'status': 'error'}),
       failed('reloadSources failed: the code does not compile.\nlib/a.dart'),
       failed('reloadSources failed: \nHINT: usually a compile error — run it'),

@@ -77,6 +77,22 @@ void main() {
     expect((await chain([type('focused')]))['recordableText'], false);
   });
 
+  testWidgets('a page key does not identify an anonymous focused field', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(key: ValueKey('page'), body: TextField()),
+      ),
+    );
+    await t.showKeyboard(find.byType(TextField));
+    final result = await chain([
+      {'action': 'enter_text', 'target': 'focused', 'text': 'example'},
+    ]);
+    expect(result['failure'], isNull);
+    expect(result['recordableText'], false);
+  });
+
   testWidgets('trace is per request, numeric and opt-in', (t) async {
     await t.pumpWidget(
       const MaterialApp(

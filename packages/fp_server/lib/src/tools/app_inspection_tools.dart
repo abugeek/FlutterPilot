@@ -235,16 +235,13 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
     _tool(
       'register_device',
       description:
-          'Registers a running app in the fleet by id and VM service URI '
-          'from flutter run. Re-registering updates its URI after restart.',
+          'Add a running app to the fleet or update its URI after restart.',
       inputSchema: ToolInputSchema(
         properties: {
-          'id': JsonSchema.string(
-            description: 'A short name, e.g. "iphone", "pixel", "web".',
-          ),
+          'id': JsonSchema.string(description: 'Short name, e.g. "pixel".'),
           'uri': JsonSchema.string(
             description:
-                'The VM service URI (http://… as flutter run prints it, or ws://…/ws).',
+                'VM service URI from flutter run (http://… or ws://…/ws).',
           ),
         },
         required: ['id', 'uri'],
@@ -317,9 +314,7 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
           ),
           'devices': JsonSchema.array(
             items: JsonSchema.string(),
-            description:
-                'Registered device names (list_connected_devices); '
-                'default: all of them.',
+            description: 'IDs from list_connected_devices (default all).',
           ),
         },
         required: ['steps'],
@@ -594,20 +589,16 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
     _tool(
       'get_errors',
       description:
-          'Recent uncaught exceptions with source file:line and layout '
-          'culprits. report:true returns crash report; clear:true empties buffer; '
-          'query filters errors.',
+          'Recent uncaught exceptions with source file:line and layout culprits.',
       inputSchema: ToolInputSchema(
         properties: {
           'report': JsonSchema.boolean(
-            description: 'Return the latest crash report instead of the list.',
+            description: 'Latest crash report instead of list.',
           ),
           'query': JsonSchema.string(
-            description: 'Substring filter for error message or stack frames.',
+            description: 'Message or stack substring.',
           ),
-          'clear': JsonSchema.boolean(
-            description: 'Clear the recorded error buffer.',
-          ),
+          'clear': JsonSchema.boolean(description: 'Empty error buffer.'),
         },
       ),
       callback: (p, e) async {
@@ -933,35 +924,26 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'get_debug_logs',
-      description:
-          'Captured logs (print, debugPrint, log). Filter by query/level, '
-          'or wait with waitFor; clear:true empties buffer.',
+      description: 'Captured logs (print, debugPrint, log).',
       inputSchema: ToolInputSchema(
         properties: {
           'level': JsonSchema.string(
             enumValues: ['debug', 'info', 'warning', 'warn', 'error'],
-            description: 'Minimum log severity filter.',
+            description: 'Minimum severity.',
           ),
-          'query': JsonSchema.string(
-            description: 'Only messages containing this.',
-          ),
-          'waitFor': JsonSchema.string(
-            description: 'Poll until a log message containing this appears.',
-          ),
+          'query': JsonSchema.string(description: 'Message substring.'),
+          'waitFor': JsonSchema.string(description: 'Poll for this substring.'),
           'timeoutMs': JsonSchema.integer(
-            description: 'Timeout in ms for waitFor (default 3000).',
+            description: 'For waitFor (default 3000).',
           ),
           'sinceSeconds': JsonSchema.integer(
             description: 'Only the last N seconds.',
           ),
           'limit': JsonSchema.integer(description: 'Default 100.'),
           'logger': JsonSchema.string(
-            description:
-                'Only this logger (partial match), e.g. "debugPrint", "stdout".',
+            description: 'Logger substring, e.g. "stdout".',
           ),
-          'clear': JsonSchema.boolean(
-            description: 'Clear captured debug logs after returning.',
-          ),
+          'clear': JsonSchema.boolean(description: 'Clear instead of reading.'),
         },
       ),
       callback: (params, extra) {
@@ -974,14 +956,10 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'profile_frame_budget',
-      description:
-          'Frame timings and jank diagnostics (p50/p90/p99, UI/raster). '
-          'reset:true clears recorded frame window.',
+      description: 'Frame timings and jank (p50/p90/p99, UI/raster).',
       inputSchema: ToolInputSchema(
         properties: {
-          'reset': JsonSchema.boolean(
-            description: 'Clear recorded frame timings buffer.',
-          ),
+          'reset': JsonSchema.boolean(description: 'Clear frame timings.'),
         },
       ),
       callback: (p, e) async {
@@ -1012,12 +990,9 @@ mixin _AppInspectionToolsMixin on _FlutterPilotServerBase {
           'query': JsonSchema.string(
             description: 'Widget type or key substring filter.',
           ),
-          'reset': JsonSchema.boolean(
-            description:
-                'Reset rebuild counts and start a new observation window.',
-          ),
+          'reset': JsonSchema.boolean(description: 'Start counting again.'),
           'minCount': JsonSchema.integer(
-            description: 'Minimum rebuild count to report (default 1).',
+            description: 'Minimum rebuilds (default 1).',
           ),
         },
       ),
