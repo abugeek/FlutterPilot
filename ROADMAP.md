@@ -275,6 +275,10 @@ tools, 31,041 s between calls (gaps under 2 minutes). In tools:
 
 ### Gotchas that cost hours (don't rediscover them)
 
+- **Android emulator without a GPU (`-gpu swiftshader_indirect`, CI):** the
+  emulator process itself can die when Impeller draws (flutter/flutter#197912),
+  on CI at the first capture at text scale 2. It looks like a frozen device.
+  Run the app with `--no-enable-impeller` there.
 - **Hidden windows:** when the app window is covered/minimized the OS reports
   `AppLifecycleState.hidden` and Flutter stops frames. The SDK now pumps forced
   frames while an agent is active (`_ensureFreshFrame` in `fp_sdk.dart`).

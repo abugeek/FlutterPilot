@@ -345,6 +345,10 @@ Future<void> main() async {
         '-d',
         isHeadless ? headlessFlutterDevice : device,
         if (isHeadless) ...['-t', headlessEntrypointFile(Directory(app))],
+        // CI's emulator draws with SwiftShader, whose OpenGL ES crashes the
+        // whole emulator process under Impeller (flutter/flutter#197912):
+        // here on the first capture at text scale 2.
+        if (device.startsWith('emulator')) '--no-enable-impeller',
         ...browserFlagsFor(device),
       ],
       workingDirectory: app,
@@ -974,19 +978,6 @@ Future<void> main() async {
         {},
         ["rebuilds of the app's own widgets"],
       );
-      if (device.startsWith('emulator')) {
-        // The emulator process on CI dies inside the large-text audit. One
-        // part of it per step, so the last green line names the part.
-        for (final (label, tool, args) in [
-          ('scale 2 alone', 'set_app_settings', {'textScale': 2}),
-          ('capture at scale 2', 'capture_screenshot', <String, dynamic>{}),
-          ('audit at scale 2', 'audit_screen_health', <String, dynamic>{}),
-          ('scale back', 'set_app_settings', {'textScale': 0}),
-          ('audit with preview', 'audit_screen_health', {'preview': true}),
-        ]) {
-          await check(label, tool, args);
-        }
-      }
       for (final condition in ['largeText', 'simulatedKeyboard', 'current']) {
         await check(
           'audit captures and restores $condition',
@@ -1427,6 +1418,10 @@ Future<void> main() async {
         ['use WIDTHxHEIGHT'],
         true,
       );
+      // The first tap takes the focus (and its highlight) off the text field.
+      // Wait until its own badge (700 ms) is gone before the baseline.
+      await check('tap outside the field', 'tap_widget', {'key': 'card'});
+      await Future<void>.delayed(const Duration(seconds: 1));
       await check(
         'save baseline',
         'compare_screenshot',
