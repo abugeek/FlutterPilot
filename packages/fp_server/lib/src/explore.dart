@@ -238,6 +238,9 @@ Future<int> _search(
   final timer = Stopwatch()..start();
   Duration left() => Duration(seconds: seconds) - timer.elapsed;
   bool available() => !build.cancelled && left().inMilliseconds > 400;
+  // On a busy machine the search left no time to replay a single journey
+  // three times. Saving gets half as long again, until there are five.
+  Duration verifyLeft() => left() + Duration(seconds: seconds ~/ 2);
   final frontier = _Frontier(seed);
   final journeys = saveFlows ? _Journeys() : null;
   final shapes = <String>{};
@@ -317,14 +320,15 @@ Future<int> _search(
 
   frontier.queues.first.add(([], null));
   await drainSearch(workers, () {
-    if (!available()) return null;
-    if (checks.isNotEmpty) {
+    if (available() && checks.isNotEmpty) {
       final (id, path) = checks.removeFirst();
       return () => confirm(id, path);
     }
     // Share both worker slots and the deadline with failure discovery.
     if (journeys != null &&
-        left().inSeconds >= 4 &&
+        !build.cancelled &&
+        verifyLeft().inSeconds >= 4 &&
+        (available() || journeys.saved.length < 5) &&
         (frontier.queues.first.isEmpty || left().inSeconds <= seconds ~/ 3)) {
       final steps = journeys.take();
       if (steps != null) {
@@ -334,7 +338,7 @@ Future<int> _search(
             snapshot,
             steps,
             scenario,
-            left,
+            verifyLeft,
             attempts.add,
             () => ++journeys.replayCount,
             onUnmocked,
@@ -343,7 +347,7 @@ Future<int> _search(
         };
       }
     }
-    if (frontier.pending == 0) return null;
+    if (!available() || frontier.pending == 0) return null;
     final (path, control) = frontier.take();
     return () => visit(path, control);
   });

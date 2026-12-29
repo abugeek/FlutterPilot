@@ -40,7 +40,8 @@ class ExploreCommand extends Command<void> {
         'save-flows',
         negatable: false,
         help:
-            'Save successful journeys after three fresh replays. '
+            'Save successful journeys after three fresh replays, in up to '
+            'half the budget again. '
             'Use synthetic data and review the saved text before sharing.',
       )
       ..addOption(

@@ -125,7 +125,8 @@ wildcards to check only the passing journeys. The separate `explore-*.json`
 cases reproduce existing failures and can fail until you fix the app.
 
 The defaults are `--workers 3 --seconds 120 --seed 1`. The budget covers
-search, confirmation and any journey replays after building. Every attempt uses a new headless
+search and confirmation after building. `--save-flows` adds up to half as long
+again for its replays, until five journeys are saved. Every attempt uses a new headless
 process and data directory. It lays out the render tree and MediaQuery at
 390×844, with landscape and large-text probes. The engine's raw FlutterView
 metrics remain those of the shell. The seed shuffles candidate actions.
