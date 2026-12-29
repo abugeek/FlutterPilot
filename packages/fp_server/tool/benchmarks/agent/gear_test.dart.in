@@ -1,0 +1,135 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../lib/main.dart' as app;
+
+const task = String.fromEnvironment('CASE');
+const phase = int.fromEnvironment('PHASE');
+
+void main() {
+  testWidgets('VERDICT', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(390, 844);
+    // An agent may have left a sample order on disk. Keep the regression
+    // trip separate and share only the order made by the restart test.
+    final storage = Directory(task == 'guard' ? '.guard' : '.order');
+    storage.createSync();
+    Directory.current = storage;
+    app.main();
+    await t.pumpAndSettle();
+    Future<void> tap(String name) async {
+      final text = find.text(name).hitTestable();
+      await t.tap(text.evaluate().isEmpty ? find.byTooltip(name) : text);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    }
+
+    void see(String s) {
+      if (s.contains(r'$')) {
+        final amount = s.split(' ').last;
+        expect(find.textContaining(amount, findRichText: true).hitTestable(), findsWidgets);
+      } else {
+        expect(find.text(s).hitTestable(), findsOneWidget);
+      }
+    }
+    void absent(String s) => expect(find.text(s), findsNothing);
+    switch (task) {
+      case 'guard':
+        await tap('Add Tent');
+        await tap('Review');
+        see('Tent × 1');
+        absent('Lamp × 0');
+        await tap('Back');
+        await tap('Remove Tent');
+        await tap('Review');
+        see('Empty');
+      case 'sort':
+        await tap('Lowest price first');
+        expect(
+          t.getTopLeft(find.text('Lamp × 0')).dy,
+          lessThan(t.getTopLeft(find.text('Tent × 0')).dy),
+        );
+        await tap('Add Lamp');
+        await tap('Add Mat');
+        await tap('Add Mat');
+        await tap('Remove Mat');
+        await tap('Review');
+        see('Lamp × 1');
+        see('Mat × 1');
+        see('Total 505c');
+        await tap('Back');
+        await tap('Lowest price first');
+        await tap('Remove Lamp');
+        see('Lamp × 0');
+        see('Mat × 1');
+      case 'prices':
+        see(r'$2.05');
+        see(r'$7.50');
+        see(r'$3.00');
+        await tap('Add Lamp');
+        await tap('Add Lamp');
+        await tap('Add Tent');
+        see(r'Total $11.60');
+        await tap('Review');
+        see(r'$4.10');
+        see(r'$7.50');
+        see(r'Total $11.60');
+        absent('410c');
+      case 'clear':
+        await tap('Add Mat');
+        await tap('Add Mat');
+        await tap('Add Lamp');
+        await tap('Review');
+        await tap('Clear');
+        see('Empty');
+        see('Total 0c');
+        absent('Lamp × 1');
+        await tap('Back');
+        see('Mat × 0');
+        see('Lamp × 0');
+        await tap('Add Tent');
+        await tap('Review');
+        see('Tent × 1');
+        see('Total 750c');
+      case 'restart':
+        if (phase == 0) {
+          await tap('Add Lamp');
+          await tap('Add Lamp');
+          await tap('Add Tent');
+          see('Total 1160c');
+        } else if (phase == 1) {
+          see('Lamp × 2');
+          see('Tent × 1');
+          await tap('Remove Tent');
+          await tap('Remove Lamp');
+          await tap('Lowest price first');
+          see('Total 205c');
+        } else {
+          see('Tent × 0');
+          see('Lamp × 1');
+          expect(
+            t.getTopLeft(find.text('Lamp × 1')).dy,
+            lessThan(t.getTopLeft(find.text('Tent × 0')).dy),
+          );
+          await tap('Review');
+          see('Total 205c');
+        }
+      case 'floor':
+        for (final s in ['Lamp', 'Tent']) {
+          await tap('Add $s');
+          for (var i = 0; i < 3; i++) {
+            final remove = find.byTooltip('Remove $s');
+            if (remove.evaluate().isNotEmpty) await tap('Remove $s');
+            see('$s × 0');
+            see('Total 0c');
+          }
+        }
+        await tap('Review');
+        see('Empty');
+      default:
+        fail(task);
+    }
+  });
+}

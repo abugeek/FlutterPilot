@@ -1,0 +1,74 @@
+# Paired coding trials
+
+Run from this directory on macOS or Linux with Python 3.10+, Flutter, Dart,
+an offline pub cache and a clean, authenticated Codex CLI environment. For
+real trials use a dedicated account or machine without unrelated MCP servers,
+skills, hooks or apps. Keep the judge sources outside the agent's workspace.
+Workspace-write restricts writes. It does not hide files from a hostile reader.
+
+1. Copy `config.json` outside the repo. Set absolute paths to both checkouts
+   and the sibling `hn_reader` sample, including its path dependencies. Relative
+   paths resolve from the config file. Pin the same model and effort in both
+   argument arrays if needed. Placeholders expand to argv without a shell.
+2. Run the controls below. `prove.py` checks the start, two solutions, one
+   fault and an independent regression check per task. `self_test.py --flutter`
+   exercises actual Flutter judges on six fake-agent runs and checks resume.
+3. Run real trials with the same SDK and pub cache throughout. AOT compilation
+   and suites are heavy. Use the shared lock wrapper where applicable.
+
+```sh
+python3 self_test.py
+python3 prove.py
+python3 self_test.py --flutter
+python3 run.py --config /path/to/config.json --arms old,new --tasks all --repeat 3 --jobs 1
+```
+
+Add `none` to the arm list for a baseline without SDK, plugins, guide,
+FlutterPilot MCP or Stop check. All arms have the code-only Dart MCP.
+Use comma-separated task IDs from `tasks.json` for subsets. Trial order
+rotates by task and repeat. Use one job for timing and up to three for
+throughput. Reuse the same command and output directory to resume or
+increase repeats. Change `--out` for changed inputs. Keep raw logs, final
+messages and local paths in the ignored `benchmark-results/agent` private.
+
+## What runs
+
+* Each arm stages just its runtime packages and skill, compiles the CLI
+  and server once, and supplies the server with the app path via Codex
+  config flags. Set `"compile": false` for source mode on all arms.
+  Each trial gets a fresh temporary project with offline dependencies.
+  HN keeps its router, providers and screens, with sample APIs, transient
+  search failures and in-memory bookmarks. Gear uses plain State and files.
+  Only `sort` starts with a sorted-index mix-up. Controls are `rank`,
+  `bookmark` and `floor`.
+* No hook trust is granted. Where supported, the harness seeds the check
+  stamp with `fp check --install -c codex`, removes the transient hook
+  before Codex starts and runs `fp check --hook` itself. Exit 2 feeds
+  the check output to the same thread with `codex exec resume`, at most
+  three times. A silent hook may mean no live app, saved flow or edit.
+  It never supplies the hidden judge. Process groups are stopped after
+  commands. The headless supervisor has its own locked project lease.
+* After the agent stops, tests run against a fresh copy with instrumentation
+  initialization disabled. They use existing visible labels, gestures and
+  tooltips. Keep the existing UI vocabulary unless the task changes it.
+  Equivalent UI redesigns can require manual review. The phone case resizes
+  Best to 320 logical pixels at 2×. Restart writes and reopens twice in
+  separate Flutter processes. Guards exercise story detail, theme and feed
+  navigation or add, review, return and remove. They sample regressions.
+  These are host checks, not native-plugin or accessibility certification.
+
+## Reading results
+
+`result.json` records goal and guard separately. Solved requires both and
+a completed agent. Infrastructure errors are unscored and retried on rerun.
+Wall seconds cover agent plus feedback through the last turn, excluding
+setup, teardown and scoring. Load averages bracket that interval. Turns
+count Codex `turn.completed` events including resumes, not private model
+calls. Calls count completed tool items including shell and file changes.
+Tokens sum reported input and output, counting cached input once.
+A failed judge plus an explicit DONE or VERIFIED declaration flags a false
+claim. Missing or ambiguous declarations need review. Controls count
+production edits and self-reported bugs separately. Inspect the transcript
+before interpreting either. Summaries include counts, medians and ranges.
+Paired gains and losses use matching task and repeat. Cost differences use
+only pairs solved by both, with the first arm subtracted from the second.
