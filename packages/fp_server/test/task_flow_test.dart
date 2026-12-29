@@ -42,7 +42,7 @@ void main() {
     addTearDown(() => lib.deleteSync(recursive: true));
     File('${lib.path}/main.dart').writeAsStringSync(
       r"""final day = 'Saturday', film = 'Moss', part = 'SL-A';
-      final a = '$day · $time', b = 'Materials ${money(x)}', c = 'Doors open $time', d = '${h}h $m min on site';""",
+      final a = '$day · $time', b = 'Materials ${money(x)}', c = 'Doors open $time', d = '${h}h $m min on site', e = '$n part${n == 1 ? '' : 's'} used';""",
     );
     final copy = TaskCopy(lib);
     for (final label in [
@@ -52,6 +52,8 @@ void main() {
       'SL-A × 2',
       '1h 30 min on site',
       '11:55',
+      'Back',
+      '6 parts used',
     ]) {
       expect(copy.permits(label), isTrue, reason: label);
     }
@@ -69,6 +71,22 @@ void main() {
       'Taylor',
     );
   });
+
+  test(
+    'a failed check keeps the steps before it, a failed action does not',
+    () {
+      List<ChainStep>? kept(List<ChainStep> steps, int failed) =>
+          TaskFlow.beforeFailedCheck('execute_action_chain', steps, {
+            'completedSteps': failed - 1,
+            'failedStep': failed,
+          });
+      expect(kept([input, tap, check], 3), [input, tap]);
+      expect(kept([input, tap, check], 2), isNull);
+      expect(kept([input, check], 9), isNull);
+      expect(TaskFlow.beforeFailedCheck('assert_widget', null, null), isEmpty);
+      expect(TaskFlow.beforeFailedCheck('tap_widget', null, null), isNull);
+    },
+  );
 
   test('a tap that waits is saved as a tap and a wait', () {
     final task = TaskFlow()

@@ -345,10 +345,23 @@ extension _AgentSession on _FlutterPilotServerBase {
           !call.sent &&
           result.structuredContent?['status'] == 'refused';
       if (track && !switching && !refusedSave) {
-        if (call.unknown ||
-            call.cancelled ||
-            result.isError ||
-            _taskDevice?.matches(_activeContext) != true) {
+        final sure =
+            !call.unknown &&
+            !call.cancelled &&
+            _taskDevice?.matches(_activeContext) == true;
+        final kept = sure && result.isError
+            ? TaskFlow.beforeFailedCheck(
+                name,
+                call.steps,
+                result.structuredContent,
+              )
+            : null;
+        if (kept != null) {
+          _taskFlow.add(
+            kept,
+            approved: result.structuredContent?['recordableText'] == true,
+          );
+        } else if (!sure || result.isError) {
           _taskFlow.drop('Failed or uncertain $name.');
         } else if (name == 'hot_reload') {
           _taskFlow.reload(restart: validated['restart'].toString() == 'true');

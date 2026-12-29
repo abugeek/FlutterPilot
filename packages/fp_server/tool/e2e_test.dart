@@ -1852,6 +1852,20 @@ void main() {
           ['2/2 steps done'],
         );
         await check(
+          'a failed check does not lose the recorded steps',
+          'execute_action_chain',
+          {
+            'steps': [
+              {
+                'tool': 'assert_widget',
+                'arguments': {'text': 'Not on this screen', 'exact': true},
+              },
+            ],
+          },
+          ['stopped after 0/1'],
+          true,
+        );
+        await check(
           'save a completed chain after argument repair',
           'execute_action_chain',
           {'saveFlow': 'repaired', 'includePrevious': true, 'steps': []},

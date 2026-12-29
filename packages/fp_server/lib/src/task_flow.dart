@@ -48,6 +48,29 @@ class TaskFlow {
     _steps.addAll(steps);
   }
 
+  /// What ran before a check found something else on screen. The check only
+  /// looked, so the app is where these steps left it. Null for any other
+  /// failure, which may have stopped halfway through an action.
+  static List<ChainStep>? beforeFailedCheck(
+    String tool,
+    List<ChainStep>? steps,
+    Map<String, dynamic>? verdict,
+  ) {
+    const checks = {'assert_widget', 'wait_for'};
+    if (checks.contains(tool)) return const [];
+    final failed = verdict?['failedStep'];
+    if (tool != 'execute_action_chain' ||
+        steps == null ||
+        failed is! int ||
+        failed < 1 ||
+        failed > steps.length ||
+        verdict?['completedSteps'] != failed - 1 ||
+        !checks.contains(steps[failed - 1].tool)) {
+      return null;
+    }
+    return steps.sublist(0, failed - 1);
+  }
+
   /// A reload keeps state, so include the entire setup, checks and all.
   /// A restart starts the second journey from scratch.
   Map<String, List<ChainStep>> plans(String name, List<ChainStep> last) {
@@ -99,6 +122,24 @@ class TaskCopy {
       if (file.path.endsWith('.dart')) ...dartStrings(file.readAsStringSync()),
   };
 
+  // Flutter's own tooltips and dialog buttons (English defaults).
+  static const _framework = {
+    'Back',
+    'Cancel',
+    'Clear text',
+    'Close',
+    'Delete',
+    'Dismiss',
+    'More',
+    'Next month',
+    'Next page',
+    'OK',
+    'Open navigation menu',
+    'Previous month',
+    'Previous page',
+    'Search',
+    'Show menu',
+  };
   static final _timeOrPrice = RegExp(r'^[$€£]?\d{1,2}[:.]\d{2}$');
   static final _count = RegExp(r'\b\d{1,3}\b');
   static final _selector = RegExp(r"^\w+\['([^']+)'\]$");
@@ -107,6 +148,7 @@ class TaskCopy {
     if (!TaskFlow.publicLabel(value)) return false;
     final label = _selector.firstMatch(value)?[1] ?? value;
     return TaskFlow.synthetic.hasMatch(label) ||
+        _framework.contains(label) ||
         _timeOrPrice.hasMatch(label) ||
         _labels.contains(label) ||
         _labels.contains(label.replaceAll(_count, '#')) ||
@@ -132,7 +174,7 @@ class TaskCopy {
       if (!rest.contains(part)) continue;
       rest = rest.replaceAll(
         RegExp(
-          '(?<![\\p{L}\\d])${RegExp.escape(part)}(?![\\p{L}\\d])',
+          '(?<![\\p{L}\\d])${RegExp.escape(part)}s?(?![\\p{L}\\d])',
           unicode: true,
         ),
         ' ',
