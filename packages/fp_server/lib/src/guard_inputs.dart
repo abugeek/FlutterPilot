@@ -277,16 +277,17 @@ class FlowCache {
     );
     for (final stamp in stamps) {
       final data = jsonDecode(stamp.readAsStringSync()) as Map;
-      deps.addAll((data['inputs'] as List).cast<String>());
-      outputs.addAll((data['outputs'] as List).cast<String>());
+      // Windows mixes / and \ in these. Compare one spelling.
+      deps.addAll((data['inputs'] as List).cast<String>().map(p.normalize));
+      outputs.addAll((data['outputs'] as List).cast<String>().map(p.normalize));
     }
-    final kernel = p.join(bundle, 'kernel_blob.bin');
+    final kernel = p.normalize(p.join(bundle, 'kernel_blob.bin'));
     const flag = '-dTargetFile=';
     final target = command
         .firstWhere((e) => e.startsWith(flag))
         .substring(flag.length);
     if (!outputs.contains(kernel) ||
-        !deps.contains(p.join(p.dirname(tool), target))) {
+        !deps.contains(p.normalize(p.join(p.dirname(tool), target)))) {
       throw const FormatException('Incomplete build stamps');
     }
     deps.removeWhere((file) => p.isWithin(dir.path, file));
@@ -294,7 +295,7 @@ class FlowCache {
       for (final file in Directory(
         bundle,
       ).listSync(recursive: true, followLinks: false))
-        if (file is File) file.path,
+        if (file is File) p.normalize(file.path),
       for (final name in [
         'engine.stamp',
         'flutter_tools.snapshot',
@@ -302,7 +303,7 @@ class FlowCache {
         'dart-sdk/bin/snapshots/frontend_server_aot.dart.snapshot',
         'artifacts/engine/common/flutter_patched_sdk/platform_strong.dill',
       ])
-        p.join(flutter, 'bin/cache', name),
+        p.normalize(p.join(flutter, 'bin/cache', name)),
     ]);
     final digests = SplayTreeMap<String, String>.of(inputs.files);
     for (final file in deps) {

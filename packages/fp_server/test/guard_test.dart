@@ -151,7 +151,8 @@ void main() {
       final asset = write('app/images/a', 'a' * 1048576);
       final external = write('package/lib/file.dart', 'aa');
       final entry = write('app/.dart_tool/flutterpilot/guard_main.dart', 'aa');
-      final bundle = '${app.path}/.dart_tool/flutterpilot/bundle';
+      // Another spelling of the paths in the stamp, as / and \ are on Windows.
+      final bundle = '${app.path}/./.dart_tool/flutterpilot/bundle';
       final kernel = write(
         'app/.dart_tool/flutterpilot/bundle/kernel_blob.bin',
         'aa',
