@@ -248,6 +248,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
             'or type with count.';
 
         String? failureKind;
+        var diagnosis = '';
         Future<_ExtensionResult> checkCall(
           String extension,
           Map<String, dynamic> args,
@@ -263,6 +264,9 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           final details = assertionErrorDetails(result.errorMessage);
           if (details == null) return result;
           failureKind = details.kind;
+          if (_flow == null && diagnosis.isEmpty) {
+            diagnosis = await _why(args: args, kind: failureKind);
+          }
           final note = switch (details.kind) {
             'loading' =>
               ' A progress indicator is visible. Wait for the expected result before editing.',
@@ -392,7 +396,9 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           return withVerdict(
             CallToolResult(
               isError: !allPassed,
-              content: [TextContent(text: outBuffer.toString().trim())],
+              content: [
+                TextContent(text: '${outBuffer.toString().trim()}$diagnosis'),
+              ],
             ),
             assertWidgetVerdict(
               check: 'batch',
@@ -419,7 +425,12 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           );
         }
         return withVerdict(
-          eval.res.toCallToolResult(),
+          diagnosis.isEmpty
+              ? eval.res.toCallToolResult()
+              : _ExtensionResult.error(
+                  '${eval.res.errorMessage}$diagnosis',
+                  eval.res.errorCategory,
+                ).toCallToolResult(),
           assertWidgetVerdict(
             check: eval.check,
             expected: eval.expected,
