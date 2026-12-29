@@ -60,6 +60,10 @@ void main() {
       'target': key,
       'text': 'example',
     };
+    for (final key in ['first', 'second', 'third']) {
+      final response = await call('enterText', {'key': key, 'text': 'sample'});
+      expect(jsonDecode(response.result!)['recordableText'], key == 'first');
+    }
     expect((await chain([type('first')]))['recordableText'], true);
     for (final key in [
       'second',

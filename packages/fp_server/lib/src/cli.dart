@@ -102,6 +102,7 @@ Future<void> runFlutterPilotServer(List<String> args) async {
     )
     ..addFlag('flow-guard', hide: true, negatable: false)
     ..addOption('flow-workers', hide: true)
+    ..addOption('flow-accept', hide: true)
     ..addFlag('explore-save-flows', hide: true, negatable: false)
     ..addOption('explore-seconds', hide: true)
     ..addOption('explore-seed', hide: true)
@@ -149,6 +150,16 @@ Future<void> runFlutterPilotServer(List<String> args) async {
             seed: int.parse(results['explore-seed'] as String),
             saveFlows: results['explore-save-flows'] as bool,
             scenario: results['explore-scenario'] as String?,
+          ),
+        );
+      }
+      if (results['flow-accept'] case final String id) {
+        exit(
+          await acceptFlowChange(
+            projectRoot ?? Directory.current,
+            id,
+            results.rest.single,
+            workers: int.parse(workers),
           ),
         );
       }

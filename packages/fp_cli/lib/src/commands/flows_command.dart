@@ -28,6 +28,11 @@ class FlowsCommand extends Command<void> {
         defaultsTo: '2',
         help: 'Maximum concurrent apps.',
       )
+      ..addOption(
+        'accept',
+        help:
+            'Accept one intentional text change using the command printed on failure.',
+      )
       ..addOption('local', help: 'FlutterPilot checkout.')
       ..addOption('server', help: 'Server executable.');
   }
@@ -39,6 +44,17 @@ class FlowsCommand extends Command<void> {
     final workers = int.tryParse(args['workers'] as String);
     if (workers == null || workers < 1) {
       usageException('Choose a positive --workers count.');
+    }
+    if (args['accept'] case final String id) {
+      if (args.rest.length != 1) {
+        usageException('Use the exact command from the failed check.');
+      }
+      return runHeadlessCommand(project, args, [
+        '--flow-workers=$workers',
+        '--flow-accept=$id',
+        '--',
+        args.rest.single,
+      ]);
     }
     await runHeadlessCommand(project, args, [
       '--flow-workers=$workers',

@@ -1,15 +1,17 @@
 ---
 name: flutterpilot
-description: Inspect, drive and debug a running Flutter app through FlutterPilot's MCP tools — widget tree and screenshots, taps and text by key/selector/visible text, assertions, state injection, crash reports, visual regression, network mocking, performance profiling.
+description: Drive, inspect and test a running Flutter app with FlutterPilot MCP.
 ---
 
 # FlutterPilot Agent Skill
 
-Start with `get_app_summary` to see the running app and its capabilities.
+Start with `get_app_summary`. If idle with fp_sdk, call `launch_app(device: "headless")`.
+Before editing, drive a nearby transaction that must keep working. End with
+`assert_widget`. Edit, `hot_reload`, then check the new outcome in
+`execute_action_chain` ending with another assertion. Set `saveFlow: "search", includePrevious: true`
+to replay and keep both. Use public labels and synthetic input (`sample` or 1–3 digits). Run `fp check`.
 
 ## When to Use
-- Tap or type by label or key.
-- `fp check` replays saved flows after edits. Use `fp check --install` for a Stop hook. See `docs/flows.md`.
 - `fp explore [--scenario NAME]` finds failures in trusted test apps. `--save-flows` keeps journeys after 3 fresh passes. Only SDK HTTP is guarded.
 - `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
@@ -51,7 +53,7 @@ call_tool("fill_form", {
   "submitWith": "Button['Continue']"
 })
 
-// Save a passing chain with synthetic data for fp check
+// Save a standalone chain
 call_tool("execute_action_chain", {
   "saveFlow": "search",
   "steps": [

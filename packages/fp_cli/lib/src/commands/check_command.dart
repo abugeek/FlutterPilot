@@ -133,8 +133,8 @@ class CheckCommand extends Command<void> {
     if (problem == null) return;
     stderr.writeln(
       'FlutterPilot check failed. '
-      'Fix this before you finish. If your changes are not the cause, say so '
-      'and finish.',
+      'Check the failed step against the request. Accept only intentional changes. '
+      'Fix regressions and run fp check. If unrelated, explain and finish.',
     );
     exitCode = 2;
   }

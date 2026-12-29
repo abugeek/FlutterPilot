@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 41656 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 41761 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -280,7 +280,8 @@ Run steps until failure.
 | `steps` | array | yes | Ordered {tool, arguments} steps. |
 | `review` | boolean | no | Screenshot and design audit. |
 | `rows` | array | no | Repeat field edits + checks with {{column}} text. |
-| `saveFlow` | string | no | Name for fp check. Include assert_widget. |
+| `saveFlow` | string | no | Save after fresh replays. End with assert_widget. |
+| `includePrevious` | boolean | no | Include prior synthetic steps for saveFlow. |
 | `scenario` | string | no | Mocks for saveFlow. |
 | `exportAsTest` | boolean | no |  |
 | `testName` | string | no |  |

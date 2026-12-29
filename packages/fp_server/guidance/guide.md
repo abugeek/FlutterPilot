@@ -21,7 +21,7 @@ Use `diff: true` to skip repeats.
 - `enter_text(key, text)` sets a field. Pass "" to clear or `press_key("enter")` to submit.
 - `press_key(key)` handles Tab, Escape, arrows and shortcuts. Back dismisses the Android keyboard first and never quits at root.
 - `fill_form(fields, submitWith)` sets fields and checkboxes
-- `execute_action_chain(steps)` takes `[{tool, arguments}]`. Add `saveFlow: "search"` with `assert_widget` to save a passing chain for `fp check`. Use test data.
+- `execute_action_chain(steps)` takes `[{tool, arguments}]`. Assert a nearby journey before editing. After `hot_reload`, assert the new result with `saveFlow: "search", includePrevious: true`. Synthetic data only.
 - `gesture_widget(key, gesture)` - swipe (direction, distance), drag (fromKey, toKey), pinch (scale), focus, slide (value); `scroll_into_view`, `toggle_checkbox` (also a checkbox inside a tappable row)
 - `navigate_to(route)` — jump to a route (action push/replace with go_router; deepLink:true)
 Read route, diff and controls before rechecking.

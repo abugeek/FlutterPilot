@@ -1730,17 +1730,18 @@ void main() {
           'steps': [
             {
               'tool': 'enter_text',
-              'arguments': {'key': 'Name', 'text': 'Pilot'},
+              'arguments': {'key': 'Name', 'text': 'sample'},
             },
             {
               'tool': 'assert_widget',
-              'arguments': {'text': 'Pilot', 'exact': true},
+              'arguments': {'text': 'sample', 'exact': true},
             },
           ],
         },
         [
           '2/2 steps done',
           if (isHeadless) 'Saved flutterpilot/flows/typed.json',
+          if (isHeadless) '2 fresh replays',
         ],
         false,
         Duration.zero,
@@ -3280,9 +3281,12 @@ class _Mcp {
       }),
     );
     final operation = params['name'] as String? ?? method;
-    // Only generating and running the integration test needs minutes.
+    // Both test writers build and run a separate app. Keep probing the
+    // original fixture during the build.
     final limit =
-        operation == 'generate_test' && params['arguments']?['name'] != null
+        operation == 'generate_test' && params['arguments']?['name'] != null ||
+            operation == 'execute_action_chain' &&
+                params['arguments']?['saveFlow'] != null
         ? const Duration(minutes: 10)
         : null;
     return guard?.watch(operation, c.future, limit: limit) ??
