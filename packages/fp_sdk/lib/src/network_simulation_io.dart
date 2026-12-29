@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'network_simulation.dart';
+import 'wait_error_watch.dart';
 
 /// Puts every `dart:io` [HttpClient] (and so `package:http`, Dio and raw
 /// `HttpClient` code) under [NetworkSimulation]. A client the app builds
@@ -71,6 +72,9 @@ class _SimulatedClient implements HttpClient {
         osError: OSError('Connection reset by peer', 104),
       );
     }
+    // openUrl returns before the body arrives. Once a real request has
+    // escaped the mocks we cannot prove this isolate is idle.
+    WaitActivity.untrackedRequest = true;
     return send();
   }
 

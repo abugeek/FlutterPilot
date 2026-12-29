@@ -219,6 +219,7 @@ Future<void> _ensureFreshFrame() async {
     }
   });
   // While pumping fast, the screen is at most one frame old: no need to wait.
+  WaitActivity.ignore(_forcedFrames!);
   if (binding.framesEnabled || (alreadyPumping && !wasSlow)) return;
   binding.scheduleForcedFrame();
   await binding.endOfFrame.timeout(
@@ -592,6 +593,15 @@ class FlutterPilot {
     } catch (_) {
       return true;
     }
+  }
+
+  static bool _waitBusy() {
+    final scheduler = SchedulerBinding.instance;
+    return WaitActivity.busy ||
+        scheduler.hasScheduledFrame ||
+        scheduler.transientCallbackCount > 0 ||
+        scheduler.schedulerPhase != SchedulerPhase.idle ||
+        _progressShowing();
   }
 
   /// Whether a progress indicator is on screen: the action started work

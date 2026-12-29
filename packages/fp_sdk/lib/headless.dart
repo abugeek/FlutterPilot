@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'fp_sdk.dart';
 import 'src/headless_plugins.dart';
 import 'src/headless_flow.dart';
+import 'src/wait_error_watch.dart';
 
 /// Where this run keeps its files. From the environment and not compiled in,
 /// so that every headless run of an app shares one build.
@@ -40,6 +41,7 @@ void runHeadless(Function appMain) {
         library: 'uncaught in the app',
       ),
     ),
+    zoneSpecification: WaitActivity.zone,
   );
 
   final flow = Platform.environment['FLUTTERPILOT_FLOW'];

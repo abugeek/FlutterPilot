@@ -2,101 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'headless.dart';
 
-/// Snapshot local inputs, not the build, test results or SDK/pub cache.
-/// Compare sets as well as contents: deletions and checkout with old mtimes
-/// must invalidate the resident compiler too.
-class GuardInputs {
-  final files = <String, String>{};
-  final dart = <String, String>{};
-  final scenarios = <String, String>{};
-
-  GuardInputs(Directory root, File config) {
-    void add(File f, {bool fixture = false, bool library = false}) {
-      final path = p.normalize(f.absolute.path);
-      final source = library && path.endsWith('.dart');
-      final stat = f.statSync();
-      final inputs = fixture
-          ? scenarios
-          : source
-          ? dart
-          : files;
-      inputs[path] = source || stat.size < 1024 * 1024
-          ? sha256.convert(f.readAsBytesSync()).toString()
-          : '${stat.size}:${stat.modified.microsecondsSinceEpoch}';
-    }
-
-    void scan(Directory dir, {bool library = false, bool top = true}) {
-      if (!dir.existsSync()) return;
-      for (final entry in dir.listSync(followLinks: false)) {
-        if (entry is Directory) {
-          final name = p.basename(entry.path);
-          // lib/build/ and lib/test/ can contain real application code.
-          if (library ||
-              !const {
-                '.git',
-                '.dart_tool',
-                '.gradle',
-                '.symlinks',
-                '.idea',
-                'Pods',
-                '.claude',
-                '.codex',
-                '.vscode',
-                'build',
-                'ephemeral',
-                'node_modules',
-                'flutterpilot',
-                'test',
-                'integration_test',
-                'coverage',
-              }.contains(name)) {
-            scan(entry, library: library || (top && name == 'lib'), top: false);
-          }
-        } else if (entry is File && p.basename(entry.path) != '.git') {
-          add(entry, library: library);
-        }
-      }
-    }
-
-    add(config);
-    final packages = jsonDecode(config.readAsStringSync())['packages'] as List;
-    for (final package in packages) {
-      final uri = package['rootUri'] as String;
-      if (uri.startsWith('../') && uri != '../') {
-        scan(Directory.fromUri(config.uri.resolve(uri)));
-      }
-    }
-    scan(root);
-    final launch = File(p.join(root.path, 'flutterpilot', 'launch.json'));
-    if (launch.existsSync()) add(launch);
-    for (final name in ['scenarios', 'flows']) {
-      final dir = Directory(p.join(root.path, 'flutterpilot', name));
-      if (dir.existsSync()) {
-        for (final file in dir.listSync(followLinks: false).whereType<File>()) {
-          if (file.path.endsWith('.json')) add(file, fixture: true);
-        }
-      }
-    }
-  }
-
-  bool fixturesChanged(GuardInputs old) =>
-      scenarios.length != old.scenarios.length ||
-      scenarios.keys.any((k) => scenarios[k] != old.scenarios[k]);
-
-  bool rebuild(GuardInputs old) =>
-      files.length != old.files.length ||
-      files.keys.any((k) => files[k] != old.files[k]);
-
-  List<String> changed(GuardInputs old) => [
-    for (final k in {...dart.keys, ...old.dart.keys})
-      if (dart[k] != old.dart[k]) k,
-  ];
-}
+export 'guard_inputs.dart';
 
 /// The reset + recompile protocol Flutter uses for a hot restart. Produce
 /// one FULL kernel, shared by all the views. Never write over a mapped file.
@@ -161,20 +71,29 @@ class GuardCompiler {
     unawaited(process.stdin.done.catchError((_) {}));
   }
 
+  // Seed the incremental compiler while the shells use the assembled
+  // kernel. Never replace it behind their backs, even with identical code.
+  Future<void> prime() async {
+    await _start();
+    _process!.stdin.writeln('compile $main');
+    await _result();
+    output.deleteSync();
+  }
+
   Future<void> compile(List<String> changed) async {
-    if (_process == null) {
-      await _start();
-      _process!.stdin.writeln('compile $main');
-    } else {
-      final key = 'fp-${DateTime.now().microsecondsSinceEpoch}';
-      final input = _process!.stdin;
-      input.writeln('reset');
-      input.writeln('recompile $main $key');
-      for (final path in changed) {
-        input.writeln(File(path).uri);
-      }
-      input.writeln(key);
+    final key = 'fp-${DateTime.now().microsecondsSinceEpoch}';
+    final input = _process!.stdin;
+    input.writeln('reset');
+    input.writeln('recompile $main $key');
+    for (final path in changed) {
+      input.writeln(File(path).uri);
     }
+    input.writeln(key);
+    await _result();
+    output.renameSync(kernel.path);
+  }
+
+  Future<void> _result() async {
     String? boundary;
     final messages = <String>[];
     while (await _lines.moveNext()) {
@@ -186,7 +105,6 @@ class GuardCompiler {
           throw FormatException('Compile failed. ${messages.join("\n")}');
         }
         _process!.stdin.writeln('accept');
-        output.renameSync(kernel.path);
         return;
       } else if (line != boundary && messages.length < 12) {
         messages.add(line);

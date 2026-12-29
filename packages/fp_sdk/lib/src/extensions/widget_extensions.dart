@@ -887,6 +887,7 @@ extension _WidgetExtensions on FlutterPilot {
     Duration within, {
     String? visibility,
     bool forTap = false,
+    WaitErrorWatch? errors,
   }) async {
     Element? lookup() => visibility == null
         ? PilotWidgetInspector.findElement(target, forTap: forTap)
@@ -908,6 +909,7 @@ extension _WidgetExtensions on FlutterPilot {
       );
       final element = lookup();
       if (element != null) return element;
+      if (errors?.reason() != null) return null;
     }
     return null;
   }
@@ -2550,6 +2552,7 @@ extension _WidgetExtensions on FlutterPilot {
       // a spinner label); matching what is already there is no wait at all.
       final gone = parameters['gone'] == 'true';
       final errors = WaitErrorWatch(
+        busy: FlutterPilot._waitBusy,
         enabled: parameters['stopOnError'] == 'true',
       );
       while (DateTime.now().isBefore(deadline)) {
@@ -2880,16 +2883,24 @@ extension _WidgetExtensions on FlutterPilot {
             case 'wait_for' || 'waitFor' when target != null:
               final ms =
                   int.tryParse(item['timeoutMs']?.toString() ?? '3000') ?? 3000;
+              final errors = WaitErrorWatch(
+                enabled: true,
+                busy: FlutterPilot._waitBusy,
+                fresh: parameters['failOnError'] == 'true',
+              );
               final found = await _awaitTarget(
                 target,
                 Duration(milliseconds: ms),
+                errors: errors,
                 visibility: item['visibility']?.toString() ?? 'visible',
               );
               r = found != null
                   ? (status: 'ok', error: null)
                   : (
-                      status: 'timeout',
-                      error: 'Widget "$target" did not appear within ${ms}ms.',
+                      status: errors.stopped == null ? 'timeout' : 'appError',
+                      error: errors.stopped == null
+                          ? 'Widget "$target" did not appear within ${ms}ms.'
+                          : 'Widget "$target": ${errors.stopped}',
                     );
             case 'clear_text' || 'clearTextField' when target != null:
               r = await _enterTextInto(target, '');
@@ -2926,20 +2937,27 @@ extension _WidgetExtensions on FlutterPilot {
               final ms =
                   int.tryParse(item['timeoutMs']?.toString() ?? '5000') ?? 5000;
               final deadline = DateTime.now().add(Duration(milliseconds: ms));
+              final errors = WaitErrorWatch(
+                enabled: true,
+                busy: FlutterPilot._waitBusy,
+                fresh: parameters['failOnError'] == 'true',
+              );
               var reached = NavigationTracker.currentRoute == target;
               while (!reached && DateTime.now().isBefore(deadline)) {
                 await InteractionManager.nextFrameOrPoll(
                   const Duration(milliseconds: 50),
                 );
                 reached = NavigationTracker.currentRoute == target;
+                if (!reached && errors.reason() != null) break;
               }
               r = reached
                   ? (status: 'ok', error: null)
                   : (
-                      status: 'timeout',
+                      status: errors.stopped == null ? 'timeout' : 'appError',
                       error:
+                          errors.stopped ??
                           'Timeout: route "$target" not reached within ${ms}ms '
-                          '(currently on "${NavigationTracker.currentRoute}")',
+                              '(currently on "${NavigationTracker.currentRoute}")',
                     );
             case 'double_tap' || 'doubleTap' when target != null:
               final g = await _performPointGesture(

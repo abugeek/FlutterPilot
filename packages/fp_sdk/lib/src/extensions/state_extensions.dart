@@ -143,6 +143,8 @@ extension _StateExtensions on FlutterPilot {
       final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
       String? lastValue;
       final errors = WaitErrorWatch(
+        busy: FlutterPilot._waitBusy,
+        state: name,
         enabled: parameters['stopOnError'] == 'true',
       );
       while (DateTime.now().isBefore(deadline)) {

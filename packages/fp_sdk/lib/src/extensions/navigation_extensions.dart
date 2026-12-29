@@ -172,6 +172,7 @@ extension _NavigationExtensions on FlutterPilot {
       }
       final deadline = DateTime.now().add(Duration(milliseconds: timeoutMs));
       final errors = WaitErrorWatch(
+        busy: FlutterPilot._waitBusy,
         enabled: parameters['stopOnError'] == 'true',
       );
       while (DateTime.now().isBefore(deadline)) {

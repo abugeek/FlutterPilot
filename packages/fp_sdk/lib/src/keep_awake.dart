@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import 'wait_error_watch.dart';
+
 /// Keeps the device screen on while an agent is driving the app, so a real
 /// phone does not dim and lock halfway through a test. Released
 /// [idleRelease] after the last FlutterPilot call, so the phone sleeps
@@ -25,6 +27,7 @@ class KeepAwake {
     if (!_enabled || kReleaseMode) return;
     _release?.cancel();
     _release = Timer(idleRelease, _drop);
+    WaitActivity.ignore(_release!);
     if (_held) return;
     _held = true;
     _set(true);

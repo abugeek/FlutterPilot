@@ -275,13 +275,16 @@ Future<void> main() async {
       });
       flow.writeAsStringSync(jsonEncode(steps));
       final check = ['run', '${repo}packages/fp_cli/bin/fp.dart', 'check'];
-      Future<String> worker(int use) async {
+      Future<String> worker(int use, {bool restored = false}) async {
         final output = await sh(
           'dart',
           check,
           cwd: app,
           environment: {'FP_GUARD_TRACE': '1'},
         );
+        if (restored && !output.contains('Validated snapshot')) {
+          throw 'No validated guard snapshot: $output';
+        }
         final id = RegExp('pid ([0-9]+), use $use,').firstMatch(output)?[1];
         if (id == null) throw 'No warm worker trace: $output';
         return id;
@@ -300,6 +303,10 @@ Future<void> main() async {
           flow.readAsStringSync().replaceFirst('Alternate', 'Edited'),
         );
         if (await worker(2) != first) throw 'Shell was replaced between edits';
+        await sh('dart', [...check, '--stop'], cwd: app);
+        // The cached bundle still says Alternate. The new guard must
+        // invalidate the edited library before launching any shell.
+        await worker(1, restored: true);
         print(
           '✅ fp check replays edited code with clean static, storage and mocks',
         );

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:clock/clock.dart';
 
+import 'ai_overlay_manager.dart';
 import 'explore_screen.dart';
 import 'network_simulation_io.dart';
 import 'restart_store.dart';
@@ -14,6 +15,9 @@ void startHeadlessFlow(File file, void Function() start) {
   if (seed.remove('windowSize') case final String size) {
     ExploreScreen.prepare(size);
   }
+  // A disposable shell has no observer for the tap ripple. Its ticker
+  // and dismissal timer would make an idle app look busy after every tap.
+  AiOverlayManager.enabled = false;
   RestartStore.save(seed);
   guardFlowHttp(
     () {
