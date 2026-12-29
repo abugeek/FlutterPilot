@@ -58,6 +58,31 @@ diff --git a/lib/shop.dart b/lib/shop.dart
     expect(button, isNot(contains('lib/shop.dart:23')));
   });
 
+  test('an exact visible key is not evidence of a late text match', () {
+    final text = why(
+      args: {'text': 'send'},
+      kind: 'textNotVisible',
+      view: const {
+        'visible': [
+          {'key': 'send'},
+        ],
+      },
+    );
+    expect(text, isNot(contains('flaky')));
+  });
+
+  test('changing a key alone does not replace visible text', () {
+    for (final prefix in ['ValueKey(', "Text('Cart', key: ValueKey("]) {
+      final text = failureDiagnosis(
+        patch: patch.replaceAll('Text(', prefix),
+        package: 'store',
+        args: {'text': 'Place order'},
+        kind: 'textNotVisible',
+      );
+      expect(text, isNot(contains('Possible edit')));
+    }
+  });
+
   test('app frame and caught error bind exactly including package name', () {
     expect(
       why(location: 'package:store/shop.dart:21:7'),

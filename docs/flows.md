@@ -234,11 +234,12 @@ After a failed or unsupported action, restart and drive the journey again.
 Switching devices or successfully saving clears the history.
 
 If an exact text assertion fails, look for the step, old text and a possible
-replacement on screen. For a single matching public label the failure offers
-`fp flows --accept` with the exact arguments. Review the change against the
-request first. Only that command updates the assertion, after two fresh
-passes and a check that the original file is unchanged. For ambiguous
-screens, fields or compound assertions, review the file manually.
+replacement on screen. For a single public label with only a case or small
+number change, the failure can offer `fp flows --accept` with the exact
+arguments. Review the change against the request first. Only that command
+updates the assertion, after two fresh passes and a check that the original
+file is unchanged. For ambiguous screens, fields or compound assertions,
+review the file manually.
 
 For a generated Dart integration test use
 `generate_test(start: true)` before driving and `generate_test(name: "search")`
@@ -292,3 +293,5 @@ bodies can contain data the SDK cannot classify.
   (including an overflow) fails the run with exit 1. Look for a 1-based
   step and a screenshot under `flutterpilot/reports/` when available.
   These can contain app data. Errors after the last check can be missed.
+  If an action starts background work, use `wait_for` on its completion
+  signal before the final assertion. Even `--all` stops at the end of the flow.

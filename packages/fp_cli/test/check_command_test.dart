@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -53,6 +54,26 @@ void main() {
         }
       },
     );
+
+    test('edits under a configured non-lib target wake the hook', () {
+      final check = ChangeCheck(root.path);
+      final at = DateTime(2026);
+      final launch = write('flutterpilot/launch.json', at);
+      for (final flags in [
+        ['-t', 'test/dev.dart'],
+        ['--target=test/dev.dart'],
+      ]) {
+        launch.writeAsStringSync(
+          jsonEncode({
+            'command': ['flutter', 'run', ...flags],
+          }),
+        );
+        final target = write('test/dev.dart', at);
+        check.done(check.lastEdit());
+        target.deleteSync();
+        expect(check.isNew(check.lastEdit()), isTrue);
+      }
+    });
 
     test('nothing until a Dart file changes, here or in a folder package', () {
       write('app/lib/main.dart', DateTime(2026, 1, 1));
@@ -158,6 +179,29 @@ while read'''),
         expect(hook.stdout, contains('not verified'), reason: 'run $i');
       }
       expect((await check([])).exitCode, 1);
+
+      // A deadline on one branch must not swallow the other's failure.
+      final slow = server.readAsStringSync();
+      server.writeAsStringSync(
+        slow.replaceAll('Not connected', 'Syntax errors on disk: broken'),
+      );
+      final failed = await check(['--hook']);
+      expect(failed.exitCode, 2);
+      expect(failed.stderr, contains('broken'));
+      expect(failed.stdout, isNot(contains('No failure')));
+
+      main.writeAsStringSync('// next edit');
+      server.writeAsStringSync(
+        slow
+            .replaceAll('Not connected', 'No answer to tools/call in 45 s.')
+            .replaceFirst("""'"UNFINISHED Still running"' 1""", '0'),
+      );
+      final timeout = await check([]);
+      expect(timeout.exitCode, 1);
+      expect(timeout.stdout, contains('UNFINISHED'));
+      final retry = await check(['--hook']);
+      expect(retry.exitCode, 0);
+      expect(retry.stdout, contains('not verified'));
     },
     testOn: '!windows',
     timeout: const Timeout(Duration(minutes: 2)),
@@ -241,6 +285,18 @@ while read'''),
         status == null ? null : {'status': status},
       );
       expect(CheckCommand.verdict(answer).problem, isNotNull);
+    }
+  });
+
+  test('a reload deadline is unfinished, not an absent app', () {
+    for (final message in [
+      'No answer to tools/call in 45 s. Check the app before retrying.',
+      'No answer from the app within 5 s, so it cannot take a hot reload now; nothing was reloaded.',
+    ]) {
+      expect(
+        () => CheckCommand.verdict(McpAnswer(true, message, const [])),
+        throwsA(isA<TimeoutException>()),
+      );
     }
   });
 

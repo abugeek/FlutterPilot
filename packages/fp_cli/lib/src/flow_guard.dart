@@ -91,7 +91,9 @@ class FlowGuard {
               mode: ProcessStartMode.detached,
             );
             started = true;
-          } else if (clock.elapsed.inSeconds > 15) {
+          } else if (!request.existsSync() && clock.elapsed.inSeconds > 15) {
+            // Until the guard claims the request it may still be starting
+            // (particularly a source checkout under load).
             throw StateError(
               'Guard exited without a verdict. Check fp_server version.',
             );

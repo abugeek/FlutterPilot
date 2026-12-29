@@ -176,6 +176,16 @@ class FlowImpact {
 
   bool unaffected(String name) => _passed.containsKey(name);
 
+  /// Revoke previous verdicts before starting a replay. A killed guard
+  /// cannot publish the failures it has seen at the end of the batch.
+  void begin(Iterable<String> names) {
+    var revoked = false;
+    for (final name in names) {
+      if (_passed.remove(name) != null) revoked = true;
+    }
+    if (revoked) save();
+  }
+
   void record(String name, FlowCoverage? coverage) {
     _passed.remove(name);
     if (coverage == null || coverage.hits.isEmpty) return;

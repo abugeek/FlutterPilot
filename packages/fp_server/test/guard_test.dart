@@ -58,6 +58,22 @@ void main() {
     },
   );
 
+  test('the configured target can be inside a normally skipped folder', () {
+    final config = write('.dart_tool/package_config.json', '{"packages":[]}');
+    final target = write('test/dev.dart', 'East');
+    final helper = write('test/build/part.dart', 'old');
+    write(
+      'flutterpilot/launch.json',
+      '{"command":["flutter","run","-t","test/dev.dart"]}',
+    );
+    final base = GuardInputs(root, config);
+    helper.writeAsStringSync('new');
+    expect(GuardInputs(root, config).rebuild(base), isTrue);
+    helper.writeAsStringSync('old');
+    target.deleteSync();
+    expect(GuardInputs(root, config).rebuild(base), isTrue);
+  });
+
   test(
     'failure and source hints only change order, line points at the step',
     () {

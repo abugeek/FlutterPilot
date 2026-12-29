@@ -73,6 +73,35 @@ String? validateSdkArguments(
           args['clear_first']?.toString() == 'false')) {
     return 'enter_text replaces the entire field. Pass the complete value or use press_key for individual edits.';
   }
+  if (const {
+    'tap_widget',
+    'enter_text',
+    'scroll_into_view',
+    'toggle_checkbox',
+  }.contains(tool)) {
+    final key = widgetTarget(args);
+    if (tool == 'toggle_checkbox' && (key == null || key.isEmpty)) {
+      return 'toggle_checkbox needs a key.';
+    }
+    if (_targets.any((k) => args[k] != null && args[k].toString() != key) ||
+        (tool == 'tap_widget' &&
+            key != null &&
+            args['text'] != null &&
+            args['text'] != key)) {
+      return 'Use one widget key or selector per action.';
+    }
+    if (tool == 'tap_widget' || tool == 'enter_text') {
+      final selectors = [
+        if (key != null || tool == 'tap_widget' && args['text'] != null) 'key',
+        if (args['type'] != null) 'type',
+        if (args['ref'] != null) 'ref',
+        if (args['mark'] != null) 'mark',
+        if (args['semanticsId'] != null) 'semanticsId',
+        if (args['x'] != null || args['y'] != null) 'coordinates',
+      ];
+      if (selectors.length > 1) return 'Use one of ${selectors.join(', ')}.';
+    }
+  }
   final labels = args['anyOf'];
   final waiting = tool == 'wait_for';
   final target = waiting ? widgetTarget(args) : args['waitFor'];
@@ -138,6 +167,13 @@ String? validateSdkArguments(
       return 'Use one widget key per ${waiting ? 'wait' : 'assertion'}.';
     }
     if (tool == 'assert_widget') {
+      if (key == null &&
+          args['text'] == null &&
+          args['asserts'] == null &&
+          args['type'] == null &&
+          args['count'] == null) {
+        return 'Say what to check: text, key or type and count.';
+      }
       // The in-app path and standalone handler choose checks in different
       // orders. Refuse a mixture before either can discard an expectation.
       if (args['asserts'] is List &&

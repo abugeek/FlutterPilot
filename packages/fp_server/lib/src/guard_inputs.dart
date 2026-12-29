@@ -97,6 +97,7 @@ class GuardInputs {
       try {
         final flutter = loadYaml(spec.readAsStringSync())?['flutter'];
         if (flutter is! Map) return;
+        final variantFolders = <String>{};
         for (final asset in [
           ...?flutter['assets'] as List?,
           ...?flutter['shaders'] as List?,
@@ -127,7 +128,22 @@ class GuardInputs {
               if (entry is File) include(entry);
             }
           } else {
-            include(File(path));
+            final file = File(path);
+            include(file);
+            // Flutter bundles resolution variants even for a single entry
+            // (including when there is no base file). Match the hook scan.
+            if (variantFolders.add(file.parent.path) &&
+                file.parent.existsSync()) {
+              for (final entry in file.parent.listSync(followLinks: false)) {
+                if (!RegExp(
+                  r'\d+(\.\d*)?x$',
+                ).hasMatch(p.basename(entry.path))) {
+                  continue;
+                }
+                if (entry is Link) cacheable = false;
+                if (entry is Directory) scan(entry);
+              }
+            }
           }
         }
       } catch (_) {
@@ -161,7 +177,44 @@ class GuardInputs {
     }
     package(root);
     final launch = File(p.join(root.path, 'flutterpilot', 'launch.json'));
-    if (launch.existsSync()) add(launch);
+    if (launch.existsSync()) {
+      add(launch);
+      // A target such as test/dev.dart can import siblings and parts.
+      // Cover both -t path and --target=path outside the usual lib scan.
+      try {
+        if (jsonDecode(launch.readAsStringSync()) case {
+          'command': final List args,
+        }) {
+          for (final arg in args.whereType<String>()) {
+            if (!arg.endsWith('.dart')) continue;
+            final path = p.normalize(
+              p.join(root.path, arg.replaceFirst(RegExp(r'^--target='), '')),
+            );
+            if (!p.isWithin(root.path, path)) {
+              cacheable = false;
+              continue;
+            }
+            final parts = p.split(p.relative(path, from: root.path));
+            if (parts.first == 'lib') continue;
+            if (parts.length == 1) {
+              if (File(path).existsSync()) add(File(path));
+            } else {
+              final dir = Directory(p.join(root.path, parts.first));
+              if (!dir.existsSync()) continue;
+              for (final entry in dir.listSync(
+                recursive: true,
+                followLinks: false,
+              )) {
+                if (entry is Link) cacheable = false;
+                if (entry is File && entry.path.endsWith('.dart')) add(entry);
+              }
+            }
+          }
+        }
+      } on FormatException {
+        // The launch itself reports a malformed command.
+      }
+    }
     for (final name in ['scenarios', 'flows']) {
       final dir = Directory(p.join(root.path, 'flutterpilot', name));
       if (dir.existsSync()) {

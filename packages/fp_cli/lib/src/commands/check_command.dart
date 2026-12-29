@@ -208,14 +208,29 @@ class CheckCommand extends Command<void> {
         if (line.startsWith('UNFINISHED ')) _unfinished = true;
       }
 
+      // Keep a real failure from either branch when its peer times out.
+      Future<({bool ran, String? problem})> timed(
+        Future<({bool ran, String? problem})> work,
+      ) async {
+        try {
+          return await work;
+        } on TimeoutException catch (e) {
+          report('UNFINISHED ${e.message}');
+          return _notRun('Timed out.');
+        }
+      }
+
       final results = await Future.wait([
-        _reload(server),
+        timed(_reload(server)),
         if (flows)
-          guard
-              .run(server, report, all: argResults!['all'] as bool)
-              .then(
-                (ok) => (ran: true, problem: ok ? null : 'Flow checks failed.'),
-              ),
+          timed(
+            guard
+                .run(server, report, all: argResults!['all'] as bool)
+                .then(
+                  (ok) =>
+                      (ran: true, problem: ok ? null : 'Flow checks failed.'),
+                ),
+          ),
       ]);
       final reload = results.first;
       if (reload.ran) {
@@ -243,7 +258,8 @@ class CheckCommand extends Command<void> {
     } catch (e) {
       final message = 'Check incomplete: $e';
       stderr.writeln(message);
-      if (e is TimeoutException && problems.isEmpty) _unfinished = true;
+      _unfinished = e is TimeoutException && problems.isEmpty;
+      if (_unfinished && !hook) stdout.writeln('UNFINISHED $message');
       return (ran: true, problem: message);
     }
   }
@@ -273,6 +289,11 @@ class CheckCommand extends Command<void> {
   /// wrong, or that no reload happened for a reason outside it.
   static ({bool ran, String? problem}) verdict(McpAnswer reload) {
     final text = reload.text.trim();
+    if (reload.isError &&
+        (text.startsWith('No answer to tools/call in ') ||
+            text.startsWith('No answer from the app within '))) {
+      throw TimeoutException(text);
+    }
     if (!reload.isError && reload.structured?['status'] == 'clean') {
       return (ran: true, problem: null);
     }

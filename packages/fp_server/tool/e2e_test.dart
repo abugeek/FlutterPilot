@@ -1789,6 +1789,20 @@ void main() {
         'text': 'Pilot',
         'exact': true,
       });
+      await check(
+        'conflicting destinations refuse before any action',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'args': {'key': 'Name', 'selector': 'Other'},
+            },
+          ],
+        },
+        ['one widget key'],
+        true,
+      );
       // Text entry plus a confirmed result should be as direct as enter_text.
       // It has no submit or navigation step to watch for a late effect.
       await check(
@@ -1818,7 +1832,33 @@ void main() {
         false,
         ['Nothing changed in the 0.'],
       );
-      if (isHeadless) File('$app/flutterpilot/flows/typed.json').deleteSync();
+      if (isHeadless) {
+        File('$app/flutterpilot/flows/typed.json').deleteSync();
+        await check(
+          'history keeps repaired step arguments',
+          'execute_action_chain',
+          {
+            'steps': [
+              {
+                'tool': 'enter_text',
+                'args': {'key': 'Name', 'text': 'demo'},
+              },
+              {
+                'tool': 'assert_widget',
+                'args': {'text': 'demo', 'exact': true},
+              },
+            ],
+          },
+          ['2/2 steps done'],
+        );
+        await check(
+          'save a completed chain after argument repair',
+          'execute_action_chain',
+          {'saveFlow': 'repaired', 'includePrevious': true, 'steps': []},
+          ['Saved flutterpilot/flows/repaired.json'],
+        );
+        File('$app/flutterpilot/flows/repaired.json').deleteSync();
+      }
       await check(
         'mixed chain reports the controls hidden by intermediate feedback',
         'execute_action_chain',
@@ -1843,7 +1883,7 @@ void main() {
         Duration.zero,
         null,
         false,
-        ['as after the previous call'],
+        ['as last listed'],
       );
       await check(
         'action chain runs checks between steps',

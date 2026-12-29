@@ -537,19 +537,23 @@ abstract class _FlutterPilotServerBase {
       args = withGuessedNames(args, properties);
       // Resolve aliases before type checks and before a chain picks its
       // in-app path. A missed selector on focus would dismiss the field.
-      if (name == 'gesture_widget' || name == 'wait_for') {
-        final aliases = name == 'gesture_widget'
-            ? const {'target': 'key', 'selector': 'key'}
-            : const {'expected': 'expectedValue', 'expect': 'expectedValue'};
-        for (final MapEntry(key: alias, value: key) in aliases.entries) {
-          if (args[alias] == null) continue;
-          if (args[key] != null && args[key] != args[alias]) {
-            return (args: args, problem: 'Use one of $key and $alias.');
-          }
-          args = Map.of(args)
-            ..[key] = args[alias]
-            ..remove(alias);
+      final aliases = switch (name) {
+        'gesture_widget' => const {'target': 'key', 'selector': 'key'},
+        'wait_for' => const {
+          'expected': 'expectedValue',
+          'expect': 'expectedValue',
+        },
+        'enter_text' => const {'clear_first': 'clearFirst'},
+        _ => const <String, String>{},
+      };
+      for (final MapEntry(key: alias, value: key) in aliases.entries) {
+        if (args[alias] == null) continue;
+        if (args[key] != null && args[key] != args[alias]) {
+          return (args: args, problem: 'Use one of $key and $alias.');
         }
+        args = Map.of(args)
+          ..[key] = args[alias]
+          ..remove(alias);
       }
       final unknown = [
         for (final given in args.keys)
@@ -607,6 +611,9 @@ abstract class _FlutterPilotServerBase {
           ),
         );
       }
+      // History must see the same argument names and types as dispatch.
+      // Nested callbacks must not replace the outer call's arguments.
+      _SessionCall.current?.arguments ??= coerced;
       return callback(withFormerNames(coerced), extra);
     }
 

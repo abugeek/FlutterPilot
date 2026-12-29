@@ -30,6 +30,8 @@ class _SessionCall {
   bool requiresPin = false;
   bool unknown = false;
   bool recordableText = false;
+  Map<String, dynamic>? arguments;
+  List<ChainStep>? steps;
   bool sent = false;
   bool closed = false;
   bool get cancelled => closed || extra.signal.aborted;
@@ -336,9 +338,10 @@ extension _AgentSession on _FlutterPilotServerBase {
       }
       // A name collision or other preflight refusal can be corrected
       // without driving the transaction again. No live step ran.
+      final validated = call.arguments ?? args;
       final refusedSave =
           name == 'execute_action_chain' &&
-          args['saveFlow'] != null &&
+          validated['saveFlow'] != null &&
           !call.sent &&
           result.structuredContent?['status'] == 'refused';
       if (track && !switching && !refusedSave) {
@@ -348,26 +351,25 @@ extension _AgentSession on _FlutterPilotServerBase {
             _taskDevice?.matches(_activeContext) != true) {
           _taskFlow.drop('Failed or uncertain $name.');
         } else if (name == 'hot_reload') {
-          _taskFlow.reload(restart: args['restart'].toString() == 'true');
-        } else if (name == 'execute_action_chain' && args['saveFlow'] != null) {
+          _taskFlow.reload(restart: validated['restart'].toString() == 'true');
+        } else if (name == 'execute_action_chain' &&
+            validated['saveFlow'] != null) {
           _taskFlow = TaskFlow();
-        } else if (name == 'execute_action_chain' && args['rows'] == null) {
+        } else if (name == 'execute_action_chain' &&
+            validated['rows'] == null) {
           final verdict = result.structuredContent;
-          final raw = args['steps'];
-          if (raw is List &&
+          final steps = call.steps;
+          if (steps != null &&
               verdict?['passed'] == true &&
-              verdict?['completedSteps'] == raw.length &&
-              verdict?['totalSteps'] == raw.length &&
-              raw.every((s) => chainStep(s) != null)) {
-            _taskFlow.add([
-              for (final s in raw) chainStep(s)!,
-            ], approved: verdict?['recordableText'] == true);
+              verdict?['completedSteps'] == steps.length &&
+              verdict?['totalSteps'] == steps.length) {
+            _taskFlow.add(steps, approved: verdict?['recordableText'] == true);
           } else {
             _taskFlow.drop('Incomplete chain.');
           }
         } else {
           _taskFlow.add([
-            (tool: name, arguments: args),
+            (tool: name, arguments: validated),
           ], approved: call.recordableText);
         }
       }
