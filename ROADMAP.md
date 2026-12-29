@@ -9,6 +9,17 @@ tools that always work beat many tools that sometimes work.
 
 ---
 
+## Next (2026-12-30): help without being asked
+
+Paired agent runs ([results](docs/agent-benchmark-results.md)) found no gain in
+solved tasks on small apps and about twice the time. Use them to judge changes.
+
+1. Let the finish check look at the changed screens by itself (320 px, 2x text,
+   keyboard, dark), reusing `fp explore --changed`. The smaller model never
+   called a tool, and shipped an overflow no saved flow covered.
+2. Cut the cost of a check the agent does ask for: launch, save, replays.
+3. Repeat on a large app and a long session, where a widget test is costly.
+
 ## 0. State as of 2026-09-30
 
 - 63 MCP tools (§4.2 merged families into one tool with a parameter; §4.7 merged the five

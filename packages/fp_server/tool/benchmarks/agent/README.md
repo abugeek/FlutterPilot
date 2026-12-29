@@ -136,6 +136,10 @@ restores it on hook feedback. The second run checks cache reuse.
 
 ## Reading results
 
+Latest numbers: [agent benchmark results](../../../../../docs/agent-benchmark-results.md).
+Check `refused` first. Without `--approve-for-me`, Codex cancels every call that
+needs approval and the arm never uses the app.
+
 `result.json` records goal and guard separately. Solved requires both and
 a completed agent. Infrastructure errors are unscored and retried on rerun.
 Wall seconds cover agent plus feedback through the last turn, excluding
