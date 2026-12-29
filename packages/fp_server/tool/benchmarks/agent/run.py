@@ -93,7 +93,9 @@ def interact(app, checkout, config, task, run, row):
             if code == 0:
                 break
             if code != 2:
-                raise RuntimeError(f'check exited {code}')
+                # As the hosts do: only exit 2 sends the agent back.
+                row['check_failed'] = code
+                break
             params['thread'] = params.get('thread') or turn['thread']
             if not params['thread']:
                 raise ValueError('Cannot resume without thread ID')

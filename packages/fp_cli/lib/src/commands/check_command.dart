@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
@@ -102,7 +103,12 @@ class CheckCommand extends Command<void> {
       }
       return;
     }
-    if (args['hook'] as bool) return _hook(project);
+    if (args['hook'] as bool) {
+      await _hook(project);
+      await stderr.flush();
+      // A host that left our stdin open still blocks the isolate reading it.
+      exit(exitCode);
+    }
 
     final check = ChangeCheck(project);
     final edit = check.lastEdit();
@@ -133,13 +139,19 @@ class CheckCommand extends Command<void> {
     exitCode = 2;
   }
 
+  /// Read synchronously: listening to stdin closes descriptor 0 at its end,
+  /// the next process's pipe takes that number, and every server a hook
+  /// started died at once. In an isolate, as a host may leave the pipe open.
   Future<Map> _hookInput() async {
     if (stdin.hasTerminal) return const {};
     try {
-      final text = await stdin
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 2));
+      final text = await Isolate.run(() {
+        final bytes = <int>[];
+        for (var b = stdin.readByteSync(); b >= 0; b = stdin.readByteSync()) {
+          bytes.add(b);
+        }
+        return utf8.decode(bytes);
+      }).timeout(const Duration(seconds: 2));
       return jsonDecode(text) as Map;
     } catch (_) {
       return const {};

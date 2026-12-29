@@ -65,6 +65,55 @@ void main() {
     });
   });
 
+  // Every hook run used to end in "Could not initialize FlutterPilot": the
+  // server got a closed stdin once the hook had read its own to the end.
+  test(
+    'a hook given its input can still start the server',
+    () async {
+      final root = Directory.systemTemp.createTempSync('fp_hook_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      File('${root.path}/pubspec.yaml').writeAsStringSync('name: app');
+      final main = File('${root.path}/lib/main.dart')
+        ..createSync(recursive: true);
+      final server = File('${root.path}/server')
+        ..writeAsStringSync(r'''
+#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  [ -n "$id" ] && echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"Not connected\"}]}}"
+done
+''');
+      Process.runSync('chmod', ['+x', server.path]);
+      final cli = '${root.path}/fp.dill';
+      Process.runSync(Platform.resolvedExecutable, [
+        'compile',
+        'kernel',
+        'bin/fp.dart',
+        '-o',
+        cli,
+      ]);
+      for (var i = 0; i < 4; i++) {
+        main.writeAsStringSync('// edit $i');
+        final hook = await Process.start(Platform.resolvedExecutable, [
+          cli,
+          'check',
+          '--hook',
+          '-p',
+          root.path,
+          '--server',
+          server.path,
+        ]);
+        hook.stdin.writeln('{"stop_hook_active":false}');
+        await hook.stdin.close();
+        final said = await hook.stderr.transform(utf8.decoder).join();
+        expect(said, isNot(contains('Could not initialize')));
+        expect(await hook.exitCode, 0);
+      }
+    },
+    testOn: '!windows',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
   group('the Stop hook in the settings', () {
     const other = {'type': 'command', 'command': 'say done'};
     const ours = {'type': 'command', 'command': 'fp check --hook'};
