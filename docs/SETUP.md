@@ -106,6 +106,12 @@ goes to `.claude/settings.local.json` or `.codex/hooks.json`, for the agents
 this project uses (`-c claude` or `-c codex` picks one); `fp check --uninstall`
 removes it. Codex runs a new hook only after you trust it: type `/hooks` there.
 
+An unattended `codex exec` has nobody to ask, so it cancels every tool call
+that needs approval: `get_app_summary` works while `launch_app`, taps and
+`hot_reload` fail with "interactive approval is unavailable in exec mode".
+Run `codex exec --approve-for-me` to have Codex review those calls inside its
+workspace sandbox (tried with codex-cli 0.178.0).
+
 ## Work on FlutterPilot itself
 
 ```bash
