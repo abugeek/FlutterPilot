@@ -32,6 +32,7 @@ class C {
 mixin class M { int ignored() => 1; }
 class D extends C with M { int ignored() => 2; }
 extension E on C { int ignored() => 3; }
+extension on (String, int) { int ignored() => 4; }
 ''';
     expect(
       [for (final (a, b) in dartBodies(source)!) source.substring(a, b)],
@@ -41,11 +42,18 @@ extension E on C { int ignored() => 3; }
     expect(dartBodies(source.replaceFirst(r'${{', r'${')), isNull);
     for (final broken in [
       r'int f() => \;',
+      "/// @docImport 'foo.dart;",
+      '/// {@macro widget',
+      '/// @endtemplate}',
       '/*',
       'void f() { [) }',
       'String f() => "oops;',
       r'''String f() => "${foo({})";''',
       'int f() => 1',
+      'int get a => 42 int get b => 0;',
+      "const url = https://example.com';",
+      r"String f() => '$const Object()}';",
+      'void f(final int n) {}',
     ]) {
       expect(dartBodies(source + broken), isNull, reason: broken);
     }

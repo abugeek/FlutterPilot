@@ -4,7 +4,7 @@ List<(int, int)>? dartBodies(String source) {
   if (source.startsWith('#!')) return null;
   final scanner = _Scanner(source);
   try {
-    scanner.scan('', scope: _Scope.library);
+    scanner.scan('', 0, _Scope.library);
     return scanner.spans;
   } on FormatException {
     return null;
@@ -15,16 +15,30 @@ enum _Scope { library, members, nested }
 
 const _identifier = r'[a-zA-Z_$][a-zA-Z0-9_$]*';
 final _word = RegExp('^$_identifier\$');
+final _commentEdge = RegExp(r'/\*|\*/');
 final _token = RegExp(
   r'''\s+|//[^\r\n]*|/\*|r?("{3}|'{3}|["'])|=>|'''
   '$_identifier|[^]',
 );
+
+// The parser diagnoses malformed Dartdoc directives even inside comments.
+final _directive = RegExp(r'\{@[^{}]+\}');
+final _incomplete = RegExp(r'\{@|\s@[\w-]+[^{}]*\}');
+final _docImport = RegExp(r"^///\s*@docImport '[^']+';");
+
+bool _unsafeDoc(String line) {
+  if (!line.startsWith('///') || !line.contains('@')) return false;
+  return line.contains('{@nodoc') ||
+      (line.contains('@docImport') && !_docImport.hasMatch(line)) ||
+      _incomplete.hasMatch(line.replaceAll(_directive, ''));
+}
 
 class _Scanner {
   _Scanner(this.source);
   final String source;
   final spans = <(int, int)>[];
   int offset = 0;
+  String before = '', previous = '';
 
   bool take(String text) {
     if (!source.startsWith(text, offset)) return false;
@@ -34,16 +48,12 @@ class _Scanner {
 
   void comment() {
     var depth = 1;
-    while (depth > 0) {
-      if (offset == source.length) throw const FormatException();
-      if (take('/*')) {
-        depth++;
-      } else if (take('*/')) {
-        depth--;
-      } else {
-        offset++;
-      }
+    for (final edge in _commentEdge.allMatches(source, offset)) {
+      offset = edge.end;
+      depth += edge[0] == '/*' ? 1 : -1;
+      if (depth == 0) return;
     }
+    throw const FormatException();
   }
 
   void string(String opening, int depth) {
@@ -52,9 +62,9 @@ class _Scanner {
     var interpolated = false;
     while (offset < source.length) {
       if (take(quote)) return;
-      if (!raw && take(r'${')) {
+      if (!raw && take(r'$')) {
         interpolated = true;
-        scan('}', depth: depth + 1);
+        if (take('{')) scan('}', depth + 1);
       } else if (interpolated && source[offset] == '}') {
         // A missing opening brace can make interpolation end too early.
         throw const FormatException();
@@ -72,7 +82,7 @@ class _Scanner {
 
   // Collapse each balanced group to its opening token. Only the library
   // and the immediate members of plain classes can contribute spans.
-  void scan(String close, {_Scope scope = _Scope.nested, int depth = 0}) {
+  void scan(String close, int depth, [_Scope scope = _Scope.nested]) {
     if (depth > 128) throw const FormatException();
     final header = <String>[];
     int? expression;
@@ -82,35 +92,40 @@ class _Scanner {
       final match = _token.matchAsPrefix(source, start)!;
       offset = match.end;
       final t = match[0]!;
-      if (t.startsWith('//') || t.trim().isEmpty) continue;
-      if (t == '/*') {
-        comment();
+      if (t.trim().isEmpty) continue;
+      if (t == '/*' || t.startsWith('//')) {
+        if (t == '/*') {
+          comment();
+        } else if (_unsafeDoc(t) || (start > 0 && source[start - 1] == ':')) {
+          throw const FormatException();
+        }
         continue;
       }
-      if (t == close) {
-        if (expression != null) throw const FormatException();
-        return;
+      // 'final' in a parameter list can be a parse error, unlike for-in.
+      if (t == 'final' &&
+          before != 'for' &&
+          (const {'(', '[', ','}.contains(previous) ||
+              (previous == '{' && const {'(', ','}.contains(before)))) {
+        throw const FormatException();
       }
+      before = previous;
+      previous = t;
+      if (t == close && expression == null) return;
       if (t == r'\' || ')]}'.contains(t)) throw const FormatException();
       final bracket = const {'(': ')', '[': ']', '{': '}'}[t];
       final isClass =
           scope == _Scope.library &&
           t == '{' &&
           header.contains('class') &&
-          !header.contains('mixin') &&
-          !header.contains('with') &&
-          !header.contains('augment');
+          !header.any(const {'mixin', 'with', 'augment'}.contains);
       if (bracket != null) {
-        scan(
-          bracket,
-          scope: isClass ? _Scope.members : _Scope.nested,
-          depth: depth + 1,
-        );
+        scan(bracket, depth + 1, isClass ? _Scope.members : _Scope.nested);
       } else if (match[1] != null) {
         string(t, depth);
       }
       if (scope == _Scope.nested) continue;
       if (expression != null) {
+        if (t == '=>') throw const FormatException();
         if (t == ';') {
           if (expression < 0) throw const FormatException();
           spans.add((expression, end));
@@ -134,6 +149,11 @@ class _Scanner {
     if (close.isNotEmpty || expression != null) throw const FormatException();
   }
 }
+
+const _keywords =
+    'factory get set operator augment external abstract static '
+    'const final var late new typedef extension mixin class enum';
+final _modifiers = _keywords.split(' ').toSet();
 
 // Match the entire header from the declaration boundary. In particular,
 // modifiers, a getter keyword and a factory name are not return types.
@@ -163,30 +183,11 @@ bool _typed(List<String> tokens, _Scope scope) {
   }
 
   while (take('@')) {
-    if (!name()) return false;
-    while (take('.')) {
-      if (!name()) return false;
-    }
+    if (!name() || (take('.') && !name())) return false;
     take('(');
   }
   if (scope == _Scope.members) take('static');
-  const modifiers = {
-    'factory',
-    'get',
-    'set',
-    'operator',
-    'augment',
-    'external',
-    'abstract',
-    'static',
-    'const',
-    'final',
-    'var',
-    'late',
-    'new',
-    'typedef',
-  };
-  if (modifiers.contains(peek())) return false;
+  if (_modifiers.contains(peek())) return false;
   if (!name() || (take('.') && !name()) || !arguments()) return false;
   take('?');
   final getter = take('get');
