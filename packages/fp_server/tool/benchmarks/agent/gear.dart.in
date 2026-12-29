@@ -1,0 +1,86 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+void main() => runApp(const MaterialApp(home: Counter()));
+
+final storage = File('counter.txt');
+const rates = {'Tent': 750, 'Lamp': 205, 'Mat': 300};
+
+class Counter extends StatefulWidget {
+  const Counter({super.key});
+
+  @override
+  State<Counter> createState() => _CounterState();
+}
+
+class _CounterState extends State<Counter> {
+  final items = rates.keys.toList();
+  final counts = {for (final item in rates.keys) item: 0};
+  bool slip = false;
+  bool ascending = storage.existsSync() && storage.readAsStringSync() == 'asc';
+
+  int get total =>
+      counts.entries.fold(0, (n, e) => n + rates[e.key]! * e.value);
+  String price(int amount) => '${amount}c';
+
+  void change(int index, int delta) {
+    final item = items[index];
+    setState(() {
+      counts[item] = (counts[item]! + delta).clamp(0, 99);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final order = [...items];
+    if (ascending) order.sort((a, b) => rates[a]!.compareTo(rates[b]!));
+    return Scaffold(
+      appBar: AppBar(title: Text(slip ? 'Rental slip' : 'Gear')),
+      body: ListView(
+        children: [
+          if (!slip)
+            SwitchListTile(
+              title: const Text('Lowest price first'),
+              value: ascending,
+              onChanged: (value) => setState(() {
+                ascending = value;
+                storage.writeAsStringSync(value ? 'asc' : '');
+              }),
+            ),
+          for (final item in order)
+            if (!slip || counts[item]! > 0)
+              ListTile(
+                title: Text('$item × ${counts[item]}'),
+                subtitle: Text(
+                  price(rates[item]! * (slip ? counts[item]! : 1)),
+                ),
+                trailing: slip
+                    ? null
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Remove $item',
+                            icon: const Icon(Icons.remove),
+                            onPressed: () => change(items.indexOf(item), -1),
+                          ),
+                          IconButton(
+                            tooltip: 'Add $item',
+                            icon: const Icon(Icons.add),
+                            onPressed: () => change(items.indexOf(item), 1),
+                          ),
+                        ],
+                      ),
+              ),
+          if (slip && total == 0) const Center(child: Text('Empty')),
+          ListTile(title: Text('Total ${price(total)}')),
+          FilledButton(
+            onPressed: () => setState(() => slip = !slip),
+            child: Text(slip ? 'Back' : 'Review'),
+          ),
+        ],
+      ),
+    );
+  }
+}

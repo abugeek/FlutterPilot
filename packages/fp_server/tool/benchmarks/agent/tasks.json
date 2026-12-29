@@ -1,0 +1,12 @@
+{
+  "author": "Let me filter the current stories by part of the author's name too. Capitalization shouldn't matter. Keep the existing title filter and Enter search.",
+  "phone": "On a small phone with large text the Best feed spills off the right edge. Make the story rows fit and keep all the information readable at double text size.",
+  "retry": "When a search fails, give me a Retry button there that repeats my search without making me go back and type it again.",
+  "rank": "Can you check whether filtering still shows the original front-page rank? That's what we want. Only change it if it's wrong.",
+  "bookmark": "Someone said removing a story from Saved leaves it bookmarked on the front page. Check that round trip and fix it if you can reproduce it.",
+  "sort": "I sorted the gear by price and the wrong item ended up on my rental slip. Please fix that.",
+  "clear": "Add a Clear button on the rental slip that empties the whole order. Keep me on the slip and show 'Empty' when there's nothing in it.",
+  "prices": "Clean up our price formatting. Show dollars like $2.50 instead of cents everywhere, including totals. Keep the same rates and calculations.",
+  "restart": "I lose my rental order every time I reopen the app. Remember quantities between visits, including when I remove things. Use our existing local file storage.",
+  "floor": "Please check that removing gear can't take a quantity below zero, even with repeated taps. Leave it alone if it's already safe."
+}
