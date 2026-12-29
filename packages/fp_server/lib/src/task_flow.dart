@@ -32,8 +32,9 @@ class TaskFlow {
     }
   }
 
-  void add(List<ChainStep> steps, {required bool approved}) {
+  void add(List<ChainStep> raw, {required bool approved}) {
     if (problem != null) return;
+    final steps = [for (final step in raw) ...splitWait(step)];
     if (_steps.length + steps.length > 80) {
       return drop('More than 80 steps.');
     }

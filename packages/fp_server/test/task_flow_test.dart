@@ -37,6 +37,35 @@ void main() {
     );
   }
 
+  test('a tap that waits is saved as a tap and a wait', () {
+    final task = TaskFlow()
+      ..add([
+        (
+          tool: 'tap_widget',
+          arguments: {'key': 'Confirm', 'waitFor': 'Pass', 'timeoutMs': 900},
+        ),
+      ], approved: true);
+    expect(
+      jsonEncode(
+        task
+            .plans('order', [check])['order']!
+            .map((s) => [s.tool, s.arguments])
+            .toList(),
+      ),
+      jsonEncode([
+        [
+          'tap_widget',
+          {'key': 'Confirm'},
+        ],
+        [
+          'wait_for',
+          {'key': 'Pass', 'timeoutMs': 900},
+        ],
+        [check.tool, check.arguments],
+      ]),
+    );
+  });
+
   test('never splice around a failure, private input or unsupported step', () {
     final task = TaskFlow();
     for (final step in <ChainStep>[

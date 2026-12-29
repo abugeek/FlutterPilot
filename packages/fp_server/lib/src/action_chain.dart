@@ -403,6 +403,23 @@ bool recordableStep(ChainStep step) {
   };
 }
 
+/// An action with waitFor as the two plain steps a saved flow can replay.
+List<ChainStep> splitWait(ChainStep step) {
+  final a = {...step.arguments};
+  final target = a.remove('waitFor');
+  if (step.tool == 'wait_for' ||
+      target is! String ||
+      a['failureKey'] != null ||
+      a['anyOf'] != null) {
+    return [step];
+  }
+  final timeout = a.remove('timeoutMs') ?? 5000; // waitFor's own default
+  return [
+    (tool: step.tool, arguments: a),
+    (tool: 'wait_for', arguments: {'key': target, 'timeoutMs': timeout}),
+  ];
+}
+
 /// Only export steps the test writer can express. A missing expectation
 /// would let a generated regression test pass after the feature broke.
 Map<String, dynamic>? chainRecordingStep(ChainStep step) {

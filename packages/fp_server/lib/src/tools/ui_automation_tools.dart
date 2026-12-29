@@ -3198,7 +3198,11 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           return error(preflight.problem!, failedStep: preflight.problemStep);
         }
-        final steps = finish ? <ChainStep>[] : preflight.steps;
+        final steps = finish
+            ? <ChainStep>[]
+            : save == null
+            ? preflight.steps
+            : [for (final step in preflight.steps) ...splitWait(step)];
         _SessionCall.current?.steps = steps;
 
         final inApp = [for (final step in steps) ?inAppChainAction(step)];
@@ -3217,8 +3221,12 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             }
             if (((save != null || typing) && steps.length != inApp.length) ||
                 steps.any((s) => !recordableStep(s))) {
+              final bad = steps.firstWhere(
+                (s) => !recordableStep(s) || inAppChainAction(s) == null,
+              );
+              // Names only: a value may be the private part.
               return error(
-                'Use synthetic values, stable in-app steps, simple enter_text and named control keys.',
+                'Nothing ran. Cannot save ${bad.tool}(${bad.arguments.keys.join(', ')}). Use synthetic values, stable in-app steps, simple enter_text and named control keys.',
               );
             }
             final vm = (await _deviceContextForParameters(const {}))?.service;
@@ -3231,8 +3239,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 return error('Use a public scenario name.');
               }
               if (!steps.every(TaskFlow.safe)) {
+                final bad = steps.firstWhere((s) => !TaskFlow.safe(s));
                 return error(
-                  'Use public labels and synthetic input (1–3 digits, sample, demo or test).',
+                  'Nothing ran. Cannot save ${bad.tool}(${bad.arguments.keys.join(', ')}). Use public labels and synthetic input (1–3 digits, sample, demo or test).',
                 );
               }
               final history = previous ? _taskFlow : TaskFlow();
