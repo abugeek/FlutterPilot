@@ -469,8 +469,6 @@ Future<int> _runFlows(
   if (workers < 1) throw const FormatException('Use a positive worker count.');
   root = root.absolute;
   final timer = Stopwatch()..start();
-  // Include the fixtures and launch command we actually read in this run.
-  final inputs = GuardInputs(root, headlessPackageConfig(root));
   final dir = Directory('${root.path}/flutterpilot/flows');
   final files = paths.isNotEmpty
       ? paths.map(File.new).toList()
@@ -488,6 +486,8 @@ Future<int> _runFlows(
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path)));
   if (files.isEmpty) throw const FormatException('No flows found.');
+  // Include the fixtures and launch command we actually read in this run.
+  final inputs = GuardInputs(root, headlessPackageConfig(root));
   final flows = <HeadlessFlow>[];
   for (final file in files) {
     try {

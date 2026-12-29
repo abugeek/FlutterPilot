@@ -165,7 +165,7 @@ void main() {
       await refused({
         'criterion': 1,
         'assert': {'key': 'X', 'type': 'Y'},
-      }, 'assert needs');
+      }, 'type and count together');
       await refused({
         'criteria': ['a'],
         'asserts': [],
