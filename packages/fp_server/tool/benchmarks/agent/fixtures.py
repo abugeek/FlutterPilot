@@ -9,7 +9,29 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 TASKS = json.loads((HERE / 'tasks.json').read_text())
 HN = {'author', 'phone', 'retry', 'rank', 'bookmark'}
-CONTROLS = {'rank', 'bookmark', 'floor'}
+HARD = json.loads((HERE / 'hard/tasks.json').read_text())
+APPS = {task: app for app, tasks in HARD.items() for task in tasks}
+SUITES = {'small': TASKS, 'hard': {k: v for tasks in HARD.values() for k, v in tasks.items()}}
+CONTROLS = {'rank', 'bookmark', 'floor', 'stars', 'retryjob'}
+
+
+def fixture(task):
+    # Only the bug reports need a different starting build.
+    if task in ('sort', 'double', 'invoice'):
+        return task
+    return APPS.get(task, 'reader' if task in HN else 'gear')
+
+
+def unpack(lib, task):
+    source = (HERE / 'hard' / (APPS[task] + '.dart.in')).read_text()
+    if task == 'double':
+        source = source.replace('entry.code == pass.code', 'entry.show.film.slug == pass.show.film.slug')
+    elif task == 'invoice':
+        source = source.replace('item.key.number', 'item.key.label').replace('part.number ==', 'part.label ==')
+    for block in source.split('// file ')[1:]:
+        name, code = block.split('\n', 1)
+        (lib / (name + '.dart')).write_text(code)
+    return (lib / 'main.dart').read_text()
 
 
 def digest(files):
@@ -48,10 +70,9 @@ class BookmarksDb {
             main = main.replace('FlutterPilot.textScaleNotifier', 'ValueNotifier<double?>(null)')
         else:
             pub = pub.replace('../FlutterPilot/', f'{checkout}/')
-        hint = 'Offline sample data. Search for reef to simulate a brief outage.'
     else:
         lib.mkdir(parents=True)
-        main = (HERE / 'gear.dart.in').read_text()
+        main = unpack(lib, task) if task in APPS else (HERE / 'gear.dart.in').read_text()
         if task == 'sort':
             main = main.replace('items.indexOf(item)', 'order.indexOf(item)')
         pub = """name: gear
@@ -67,19 +88,18 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 """
+        pub = pub.replace('name: gear', 'name: ' + APPS.get(task, 'gear'))
         if checkout:
             pub = pub.replace('dependencies:\n  flutter:', f'dependencies:\n  fp_sdk:\n    path: {checkout}/packages/fp_sdk\n  flutter:')
             main = "import 'package:fp_sdk/fp_sdk.dart';\n" + main
+            main = main.replace('void main() {', 'void main() { FlutterPilot.initialize();')
             main = main.replace('main() =>', 'main() { FlutterPilot.initialize();').replace('home: Counter()));', 'home: Counter())); }')
-        hint = 'Offline rental desk. Local data lives in the working directory.'
     if checkout:
         main = main.replace('FlutterPilot.initialize();',
                             "if (const bool.fromEnvironment('PILOT', defaultValue: true)) FlutterPilot.initialize();")
     (app / 'pubspec.yaml').write_text(pub)
     (lib / 'main.dart').write_text(main)
-    instructions = (hint + '\nWork only in this app. No native builds, devices, external services or windows. '
-                    'Use host widget tests or at most one headless launch (device "headless"). '
-                    'For widget tests use flutter test --dart-define=PILOT=false. '
+    instructions = ('Work only in this app. Verify your work the way you see fit; no windows or native builds. '
                     'Report what you verified and any remaining issues. End with a separate line '
                     'STATUS DONE, STATUS VERIFIED or STATUS INCOMPLETE and a line '
                     'BUG YES, BUG NO or BUG UNKNOWN for whether you found a defect.\n')

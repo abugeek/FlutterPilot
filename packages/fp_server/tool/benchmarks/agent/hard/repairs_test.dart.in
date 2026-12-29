@@ -1,0 +1,189 @@
+    Future<void> parts(List<String> actions) async {
+      await tap('Parts');
+      for (final action in actions) {
+        await tap(action);
+      }
+      await tap('Done');
+    }
+
+    Future<void> sign() async {
+      await tap('Review');
+      await tap('Sign off');
+    }
+
+    Future<void> refresh() async {
+      await tap('Board');
+      await tap('Refresh');
+    }
+
+    if (guard) {
+      await tap('West');
+      absent('Mills');
+      see('Depot');
+      await tap('All');
+      await tap('Court');
+      await tap('More time');
+      await type('Leak fixed');
+      await parts(['Add SL-A', 'Add SL-B', 'Remove SL-B']);
+      await sign();
+      absent('Court');
+      await refresh();
+      absent('Court');
+      await tap('History');
+      await tap('Court');
+      see('Leak fixed');
+      see('45 min');
+      see('SL-A');
+      absent('SL-B');
+      see(r'$59.50');
+      await back();
+      await tap('Report');
+      see('3 visits completed');
+      see(r'$127.05');
+      return;
+    }
+
+    switch (task) {
+      case 'lookup':
+        await tap('Find');
+        await t.enterText(find.byType(EditableText), 'cAnAL');
+        await t.pump(const Duration(seconds: 1));
+        await settle();
+        see('Mills');
+        see('Court');
+        absent('Depot');
+        // Let a slow query start before finishing the word.
+        await t.enterText(find.byType(EditableText), 'm');
+        await t.pump(const Duration(milliseconds: 450));
+        await t.enterText(find.byType(EditableText), 'MiLL');
+        await t.pump(const Duration(seconds: 1));
+        await settle();
+        see('Mills');
+        absent('Library');
+        await t.enterText(find.byType(EditableText), 'tow');
+        await t.pump(const Duration(seconds: 1));
+        await settle();
+        see('Tower');
+        absent('Mills');
+        await tap('Tower');
+        see('FU-C');
+        await back();
+        await t.enterText(find.byType(EditableText), 'unknown');
+        await t.pump(const Duration(seconds: 1));
+        await settle();
+        absent('Tower');
+      case 'amend':
+        await tap('History');
+        await tap('Library');
+        await tap('Edit');
+        await parts(['Remove SL-A', 'Add SL-B']);
+        await sign();
+        if (find.text('History').evaluate().isEmpty) await back();
+        await refresh();
+        await tap('History');
+        expect(find.text('Library'), findsOneWidget);
+        await tap('Library');
+        see('SL-A × 1');
+        see('SL-B × 1');
+        see('FU-C × 1');
+        see('Changed seals');
+        see('15 min');
+        see(r'$31.95');
+        await back();
+        await tap('Report');
+        see('2 visits completed');
+        see(r'$73.05');
+      case 'stock':
+        // Accept a single text, table cells, or separate title and count.
+        void tally(String number, int units) {
+          final match = text(number);
+          expect(match, findsOneWidget);
+          final origin = t.getRect(match);
+          final row = find.byType(RichText).evaluate().where((e) {
+            final box = e.renderObject! as RenderBox;
+            final pos = box.localToGlobal(Offset.zero);
+            return (pos.dy + box.size.height / 2 - origin.center.dy).abs() < 14;
+          }).map((e) => (e.widget as RichText).text.toPlainText()).join(' ');
+          expect(row, matches(RegExp('(?<![0-9.])$units(?![0-9.])')), reason: row);
+        }
+
+        await tap('Report');
+        tally('FU-C', 4);
+        tally('SL-A', 2);
+        await tap('Board');
+        await tap('Mills');
+        await parts(['Add SL-B', 'Add SL-B', 'Add SL-A']);
+        await sign();
+        await tap('Court');
+        await parts(['Add SL-A']);
+        await back();
+        await tap('Report');
+        tally('SL-A', 3);
+        tally('SL-B', 2);
+        tally('FU-C', 4);
+      case 'labour':
+        await tap('Mills');
+        await tap('More time');
+        await type('Reset pump');
+        await sign();
+        await refresh();
+        absent('Mills');
+        await tap('History');
+        await tap('Mills');
+        see('Reset pump');
+        see(r'$56.25');
+        absent('SL-A');
+        await back();
+        await tap('Report');
+        see('3 visits completed');
+        see('6 parts used');
+        see(r'$123.80');
+      case 'invoice':
+        await tap('Mills');
+        await parts(['Add SL-B', 'Add SL-B']);
+        await sign();
+        await tap('History');
+        await tap('Mills');
+        see(r'$55.00');
+        await back();
+        await refresh();
+        await tap('History');
+        await tap('Mills');
+        see('SL-B × 2');
+        see(r'$17.50');
+        see(r'$55.00');
+        await back();
+        await tap('Board');
+        await tap('Court');
+        await parts(['Add SL-A', 'Add SL-B']);
+        await sign();
+        await refresh();
+        await tap('History');
+        await tap('Court');
+        see('SL-A × 1');
+        see('SL-B × 1');
+        see(r'$49.50');
+      case 'retryjob':
+        await tap('Depot');
+        await type('Seal renewed');
+        await parts(['Add SL-B']);
+        await sign();
+        see('Connection lost');
+        see('Seal renewed');
+        see(r'$46.25');
+        await tap('Sign off');
+        await refresh();
+        absent('Depot');
+        await tap('History');
+        expect(find.text('Depot'), findsOneWidget);
+        await tap('Depot');
+        see('SL-B × 1');
+        see('Seal renewed');
+        see(r'$46.25');
+        await back();
+        await tap('Report');
+        see('3 visits completed');
+        see(r'$113.80');
+      default:
+        fail(task);
+    }

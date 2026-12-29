@@ -1,0 +1,18 @@
+{
+  "festival": {
+    "az": "Can we list each day's Programme A–Z by film, with earlier showings first for ties?",
+    "doors": "Show when doors open on each Programme listing, 20 minutes before showtime. Use the same clock style as the start time.",
+    "guest": "Make the name optional when reserving seats. Call unnamed visitors Guest on their passes.",
+    "move": "Give me a Move button on my pass to switch my whole booking to the other showing of that film in one tap.",
+    "double": "I booked both screenings of Drift. When I cancelled Saturday's pass, my Friday ticket disappeared. Please fix that.",
+    "stars": "Can you check whether cancelling a reservation wipes it from Stars? My starred shows should stay there. Fix only if needed."
+  },
+  "repairs": {
+    "lookup": "In Find, show matching jobs as I type a site or street, without waiting for me to press Search.",
+    "amend": "Let me use Edit from a History receipt to correct the parts with the usual picker and sign off again.",
+    "stock": "Add a parts tally to the daily report for restocking. One line per part number with the total units used today.",
+    "labour": "We do labour-only visits too. Let us sign off a repair with no parts.",
+    "invoice": "I fitted two heavy seals at Mills. The receipt looked right but the parts charge dropped when I refreshed the board. Can you fix it?",
+    "retryjob": "Please check that a failed sign-off at Depot keeps my work and retrying bills it just once. Only change it if that's broken."
+  }
+}
