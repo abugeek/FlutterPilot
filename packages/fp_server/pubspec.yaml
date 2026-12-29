@@ -16,7 +16,6 @@ environment:
 
 # Add regular dependencies here.
 dependencies:
-  analyzer: ^14.4.0
   args: ^2.7.0
   crypto: ^3.0.6
   ffi: ^2.1.0

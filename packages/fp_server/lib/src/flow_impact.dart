@@ -2,12 +2,11 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/dart/ast/ast.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:vm_service/vm_service.dart';
 
+import 'dart_bodies.dart';
 import 'guard_inputs.dart';
 
 String _digest(Object value) =>
@@ -44,33 +43,9 @@ _Bodies? _parse(String name, String source) {
       ).hasMatch(source)) {
     return null;
   }
-  final parsed = parseString(content: source, throwIfDiagnostics: false);
-  if (parsed.errors.isNotEmpty) return null;
-  final bodies = _Bodies(source);
-  void omit(FunctionBody body) {
-    if (body is BlockFunctionBody) {
-      bodies.spans.add((body.block.offset, body.block.end));
-    }
-    if (body is ExpressionFunctionBody) {
-      bodies.spans.add((body.expression.offset, body.expression.end));
-    }
-  }
-
-  for (final declaration in parsed.unit.declarations) {
-    if (declaration is FunctionDeclaration &&
-        declaration.returnType != null &&
-        declaration.name.lexeme != 'main') {
-      omit(declaration.functionExpression.body);
-    } else if (declaration is ClassDeclaration &&
-        declaration.mixinKeyword == null &&
-        declaration.withClause == null) {
-      for (final method
-          in declaration.body.members.whereType<MethodDeclaration>()) {
-        if (method.returnType != null) omit(method.body);
-      }
-    }
-  }
-  return bodies.spans.isEmpty ? null : bodies;
+  final spans = dartBodies(source);
+  if (spans == null || spans.isEmpty) return null;
+  return _Bodies(source)..spans.addAll(spans);
 }
 
 /// Positive evidence only. A missing script, range or isolate is never
