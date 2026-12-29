@@ -6,6 +6,32 @@ import 'package:image/image.dart' as img;
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'a crop uses capture pixels and never falls back to the full screen',
+    () {
+      final image = img.Image(width: 585, height: 1266);
+      image.setPixelRgb(232, 102, 255, 0, 0);
+      final button = screenshotBox('save', {
+        'x': 155,
+        'y': 68,
+        'w': 81,
+        'h': 48,
+      }, 1.5)!;
+      final crop = cropScreenshot(image, button)!;
+      expect(crop.width, 122);
+      expect(crop.height, 72);
+      expect(crop.getPixel(0, 0).r, 255);
+      expect(screenshotBox('missing', null, 1.5), isNull);
+      final outside = screenshotBox('row', {
+        'x': 0,
+        'y': 900,
+        'w': 70,
+        'h': 42,
+      }, 1.5)!;
+      expect(cropScreenshot(image, outside), isNull);
+    },
+  );
+
   test('visual waits compare decoded pixels and treat resizing as change', () {
     final image = img.Image(width: 8, height: 8, numChannels: 4);
     final baseline = ScreenshotFrame(img.encodePng(image));

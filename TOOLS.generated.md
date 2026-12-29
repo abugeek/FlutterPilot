@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42565 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 41656 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -28,12 +28,12 @@ _Read-only._
 
 ## `register_device`
 
-Registers a running app in the fleet by id and VM service URI from flutter run. Re-registering updates its URI after restart.
+Add a running app to the fleet or update its URI after restart.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `id` | string | yes | A short name, e.g. "iphone", "pixel", "web". |
-| `uri` | string | yes | The VM service URI (http://… as flutter run prints it, or ws://…/ws). |
+| `id` | string | yes | Short name, e.g. "pixel". |
+| `uri` | string | yes | VM service URI from flutter run (http://… or ws://…/ws). |
 
 ## `run_on_devices`
 
@@ -42,7 +42,7 @@ Runs steps in parallel across registered devices, comparing step verdicts and fi
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `steps` | array | yes | Tool calls run in order on each device, e.g. [{"tool": "tap_widget", "arguments": {"key": "Log in"}}]. Tools: assert_widget, enter_text, execute_action_chain, fill_form, gesture_widget, mock_http_response, mock_platform_channel, navigate_to, press_key, scroll_into_view, simulate_network, tap_widget, toggle_checkbox, wait_for. |
-| `devices` | array | no | Registered device names (list_connected_devices); default: all of them. |
+| `devices` | array | no | IDs from list_connected_devices (default all). |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{devices: [{id: string, passedSteps: int, totalSteps: int, failedStep?: int, route?: string, errors: int, reached: bool}], same: bool, status?: "ok"|"partial"|"refused", reason?: string}`
 
@@ -56,42 +56,42 @@ Makes a registered device the active one: every tool call after this targets it.
 
 ## `get_errors`
 
-Recent uncaught exceptions with source file:line and layout culprits. report:true returns crash report; clear:true empties buffer; query filters errors.
+Recent uncaught exceptions with source file:line and layout culprits.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `report` | boolean | no | Return the latest crash report instead of the list. |
-| `query` | string | no | Substring filter for error message or stack frames. |
-| `clear` | boolean | no | Clear the recorded error buffer. |
+| `report` | boolean | no | Latest crash report instead of list. |
+| `query` | string | no | Message or stack substring. |
+| `clear` | boolean | no | Empty error buffer. |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{hasErrors: bool, count: int, errors: [{kind: "exception"|"overflow", message: string, location?: string, beforeReload: bool, duringReview?: string, viewport?: string}], status?: "ok"|"unavailable", reason?: string}`
 
 ## `get_debug_logs`
 
-Captured logs (print, debugPrint, log). Filter by query/level, or wait with waitFor; clear:true empties buffer.
+Captured logs (print, debugPrint, log).
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `level` | string: debug \| info \| warning \| warn \| error | no | Minimum log severity filter. |
-| `query` | string | no | Only messages containing this. |
-| `waitFor` | string | no | Poll until a log message containing this appears. |
-| `timeoutMs` | integer | no | Timeout in ms for waitFor (default 3000). |
+| `level` | string: debug \| info \| warning \| warn \| error | no | Minimum severity. |
+| `query` | string | no | Message substring. |
+| `waitFor` | string | no | Poll for this substring. |
+| `timeoutMs` | integer | no | For waitFor (default 3000). |
 | `sinceSeconds` | integer | no | Only the last N seconds. |
 | `limit` | integer | no | Default 100. |
-| `logger` | string | no | Only this logger (partial match), e.g. "debugPrint", "stdout". |
-| `clear` | boolean | no | Clear captured debug logs after returning. |
+| `logger` | string | no | Logger substring, e.g. "stdout". |
+| `clear` | boolean | no | Clear instead of reading. |
 
 ## `profile_frame_budget`
 
-Frame timings and jank diagnostics (p50/p90/p99, UI/raster). reset:true clears recorded frame window.
+Frame timings and jank (p50/p90/p99, UI/raster).
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `reset` | boolean | no | Clear recorded frame timings buffer. |
+| `reset` | boolean | no | Clear frame timings. |
 
 ## `get_rebuild_stats`
 
@@ -100,8 +100,8 @@ Rebuild counts of the app's widgets with source location. First call starts coun
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `query` | string | no | Widget type or key substring filter. |
-| `reset` | boolean | no | Reset rebuild counts and start a new observation window. |
-| `minCount` | integer | no | Minimum rebuild count to report (default 1). |
+| `reset` | boolean | no | Start counting again. |
+| `minCount` | integer | no | Minimum rebuilds (default 1). |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{started?: bool, sinceMs: int, totalRebuilds: int, widgetTypes: int, rebuilds: [{widget: string, rebuilds: int, createdAt?: string}], moreTypes?: int, hints: [string]}`
 
@@ -140,7 +140,7 @@ Types text into field by key/selector/label or focused field. Pass submit:true f
 | `key` | string | no | Key/label (omit for focused). |
 | `mark` | integer | no | Set-of-Mark id. |
 | `identifier` | string | no | Semantics id. |
-| `clearFirst` | boolean | no | Clear first (default true). |
+| `clearFirst` | boolean | no | Only true. Replaces text. |
 | `submit` | boolean | no | Press Enter. |
 | `waitFor` | string | no | Await key/text. |
 | `failureKey` | string | no |  |
@@ -677,8 +677,8 @@ _Destructive: replaces stored data (needs `--allow-destructive`) or runs app cod
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `name` | string | no | The custom tool name. Omit to list the tools. |
-| `params` | object | no | The custom tool's parameters. |
+| `name` | string | no |  |
+| `params` | object | no |  |
 
 ## `mock_platform_channel`
 
@@ -696,7 +696,7 @@ Mocks native platform MethodChannels (method + result/error) or EventChannels (e
 
 ## `assert_widget`
 
-Checks screen in milliseconds; error is a failed assertion. Single check (text, key, enabled, or type+count) or batch via asserts:[...].
+Instant screen check. Mismatch returns an error. Use text, key, key+enabled, type+count or asserts.
 
 _Read-only._
 
@@ -709,7 +709,7 @@ _Read-only._
 | `enabled` | boolean | no | Expect enabled/disabled. |
 | `type` | string | no | Widget type (e.g. ListTile). |
 | `count` | integer | no | Expected count of type. |
-| `asserts` | array | no | Batch of checks: [{text, exact, key, enabled, type, count}]. |
+| `asserts` | array | no | Batch of single checks, used alone. |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, check: "text"|"key"|"enabled"|"disabled"|"count"|"none"|"batch", expected?: string, found?: int, reason?: string, total?: int, passedCount?: int}`
 

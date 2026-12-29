@@ -8,6 +8,20 @@ void main() {
     steps: steps,
   );
 
+  test('multiline descriptions stay inside generated comments', () {
+    final t = write([
+      {'type': 'expectCount', 'widgetType': 'Row\nsecond line', 'count': 0},
+      {
+        'type': 'tap',
+        'target': 'tag\rthird line',
+        'finder': 'find.byType(Text)',
+      },
+    ]);
+    expect(t.source, isNot(contains('\nsecond line')));
+    expect(t.source, isNot(contains('\rthird line')));
+    expect(t.source, contains(r'Row\nsecond line'));
+  });
+
   test('a mocked timeout is replayed as one', () {
     final t = write([
       {

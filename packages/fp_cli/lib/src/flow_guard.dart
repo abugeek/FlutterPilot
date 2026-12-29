@@ -18,7 +18,7 @@ class FlowGuard {
     return flows.existsSync() &&
         flows
             .listSync(followLinks: false)
-            .any((f) => f is File && f.path.endsWith('.json'));
+            .any((f) => (f is File || f is Link) && f.path.endsWith('.json'));
   }
 
   bool get _running {

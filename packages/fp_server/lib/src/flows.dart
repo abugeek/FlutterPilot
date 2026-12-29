@@ -143,10 +143,36 @@ class HeadlessFlow {
             (m) =>
                 m['urlPattern'] is! String ||
                 (m['urlPattern'] as String).isEmpty ||
+                m.keys.any(
+                  (k) => !const {
+                    'urlPattern',
+                    'statusCode',
+                    'delayMs',
+                    'body',
+                    'error',
+                  }.contains(k),
+                ) ||
+                (m['statusCode'] != null && m['statusCode'] is! int) ||
+                (m['delayMs'] != null && m['delayMs'] is! int) ||
+                !const {null, 'timeout', 'connection'}.contains(m['error']) ||
                 (m['body'] != null && m['body'] is! String),
+          ) ||
+          scenario.channelMocks.any(
+            (m) =>
+                m['channel'] is! String ||
+                (m['channel'] as String).isEmpty ||
+                m.keys.any(
+                  (k) => !const {
+                    'channel',
+                    'method',
+                    'result',
+                    'errorCode',
+                    'errorMessage',
+                  }.contains(k),
+                ),
           )) {
         throw FormatException(
-          '$name: malformed mocks. Use URL patterns and string bodies.',
+          '$name: malformed mocks. Check HTTP and channel fields in the scenario.',
         );
       }
       seed['httpMocks'] = scenario.mocks;
@@ -262,6 +288,11 @@ extension on _FlutterPilotServerBase {
   }
 }
 
+File _flowScreenshot(Directory root, String report, int index, String png) =>
+    newProjectFile(root.path, 'flutterpilot/reports/$report/$index.png')
+      ..createSync(recursive: true, exclusive: true)
+      ..writeAsBytesSync(base64Decode(png));
+
 Future<bool> _runFlow(
   HeadlessBuild build,
   Directory snapshot,
@@ -357,11 +388,7 @@ Future<bool> _runFlow(
         server._vmService != null) {
       final shot = await call('capture_screenshot');
       final image = shot.content.whereType<ImageContent>().first;
-      final dir = Directory(
-        '${build.root.path}/flutterpilot/reports/$reportName',
-      )..createSync(recursive: true);
-      final file = File('${dir.path}/$index.png')
-        ..writeAsBytesSync(base64Decode(image.data));
+      final file = _flowScreenshot(build.root, reportName, index, image.data);
       failures.add(path_pkg.relative(file.path, from: build.root.path));
     }
   } catch (e) {
@@ -413,8 +440,15 @@ Future<int> _runFlows(
       ? paths.map(File.new).toList()
       : (dir
             .listSync(followLinks: false)
-            .whereType<File>()
-            .where((f) => f.path.endsWith('.json'))
+            .where((f) => (f is File || f is Link) && f.path.endsWith('.json'))
+            .map((f) {
+              if (f is Link) {
+                throw FormatException(
+                  'Linked flow ${path_pkg.basename(f.path)}. Use a regular JSON file.',
+                );
+              }
+              return f as File;
+            })
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path)));
   if (files.isEmpty) throw const FormatException('No flows found.');

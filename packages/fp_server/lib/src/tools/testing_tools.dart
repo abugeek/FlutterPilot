@@ -23,12 +23,8 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           'FlutterPilot.registerCustomTool(). Without name, lists them.',
       inputSchema: ToolInputSchema(
         properties: {
-          'name': JsonSchema.string(
-            description: 'The custom tool name. Omit to list the tools.',
-          ),
-          'params': JsonSchema.object(
-            description: 'The custom tool\'s parameters.',
-          ),
+          'name': JsonSchema.string(),
+          'params': JsonSchema.object(),
         },
       ),
       callback: (p, e) async {
@@ -221,8 +217,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
     _tool(
       'assert_widget',
       description:
-          'Checks screen in milliseconds; error is a failed assertion. '
-          'Single check (text, key, enabled, or type+count) or batch via asserts:[...].',
+          'Instant screen check. Mismatch returns an error. Use text, key, key+enabled, type+count or asserts.',
       inputSchema: ToolInputSchema(
         properties: {
           'text': JsonSchema.string(
@@ -243,8 +238,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           'count': JsonSchema.integer(description: 'Expected count of type.'),
           'asserts': JsonSchema.array(
             items: JsonSchema.object(),
-            description:
-                'Batch of checks: [{text, exact, key, enabled, type, count}].',
+            description: 'Batch of single checks, used alone.',
           ),
         },
       ),
@@ -287,7 +281,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           ({_ExtensionResult res, String check, String? expected, int? found})
         >
         evalCheck(Map<String, dynamic> checkParams) async {
-          final target = checkParams['target'] ?? checkParams['key'];
+          final target = widgetTarget(checkParams);
           final mode = checkParams['visibility']?.toString();
           if (checkParams['text'] != null && target != null) {
             final res =

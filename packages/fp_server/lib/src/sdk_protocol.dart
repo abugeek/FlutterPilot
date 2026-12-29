@@ -46,6 +46,15 @@ Map<String, String> waitLabels(Object? labels, int? version) {
       : {'anyOf': labels.join(',')};
 }
 
+const _targets = ['key', 'target', 'selector', 'identifier'];
+
+String? widgetTarget(Map<String, dynamic> args) {
+  for (final name in _targets) {
+    if (args[name] != null) return args[name].toString();
+  }
+  return null;
+}
+
 /// Validate before dispatch, including actions with a postcondition. An old
 /// app would split a comma or ignore a field, producing a false success.
 String? validateSdkArguments(
@@ -56,6 +65,13 @@ String? validateSdkArguments(
   const needsUpdate =
       'This check needs fp_sdk protocol 4. Update the app SDK and relaunch before acting.';
   final legacy = (version ?? 0) < 4;
+  // The SDK writes a complete TextEditingValue even in chains. Pretending
+  // to append here would silently destroy the previous field contents.
+  if (tool == 'enter_text' &&
+      (args['clearFirst'] == false ||
+          args['clear_first']?.toString() == 'false')) {
+    return 'enter_text replaces the entire field. Pass the complete value or use press_key for individual edits.';
+  }
   final labels = args['anyOf'];
   if (labels is List) {
     if (labels.isEmpty || labels.any((v) => v is! String || v.trim().isEmpty)) {
@@ -66,7 +82,7 @@ String? validateSdkArguments(
     }
   }
   if (tool == 'assert_widget' || tool == 'wait_for') {
-    final key = args['key'] ?? args['target'] ?? args['selector'];
+    final key = widgetTarget(args);
     final mode = args['visibility'];
     if (mode != null) {
       if (!const {'present', 'visible', 'actionable'}.contains(mode) ||
@@ -77,11 +93,30 @@ String? validateSdkArguments(
       }
       if (legacy) return needsUpdate;
     }
+    if (tool == 'assert_widget') {
+      // The in-app path and standalone handler choose checks in different
+      // orders. Refuse a mixture before either can discard an expectation.
+      if (_targets.any(
+        (name) => args[name] != null && args[name].toString() != key,
+      )) {
+        return 'Use one widget key per assertion.';
+      }
+      if (args['asserts'] is List &&
+          (args.length != 1 || (args['asserts'] as List).isEmpty)) {
+        return 'Use a nonempty asserts list on its own.';
+      }
+      if (args['type'] != null || args['count'] != null) {
+        if (args['type'] == null || args['count'] == null || args.length != 2) {
+          return 'Use type and count together as a separate check.';
+        }
+      }
+      if (args['enabled'] != null && (key == null || args['text'] != null)) {
+        return 'Check enabled with a key separately from text.';
+      }
+    }
     if (tool == 'assert_widget' && key != null && args['text'] != null) {
       if (legacy) return needsUpdate;
-      if (key.toString().trim().isEmpty ||
-          args['enabled'] != null ||
-          args['type'] != null) {
+      if (key.toString().trim().isEmpty) {
         return 'Use key and text to check a field value.';
       }
     }
@@ -89,6 +124,22 @@ String? validateSdkArguments(
       for (final item in args['asserts'] as List) {
         if (item is! Map<String, dynamic> || item.containsKey('asserts')) {
           return 'Use one level of assertion maps.';
+        }
+        // The compact batch schema accepts arbitrary JSON objects.
+        if (item.keys.any(
+              (k) => !const {
+                ..._targets,
+                'text',
+                'exact',
+                'enabled',
+                'type',
+                'count',
+                'visibility',
+              }.contains(k),
+            ) ||
+            (item.containsKey('enabled') && item['enabled'] is! bool) ||
+            (item.containsKey('exact') && item['exact'] is! bool)) {
+          return 'Use assertion parameters and boolean enabled/exact in asserts.';
         }
         final issue = validateSdkArguments(tool, item, version);
         if (issue != null) return issue;

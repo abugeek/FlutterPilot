@@ -636,7 +636,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'mark': JsonSchema.integer(description: 'Set-of-Mark id.'),
           'identifier': JsonSchema.string(description: 'Semantics id.'),
           'clearFirst': JsonSchema.boolean(
-            description: 'Clear first (default true).',
+            description: 'Only true. Replaces text.',
           ),
           'submit': JsonSchema.boolean(description: 'Press Enter.'),
           'waitFor': JsonSchema.string(description: 'Await key/text.'),
@@ -647,8 +647,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         required: ['text'],
       ),
       callback: (p, e) async {
-        final target = p['target'] ?? p['key'];
-        if (p['text']?.toString() == '' && target != null) {
+        final target = widgetTarget(p);
+        if (p['text']?.toString() == '' &&
+            target != null &&
+            p['submit'] != true) {
           final res = await _callExtensionRaw(
             'ext.flutterpilot.clearTextField',
             {'key': target.toString()},
@@ -667,7 +669,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           ..remove('timeoutMs');
         final res = await _callExtensionRaw('ext.flutterpilot.enterText', {
           ...callParams,
-          if (target == null) 'focused_element': true,
+          'key': ?target,
+          if (target == null && p['mark'] == null) 'focused_element': true,
         });
         if (res.isError) return res.toCallToolResult();
 
@@ -3158,21 +3161,16 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
         final inApp = [for (final step in steps) ?inAppChainAction(step)];
         final typing = steps.any((s) => s.tool == 'enter_text');
-        if (p['exportAsTest'] == true &&
-            (typing && inApp.length != steps.length ||
-                steps.any((s) => !recordableStep(s)))) {
-          return error(
-            'Use generate_test for forms, mixed text entry or character keys.',
-          );
-        }
-        File? flow;
+        final export = p['exportAsTest'] == true;
+        File? output;
         String? source;
-        if (save != null) {
+        String? relative;
+        if (save != null || export) {
           try {
-            if (!RegExp(r'^[a-z0-9_-]+$').hasMatch(save)) {
+            if (save != null && !RegExp(r'^[a-z0-9_-]+$').hasMatch(save)) {
               return error('Use a lower_case flow name.');
             }
-            if (steps.length != inApp.length ||
+            if (((save != null || typing) && steps.length != inApp.length) ||
                 steps.any((s) => !recordableStep(s))) {
               return error(
                 'Use synthetic values, stable in-app steps, simple enter_text and named control keys.',
@@ -3182,91 +3180,68 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             final id = vm == null ? null : await _uiIsolateId(vm, null);
             final entry = id == null ? null : await _appEntrypoint(vm!, id);
             if (entry == null) return error('Cannot locate the running app.');
-            flow = File('${entry.root}/flutterpilot/flows/$save.json');
-            if (flow.existsSync()) {
-              return error('$save.json exists. Use a new name.');
+            if (save != null) {
+              relative = 'flutterpilot/flows/$save.json';
+              output = newProjectFile(entry.root, relative);
+              source = const JsonEncoder.withIndent('  ').convert({
+                'scenario': ?p['scenario'],
+                'steps': [
+                  for (final s in steps)
+                    {'tool': s.tool, 'arguments': s.arguments},
+                ],
+              });
+              HeadlessFlow.parse(Directory(entry.root), output, source);
+            } else {
+              final name = sanitizeTestName(
+                p['testName'] ?? 'action_chain_journey',
+              );
+              final path =
+                  p['testFilePath'] ?? 'integration_test/${name}_test.dart';
+              if (name.isEmpty || !path.endsWith('.dart')) {
+                return error('Use a test name and a Dart file inside the app.');
+              }
+              output = newProjectFile(entry.root, path);
+              relative = path_pkg.relative(output.path, from: entry.root);
+              final recorded = [
+                for (final step in steps) ?chainRecordingStep(step),
+              ];
+              if (recorded.length != steps.length) {
+                return error(
+                  'Cannot export every step. Use saveFlow or generate_test.',
+                );
+              }
+              final test = writeIntegrationTest(
+                name: name,
+                mainImport: entry.mainImport,
+                steps: recorded,
+                path: relative,
+              );
+              if (test.skipped.isNotEmpty) {
+                return error('Cannot export every step.');
+              }
+              source = test.source;
             }
-            source = const JsonEncoder.withIndent('  ').convert({
-              'scenario': ?p['scenario'],
-              'steps': [
-                for (final s in steps)
-                  {'tool': s.tool, 'arguments': s.arguments},
-              ],
-            });
-            HeadlessFlow.parse(Directory(entry.root), flow, source);
           } catch (e) {
-            return error('Cannot save flow: ${_brief(e)}');
+            return error('Cannot save: ${_brief(e)}');
           }
         }
 
-        // Taps and text entries alone run inside the app, in one round trip.
-        Future<String?> exportJourney({required bool passed}) async {
-          if (p['exportAsTest'] != true || !passed) return null;
+        String? writeOutput(StringBuffer message, {required bool approved}) {
+          if (output == null) return null;
+          if (!approved) {
+            return 'Nothing saved. Incomplete chain or SDK did not approve all text fields.';
+          }
           try {
-            final vm = (await _deviceContextForParameters(const {}))?.service;
-            final isolateId = vm == null ? null : await _uiIsolateId(vm, null);
-            final entry = isolateId == null
-                ? null
-                : await _appEntrypoint(vm!, isolateId);
-            final root = entry?.root ?? Directory.current.path;
-            final mainImport = entry?.mainImport ?? 'package:app/main.dart';
-            final testName =
-                p['testName']?.toString() ?? 'Action Chain Journey';
-            final sanitizedName = testName.toLowerCase().replaceAll(
-              RegExp(r'[^a-z0-9_]'),
-              '_',
+            output.createSync(recursive: true, exclusive: true);
+            output.writeAsStringSync('$source\n');
+            message.write(
+              export
+                  ? '\nExported journey to $relative. Not run. Key selectors use find.byKey.'
+                  : '\nSaved $relative. Run fp check to verify from startup.',
             );
-            final relPath =
-                p['testFilePath']?.toString() ??
-                path_pkg.join('integration_test', '${sanitizedName}_test.dart');
-            final fullPath = path_pkg.isAbsolute(relPath)
-                ? relPath
-                : path_pkg.join(root, relPath);
-
-            final recorded = <Map<String, dynamic>>[];
-            for (final step in steps) {
-              final a = step.arguments;
-              String? finder;
-              if (a['key'] != null) {
-                finder = "find.byKey(const Key('${a['key']}'))";
-              } else if (a['text'] != null) {
-                finder = "find.text('${a['text']}')";
-              }
-              if (step.tool == 'tap_widget' && finder != null) {
-                recorded.add({'type': 'tap', 'finder': finder, 'stable': true});
-              } else if (step.tool == 'enter_text' && finder != null) {
-                recorded.add({
-                  'type': 'enterText',
-                  'finder': finder,
-                  'text': a['text']?.toString() ?? '',
-                  'stable': true,
-                });
-              } else if (step.tool == 'press_key') {
-                recorded.add({
-                  'type': 'pressKey',
-                  'key': a['key']?.toString() ?? '',
-                  'modifiers': a['modifiers'] as List? ?? const [],
-                });
-              } else if (step.tool == 'assert_widget' && finder != null) {
-                recorded.add({'type': 'tap', 'finder': finder, 'stable': true});
-              }
-            }
-
-            final test = writeIntegrationTest(
-              name: testName,
-              mainImport: mainImport,
-              steps: recorded,
-            );
-
-            final targetFile = File(fullPath);
-            targetFile.parent.createSync(recursive: true);
-            targetFile.writeAsStringSync(test.source);
-            try {
-              await Process.run('dart', ['format', fullPath]);
-            } catch (_) {}
-            return relPath;
-          } catch (_) {
             return null;
+          } on FileSystemException {
+            return 'Steps ran, but writing $relative failed. Inspect the file before retrying.';
           }
         }
 
@@ -3339,38 +3314,16 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           buffer.write(_formatActionFeedback('Chain finished', const {}, res));
           final approved = !typing || res.data?['recordableText'] == true;
-          String? refused;
-          if (failure == null && !approved && p['exportAsTest'] == true) {
-            refused = 'Nothing exported. SDK did not approve all text fields.';
-          }
-          if (failure == null && flow != null) {
-            if (!approved ||
-                executed != steps.length ||
-                total != steps.length) {
-              refused =
-                  'Nothing saved. Incomplete chain or SDK did not approve all text fields.';
-            } else {
-              try {
-                flow.createSync(recursive: true, exclusive: true);
-                flow.writeAsStringSync('$source\n');
-                buffer.write(
-                  '\nSaved flutterpilot/flows/$save.json. Run fp check to verify from startup.',
-                );
-              } on FileSystemException {
-                refused =
-                    'Steps ran, but writing $save.json failed. Inspect the file before retrying.';
-              }
-            }
-          }
+          final refused = failure == null
+              ? writeOutput(
+                  buffer,
+                  approved:
+                      approved &&
+                      executed == steps.length &&
+                      total == steps.length,
+                )
+              : null;
           if (refused != null) buffer.write('\n$refused');
-          final exported = await exportJourney(
-            passed: failure == null && approved,
-          );
-          if (exported != null) {
-            buffer.writeln(
-              '\n✓ Exported journey to runnable integration test: $exported',
-            );
-          }
           return withVerdict(
             CallToolResult(
               isError: failure != null || refused != null,
@@ -3535,21 +3488,25 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           outcomes,
           failed: failed,
         );
-        final exported = await exportJourney(passed: !failed && !typing);
-        final fullText = exported != null
-            ? '$chainDesc\n\n✓ Exported journey to runnable integration test: $exported'
-            : chainDesc;
+        final buffer = StringBuffer(chainDesc);
+        final refused = failed
+            ? null
+            : writeOutput(
+                buffer,
+                approved: !typing && completed == steps.length,
+              );
+        if (refused != null) buffer.write('\n$refused');
         return withVerdict(
           CallToolResult(
-            isError: failed,
-            content: [TextContent(text: fullText)],
+            isError: failed || refused != null,
+            content: [TextContent(text: buffer.toString())],
           ),
           actionChainVerdict(
-            passed: !failed,
+            passed: !failed && refused == null,
             completedSteps: completed,
             totalSteps: steps.length,
             failedStep: failedStep,
-            failureReason: failed ? outcomes.last : null,
+            failureReason: failed ? outcomes.last : refused,
             failureKind: failureKind,
           ),
         );

@@ -293,6 +293,7 @@ extension _DiagnosticsExtensions on FlutterPilot {
         return ServiceExtensionResponse.result(
           json.encode({
             'data': base64Encode(shot.bytes),
+            'pixelRatio': shot.pixelRatio,
             if (trace != null) 'timingsUs': trace.finish(),
             if (labeled) 'marks': shot.marks,
           }),

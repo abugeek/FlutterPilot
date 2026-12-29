@@ -4,6 +4,53 @@ import 'package:fp_server/src/sdk_protocol.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('never replace a field when non-clearing input was requested', () {
+    for (final key in ['clearFirst', 'clear_first']) {
+      expect(
+        validateSdkArguments('enter_text', {
+          'text': 'tail',
+          key: false,
+        }, sdkProtocol),
+        isNotNull,
+      );
+    }
+  });
+  test('checks cannot silently drop another expectation in a saved chain', () {
+    for (final args in <Map<String, dynamic>>[
+      {
+        'text': 'Ready',
+        'asserts': [
+          {'text': 'Missing'},
+        ],
+      },
+      {'text': 'Ready', 'enabled': false},
+      {'text': 'Ready', 'type': 'Icon', 'count': 7},
+      {'key': 'Save', 'count': 0},
+      {'key': 'wrong', 'target': 'ready'},
+      {
+        'asserts': [
+          {'text': 'Ready', 'enabled': null},
+        ],
+      },
+      {
+        'asserts': [
+          {'key': 'Save', 'enabled': 'true'},
+        ],
+      },
+      {
+        'asserts': [
+          {'key': 'Save', 'enabld': false},
+        ],
+      },
+    ]) {
+      expect(
+        validateSdkArguments('assert_widget', args, sdkProtocol),
+        isNotNull,
+        reason: '$args',
+      );
+    }
+  });
+
   test('pre-review clients explain the missing measurements', () {
     expect(protocolNote(2), contains('design inventory'));
   });

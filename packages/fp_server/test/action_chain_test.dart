@@ -2,6 +2,75 @@ import 'package:fp_server/src/action_chain.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('the app chain cannot drop a destination or a submit', () {
+    Map<String, String>? type(Map<String, dynamic> opts) => inAppChainAction((
+      tool: 'enter_text',
+      arguments: {'text': 'abc', ...opts},
+    ));
+    expect(type({'identifier': 'field'})?['target'], 'field');
+    expect(type({'mark': 5}), isNull);
+    expect(type({'submit': true}), isNull);
+  });
+  test('scroll options need the standalone handler', () {
+    for (final opts in [
+      {'tap': true},
+      {'fraction': 0.5},
+      {'waitFor': 'missing'},
+    ]) {
+      expect(
+        inAppChainAction((
+          tool: 'scroll_into_view',
+          arguments: {'key': 'save', ...opts},
+        )),
+        isNull,
+      );
+    }
+  });
+  test('a misplaced selector cannot silently weaken a check', () {
+    expect(
+      chainStep({
+        'tool': 'assert_widget',
+        'key': 'missing',
+        'arguments': {'text': 'Ready'},
+      }),
+      isNull,
+    );
+  });
+  test('a field alias takes precedence over the expected value', () {
+    for (final alias in ['identifier', 'selector', 'target']) {
+      final check = inAppChainAction((
+        tool: 'assert_widget',
+        arguments: {alias: 'wrong', 'text': 'Ready'},
+      ))!;
+      expect(check['target'], 'wrong');
+      expect(check['text'], 'Ready');
+    }
+  });
+  test('chain export retains checks and refuses unrepresentable steps', () {
+    Map? record(String tool, Map<String, dynamic> args) =>
+        chainRecordingStep((tool: tool, arguments: args));
+    expect(record('assert_widget', {'text': 'Ready', 'exact': true}), {
+      'type': 'expectText',
+      'text': 'Ready',
+      'exact': true,
+    });
+    expect(
+      record('assert_widget', {'key': "it's"})?['finder'],
+      r"find.byKey(const Key('it\'s'))",
+    );
+    expect(record('assert_widget', {'key': 'save'})?['type'], 'expectVisible');
+    expect(
+      record('assert_widget', {'key': 'save', 'enabled': false})?['type'],
+      'expectEnabled',
+    );
+    expect(
+      record('assert_widget', {'type': 'Icon', 'count': 0})?['type'],
+      'expectCount',
+    );
+    expect(record('assert_widget', {'key': 'name', 'text': 'Jane'}), isNull);
+    expect(record('wait_for', {'key': 'x'}), isNull);
+  });
+
   test(
     'system Back and repeated keys keep their standalone semantics in a chain',
     () {
