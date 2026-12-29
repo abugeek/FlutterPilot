@@ -6,9 +6,10 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
   void _registerNavigationTools() {
     _tool(
       'navigate_to',
-      description: 'Navigates to route or deep link (go_router or Navigator).',
+      description: 'Open route or deep link (go_router/Navigator).',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'route': JsonSchema.string(description: 'Route or deep link URL.'),
           'action': JsonSchema.string(
             enumValues: ['go', 'push', 'replace'],
@@ -19,12 +20,12 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
           'failureKey': JsonSchema.string(),
           'anyOf': JsonSchema.array(items: JsonSchema.string()),
           'timeoutMs': JsonSchema.integer(),
-          'pathParams': JsonSchema.object(description: 'Path params map.'),
-          'queryParams': JsonSchema.object(description: 'Query params map.'),
+          'pathParams': JsonSchema.object(),
+          'queryParams': JsonSchema.object(),
         },
         required: ['route'],
       ),
-      callback: (p, e) async {
+      callback: _withReview((p, e) async {
         final rawRoute = p['route'].toString();
         final action = p['action']?.toString() ?? 'go';
         final pathParams = p['pathParams'] as Map<String, dynamic>?;
@@ -187,7 +188,7 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
             uncertain: current == null,
           ),
         );
-      },
+      }),
     );
 
     _tool(
@@ -448,8 +449,15 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
         }
         final lines = <String>[];
         var failed = false;
-        if (p['windowSize'] != null) {
-          final outcome = await _setWindowSize(p, '${p['windowSize']}');
+        final size =
+            p['windowSize'] ??
+            (isReset &&
+                    _activeContext?.operatingSystem == headless &&
+                    _activeContext?.headlessSize != null
+                ? '${headlessDefaultSize.width}x${headlessDefaultSize.height}'
+                : null);
+        if (size != null) {
+          final outcome = await _setWindowSize(p, '$size');
           failed = failed || outcome.failed;
           lines.add(outcome.line);
         }
@@ -694,6 +702,14 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
       );
     }
     final label = 'window ${size.width}x${size.height}';
+    if (_flow != null) {
+      try {
+        await _resizeFlow('${size.width}x${size.height}');
+        return (line: '✓ $label', failed: false);
+      } catch (e) {
+        return (line: '✗ $label: $e', failed: true);
+      }
+    }
     final context = await _deviceContextForParameters(p);
     final vm = context?.service;
     final pid = vm == null ? null : (await vm.getVM()).pid;
@@ -717,6 +733,14 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
         context?.operatingSystem == 'windows' &&
         context?.isWeb == false) {
       return (line: '✓ $label (already at $before)', failed: false);
+    }
+    if (context?.operatingSystem == headless) {
+      try {
+        await _resizeHeadless(context!, size);
+      } catch (e) {
+        return (line: '✗ $label: $e', failed: true);
+      }
+      return (line: '✓ $label', failed: false);
     }
     final problem = await resizeAppWindow(
       // A web app's VM reports the host's OS; the browser owns its window.
@@ -769,6 +793,26 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
       );
     }
     return (line: '✓ $label (viewport now $after)', failed: false);
+  }
+
+  /// Resizes a headless app and remembers the size: a hot restart goes back
+  /// to the shell's own.
+  @override
+  Future<void> _resizeHeadless(
+    DeviceRuntimeContext context,
+    ({int width, int height}) size,
+  ) async {
+    final service = context.service!;
+    await resizeHeadless(
+      service,
+      (await _uiIsolateId(service, null))!,
+      width: size.width,
+      height: size.height,
+    );
+    context.headlessSize = size;
+    await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
+      'timeoutMs': '500',
+    });
   }
 
   List<String> _extractRoutePaths(Object? data, [String parent = '']) {

@@ -1,11 +1,13 @@
 # FlutterPilot — AI Agent Guide
 
-Tools target the active app. Use `list_connected_devices`, `switch_device` or
-`run_on_devices` to compare a flow across devices.
+Active app by default. Compare via `list_connected_devices`, `switch_device`,
+`run_on_devices`.
 
 ## First steps
 1. `get_app_summary` shows the route, controls, errors, logs and visibility. Add `setup: true` for connection and plugins.
 2. `capture_screenshot` shows the Flutter view without the OS keyboard.
+   After a plain full PNG, use `waitForChangeMs: 1500` at the same scale.
+   An unchanged screen times out. Use 0 to skip duplicates once. Animation counts.
 3. `get_widget_tree` shows keys and structure. Use `diff: true` for changes.
 4. `inspect_widget(key | x,y)` locates the app source line and ancestor widgets.
 
@@ -19,10 +21,10 @@ Repeat with `diff: true` to skip unchanged results.
 - `enter_text(key, text)` sets a field. Pass "" to clear or `press_key("enter")` to submit.
 - `press_key(key)` handles Tab, Escape, arrows and shortcuts. Back dismisses the Android keyboard first and never quits at root.
 - `fill_form(fields, submitWith)` — several fields (+ checkboxes) in one call
-- `execute_action_chain(steps)` — a known sequence in one call: taps, text, keys, scrolls, with `wait_for` / `assert_widget` between them (`[{tool, arguments}]`, as in `run_on_devices`)
+- `execute_action_chain(steps)` takes `[{tool, arguments}]`. Add `saveFlow: "search"` with `assert_widget` to save a passing chain for `fp check`. Use test data.
 - `gesture_widget(key, gesture)` - swipe (direction, distance), drag (fromKey, toKey), pinch (scale), focus, slide (value); `scroll_into_view`, `toggle_checkbox` (also a checkbox inside a tappable row)
 - `navigate_to(route)` — jump to a route (action push/replace with go_router; deepLink:true)
-Every action reports whether the route changed, a widget-tree diff and what is tappable now: read it before re-checking.
+Read route, diff and controls before rechecking.
 
 ## Waiting and checking
 - `wait_for(key | route | animations | state+expectedValue | frames)` — poll, never sleep

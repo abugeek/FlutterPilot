@@ -148,6 +148,7 @@ const readOnlyExtensions = <String>{
 /// Extensions that change the app (or write a file) and must never be replayed
 /// after a lost response: the effect may already have happened.
 const mutatingExtensions = <String>{
+  'ext.fp.begin',
   'ext.flutter.brightnessOverride',
   'ext.flutter.debugPaint',
   'ext.flutter.exit',

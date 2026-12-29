@@ -32,6 +32,11 @@ class SessionCommand extends Command<void> {
         defaultsTo: 'default',
         help: 'Session name within this project.',
       )
+      ..addOption(
+        'record-flow',
+        help:
+            'Append successful call/plan steps to flutterpilot/flows/NAME.json. Typing requires SDK approval. Use test data only.',
+      )
       ..addOption('server', help: 'Server executable to use at start.')
       ..addOption('local', help: 'FlutterPilot checkout to use at start.')
       ..addOption('uri', help: 'Local Flutter VM service URI to use at start.')
@@ -139,6 +144,50 @@ class SessionCommand extends Command<void> {
         'Pass connection, observer and logging options to session start.',
       );
     }
+    final record = args['record-flow'] as String?;
+    if (record != null &&
+        (!RegExp(r'^[a-z0-9_-]+$').hasMatch(record) ||
+            !const {'call', 'plan'}.contains(rest.first))) {
+      usageException('Use --record-flow lower_case_name with call or plan.');
+    }
+    Future<SessionJson> call(String tool, Map arguments) async {
+      final steps = record == null ? null : recordingSteps(tool, arguments);
+      final typing = steps?.any((s) => s['tool'] == 'enter_text') ?? false;
+      // Use the same SDK approval for a single field as for a plan.
+      final response = await files.request({
+        'action': 'call',
+        'tool': typing ? 'execute_action_chain' : tool,
+        'arguments': typing ? {'steps': steps} : arguments,
+      });
+      if (steps != null && response['ok'] == true) {
+        final verdict = response['result'];
+        if (typing && !approvedRecording(verdict, steps.length)) {
+          throw StateError(
+            'Call ran. Nothing saved because the SDK did not approve all edits.',
+          );
+        }
+        if ((tool == 'wait_for' &&
+                (verdict is! Map || verdict['met'] != true)) ||
+            (tool == 'execute_action_chain' &&
+                (verdict is! Map ||
+                    verdict['passed'] != true ||
+                    verdict['completedSteps'] != steps.length))) {
+          throw StateError('Call did not confirm all steps. Nothing recorded.');
+        }
+        try {
+          appendFlowSteps(
+            File(p.join(project, 'flutterpilot', 'flows', '$record.json')),
+            steps,
+          );
+        } catch (_) {
+          throw StateError(
+            'Call succeeded but saving $record failed. Inspect the flow before retrying.',
+          );
+        }
+      }
+      return response;
+    }
+
     switch (rest) {
       case ['start']:
         if (args['trace'] as bool && args['call-log'] == false) {
@@ -180,11 +229,7 @@ class SessionCommand extends Command<void> {
             ? <String, dynamic>{}
             : await _input(input.single);
         if (arguments is! SessionJson) throw const FormatException();
-        return files.request({
-          'action': 'call',
-          'tool': tool,
-          'arguments': arguments,
-        });
+        return call(tool, arguments);
       case ['fixture', final path]:
         return files.request({
           'action': 'fixture',
@@ -196,11 +241,7 @@ class SessionCommand extends Command<void> {
         if (arguments is! Map || arguments['steps'] is! List) {
           throw const FormatException();
         }
-        return files.request({
-          'action': 'call',
-          'tool': 'execute_action_chain',
-          'arguments': arguments,
-        });
+        return call('execute_action_chain', arguments);
       default:
         usageException(description);
     }
@@ -260,7 +301,7 @@ class SessionCommand extends Command<void> {
         announced = true;
       });
     } catch (e) {
-      if (!announced)
+      if (!announced) {
         stdout.writeln(
           jsonEncode({
             'ok': false,
@@ -269,6 +310,102 @@ class SessionCommand extends Command<void> {
                 : 'Could not start the session. Verify the server executable and permissions.',
           }),
         );
+      }
     }
+  }
+}
+
+/// Old SDKs, mixed batches and incomplete responses fail closed.
+bool approvedRecording(Object? verdict, int count) =>
+    verdict is Map &&
+    verdict['recordableText'] == true &&
+    verdict['passed'] == true &&
+    verdict['completedSteps'] == count &&
+    verdict['totalSteps'] == count;
+
+// Session arguments are saved locally, before MCP output redaction.
+// Reject recognizable credentials even in route queries and mock bodies.
+final _credential = RegExp(
+  r'\b(bearer|basic|token)\s+\S+|\beyJ[\w-]+\.[\w-]+\.[\w-]+|'
+  r"""(passw(or)?d|passcode|passphrase|pwd|secret|token|api[_-]?key|"""
+  r"""access[_-]?key|private[_-]?key|authorization|cookie|session[_-]?id|"""
+  r"""credential|jwt|\b(pin|otp|cvv|cvc))["']?\s*[:=]""",
+  caseSensitive: false,
+);
+
+/// Refuse unsupported step shapes before dispatch.
+List recordingSteps(String tool, Map arguments) {
+  final steps = tool == 'execute_action_chain'
+      ? (arguments.length == 1 ? arguments['steps'] : null)
+      : [
+          {'tool': tool, 'arguments': arguments},
+        ];
+  if (steps is! List || steps.isEmpty) {
+    throw StateError(
+      'Record a plain list of steps without rows or export options.',
+    );
+  }
+  for (final step in steps) {
+    if (step is! Map ||
+        step.keys.any((k) => k != 'tool' && k != 'arguments') ||
+        !const {
+          'tap_widget',
+          'enter_text',
+          'press_key',
+          'scroll_into_view',
+          'gesture_widget',
+          'toggle_checkbox',
+          'navigate_to',
+          'assert_widget',
+          'wait_for',
+          'mock_http_response',
+          'mock_platform_channel',
+          'simulate_network',
+          'set_app_settings',
+        }.contains(step['tool']) ||
+        step['arguments'] is! Map) {
+      throw StateError('Record simple chain steps without forms.');
+    }
+    final a = step['arguments'] as Map;
+    if (_credential.hasMatch('$a')) {
+      throw StateError(
+        'Use synthetic data without credentials in recorded flows.',
+      );
+    }
+    if (a['screenshot'] == true ||
+        a.containsKey('ref') ||
+        a.containsKey('mark') ||
+        RegExp(
+          r'^(?:#|mark:?)\d+$',
+          caseSensitive: false,
+        ).hasMatch('${a['key']}') ||
+        step['tool'] == 'enter_text' &&
+            (a['text'] is! String ||
+                a.keys.any((k) => k != 'key' && k != 'text')) ||
+        step['tool'] == 'press_key' &&
+            (a.length != 1 ||
+                !const {'enter', 'tab', 'escape', 'back'}.contains(a['key']))) {
+      throw StateError(
+        'Use stable selectors, simple enter_text and named control keys.',
+      );
+    }
+  }
+  return steps;
+}
+
+/// Append only at explicit request. Keep a hand-edited clock and scenario.
+void appendFlowSteps(File file, List steps) {
+  final existing = file.existsSync() ? jsonDecode(file.readAsStringSync()) : [];
+  final plan = existing is List ? {'steps': existing} : existing as Map;
+  (plan['steps'] as List).addAll(steps);
+  file.parent.createSync(recursive: true);
+  final temp = File('${file.path}.$pid.tmp');
+  try {
+    temp.writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert(plan)}\n',
+    );
+    temp.renameSync(file.path);
+  } finally {
+    if (temp.existsSync()) temp.deleteSync();
   }
 }

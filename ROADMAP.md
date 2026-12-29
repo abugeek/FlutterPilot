@@ -243,6 +243,22 @@ tools that always work beat many tools that sometimes work.
   closes stdin, and `doctor` checks the script of a `dart run` config in
   ~/.claude.json. Not yet field-tested: these on a phone or the web.
 
+### Where the time goes (2026-12-28)
+
+From 9,002 logged calls on a large app (2,793 Dart files), 19 sessions: 12,580 s in
+tools, 31,041 s between calls (gaps under 2 minutes). In tools:
+`execute_action_chain` 4,126 s (much of it the app's own waits), `hot_reload`
+3,153 s (p50 11 s, p90 32 s), `launch_app` 1,560 s (p50 82 s). Single reads are
+4-60 ms: making those faster changes nothing.
+
+- Done: headless runs (`lib/src/headless.dart`), so agents no longer share one
+  app or wait for native builds.
+- Open: `hot_reload` on that app. `flutter run`'s own logs put a reload at
+  1.2-5.8 s (6,705 libraries, mostly the VM's reload step), the tool at 11 s.
+  Read the stages with `--trace` before changing anything; the machine was
+  swapping, so measure on an idle one.
+- Open: headless on an app that size, and on Linux and Windows.
+
 ### How to work (the method that found every real bug so far)
 
 1. Build or extend a *real* feature in a real app (`../hn_reader`, or a new app
@@ -259,6 +275,10 @@ tools that always work beat many tools that sometimes work.
 
 ### Gotchas that cost hours (don't rediscover them)
 
+- **Android emulator without a GPU (`-gpu swiftshader_indirect`, CI):** the
+  emulator process itself can die when Impeller draws (flutter/flutter#197912),
+  on CI at the first capture at text scale 2. It looks like a frozen device.
+  Run the app with `--no-enable-impeller` there.
 - **Hidden windows:** when the app window is covered/minimized the OS reports
   `AppLifecycleState.hidden` and Flutter stops frames. The SDK now pumps forced
   frames while an agent is active (`_ensureFreshFrame` in `fp_sdk.dart`).

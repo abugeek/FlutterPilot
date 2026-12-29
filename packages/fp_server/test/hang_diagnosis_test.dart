@@ -23,6 +23,28 @@ Frame frame(String function, String uri, int line, {String? type}) => Frame(
 );
 
 void main() {
+  test('distinguishes an app loop from repeated framework work', () {
+    const root = 'package:shop/main.dart';
+    final loop = [
+      frame('spin', root, 4),
+      frame('handleTap', 'package:flutter/src/widgets/gesture.dart', 1),
+    ];
+    expect(flutterRendering(loop, root), isFalse);
+    expect(flutterRendering(loop, null), isFalse);
+    expect(flutterRendering([], root), isFalse);
+    final cleanup = [
+      frame('removeListener', 'package:listen/src/listen.dart', 353),
+      frame('dispose', 'package:flutter/src/widgets/ticker_provider.dart', 379),
+    ];
+    expect(flutterRendering(cleanup, root), isTrue);
+    expect(
+      flutterRendering([
+        frame('remove', 'package:flutter/src/rendering/object.dart', 4544),
+      ], root),
+      isTrue,
+    );
+  });
+
   test('only the no-answer errors are diagnosed', () {
     expect(
       isNoAnswer('[timeout] No answer from the app within 30 s. The action…'),

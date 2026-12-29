@@ -37,6 +37,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'src/explore_screen.dart';
 import 'src/keep_awake.dart';
 import 'src/app_nap_stub.dart'
     if (dart.library.ffi) 'src/app_nap_ffi.dart'
@@ -273,7 +274,7 @@ class FlutterPilot {
   /// The contract with the FlutterPilot server, as a number both carry (see
   /// the server's sdk_protocol.dart): raised together whenever the server
   /// starts relying on something new here.
-  static const protocol = 4;
+  static const protocol = 5;
 
   /// Set by the app to describe work in progress that should survive (or not)
   /// navigation: `() => 'cart: 3 items, customer Acme'`, null when there is
@@ -457,8 +458,10 @@ class FlutterPilot {
       'errorCount': ErrorInspector.capturedCount,
       'lastError': ?recentErrors.lastOrNull?['exception'],
       'health': () {
+        if (WidgetsBinding.instance.rootElement == null) return null;
         try {
           final h = UiHealthAuditor.audit(
+            summary: true,
             interactiveElements: interactiveElements,
           );
           return {
@@ -486,9 +489,13 @@ class FlutterPilot {
   static String? notOnScreenYet({bool firstFrame = true}) {
     final binding = WidgetsBinding.instance;
     if (binding.rootElement == null) {
-      return 'main() has not called runApp yet (it is still awaiting '
-          'something), so there is nothing on screen. get_debug_logs shows '
-          'how far it got; wait_for(key: ...) waits for the first screen.';
+      if (ErrorInspector.capturedCount > 0) {
+        return 'No app widget tree yet. Errors were captured before runApp. '
+            'Check get_errors before waiting.';
+      }
+      return 'No app widget tree yet. main() may still be waiting. '
+          'get_debug_logs shows how far it got. '
+          'wait_for(key: ...) waits for the first screen.';
     }
     if (firstFrame && !binding.firstFrameRasterized) {
       return 'The first frame has not been drawn yet; try again in a moment '
@@ -502,6 +509,16 @@ class FlutterPilot {
 
   /// The errors so far were shown in another answer than an action's.
   static void errorsRead() => _errorsReported = ErrorInspector.capturedCount;
+
+  static Map<String, dynamic> _collectNewErrors(Map<String, dynamic> post) {
+    final count = ErrorInspector.countSince(_errorsReported);
+    errorsRead();
+    post['newErrorCount'] = (post['newErrorCount'] as int? ?? 0) + count;
+    if (count > 0) {
+      post['lastError'] = ErrorInspector.errors.lastOrNull?['exception'];
+    }
+    return post;
+  }
 
   static Future<Map<String, dynamic>> getPostActionState({
     String? previousRoute,
@@ -527,8 +544,6 @@ class FlutterPilot {
     final interactive = PilotWidgetInspector.getInteractiveElements(
       includeSource: false,
     );
-    final newErrors = ErrorInspector.countSince(_errorsReported);
-    _errorsReported = ErrorInspector.capturedCount;
 
     final health = () {
       try {
@@ -544,7 +559,7 @@ class FlutterPilot {
         health?.clippedElements ?? const <Map<String, dynamic>>[];
     final loading = health?.loading ?? _progressShowing();
 
-    return {
+    return _collectNewErrors({
       'route': currentRoute,
       if (previousRoute != null) 'routeChanged': previousRoute != currentRoute,
       'previousRoute': previousRoute,
@@ -561,15 +576,12 @@ class FlutterPilot {
           '${e['state'] != null ? '${e['type']} (${e['state']}): ' : ''}'
               '${e['key'] != null && e['text'] != null ? '${e['text']} [${e['key']}]' : (e['text'] ?? e['key'] ?? e['type'])}',
       ],
-      'newErrorCount': newErrors,
-      if (newErrors > 0)
-        'lastError': ErrorInspector.errors.lastOrNull?['exception'],
       if (overflows.isNotEmpty) 'overflows': overflows,
       if (clippedElements.isNotEmpty) 'clippedElements': clippedElements,
       'draft': ?_draft(),
       if (!settled) 'stillMoving': true,
       if (loading) 'loading': true,
-    };
+    });
   }
 
   /// A progress bar with a value is a gauge (a tank level, an upload at
@@ -1328,21 +1340,17 @@ class FlutterPilot {
     _ActionTrace? trace,
   }) async {
     trace?.stage('capture');
+    final basePixelRatio = primaryView?.devicePixelRatio ?? 1.0;
+    final targetPixelRatio = (basePixelRatio * scale).clamp(
+      0.2,
+      basePixelRatio,
+    );
+    final captured = await ScreenCapture.image(pixelRatio: targetPixelRatio);
+    if (captured == null) return null;
+    var image = captured;
     try {
-      final basePixelRatio =
-          WidgetsBinding
-              .instance
-              .platformDispatcher
-              .implicitView
-              ?.devicePixelRatio ??
-          1.0;
-      final targetPixelRatio = (basePixelRatio * scale).clamp(
-        0.2,
-        basePixelRatio,
-      );
-      var image = await ScreenCapture.image(pixelRatio: targetPixelRatio);
       var marks = <Map<String, dynamic>>[];
-      if (image != null && labeled) {
+      if (labeled) {
         final interactive = PilotWidgetInspector.getInteractiveElements();
         final markedImage = await SetOfMark.overlayMarks(
           image,
@@ -1353,18 +1361,12 @@ class FlutterPilot {
         image = markedImage;
         marks = List.of(SetOfMark.activeMarks);
       }
-      if (image != null) {
-        trace?.stage('encode');
-        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
-        image.dispose();
-        final bytes = byteData?.buffer.asUint8List();
-        if (bytes != null) {
-          return (bytes: bytes, marks: marks);
-        }
-      }
-    } catch (e) {
-      debugPrint('Screenshot error: $e');
+      trace?.stage('encode');
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (byteData == null) throw StateError('PNG encoding failed.');
+      return (bytes: Uint8List.sublistView(byteData), marks: marks);
+    } finally {
+      image.dispose();
     }
-    return null;
   }
 }

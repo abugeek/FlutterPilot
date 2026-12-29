@@ -4,6 +4,7 @@ import 'package:logging/logging.dart' as logging;
 
 import '../fp_server.dart';
 import 'app_launcher.dart';
+import 'redaction.dart';
 import 'tool_profiles.dart';
 
 /// The `fp_server` command: parses [args], starts the MCP server
@@ -99,6 +100,11 @@ Future<void> runFlutterPilotServer(List<String> args) async {
           'The model-facing tool-list projection is unchanged; the client wire '
           'list grows by ~1.3 KB.',
     )
+    ..addFlag('flow-guard', hide: true, negatable: false)
+    ..addOption('flow-workers', hide: true)
+    ..addOption('explore-seconds', hide: true)
+    ..addOption('explore-seed', hide: true)
+    ..addOption('explore-scenario', hide: true)
     ..addFlag('help', abbr: 'h', negatable: false, help: 'Show this help.')
     ..addOption(
       'log-level',
@@ -121,6 +127,44 @@ Future<void> runFlutterPilotServer(List<String> args) async {
   final remoteToken = results['remote-token'] as String?;
   final projectRootArg = results['project-root'] as String?;
   final projectRoot = projectRootArg != null ? Directory(projectRootArg) : null;
+
+  if (results['flow-guard'] as bool) {
+    await serveFlowGuard(projectRoot ?? Directory.current);
+    exit(0);
+  }
+  if (results['flow-workers'] case final String workers) {
+    try {
+      if (results['explore-seconds'] case final String seconds) {
+        if (uri != null || results.rest.isNotEmpty) {
+          throw const FormatException(
+            'Explore only starts private headless apps.',
+          );
+        }
+        exit(
+          await runExplore(
+            projectRoot ?? Directory.current,
+            workers: int.parse(workers),
+            seconds: int.parse(seconds),
+            seed: int.parse(results['explore-seed'] as String),
+            scenario: results['explore-scenario'] as String?,
+          ),
+        );
+      }
+      exit(
+        await runHeadlessFlows(
+          projectRoot ?? Directory.current,
+          int.parse(workers),
+          results.rest,
+        ),
+      );
+    } catch (e) {
+      final explore = results['explore-seconds'] != null;
+      stderr.writeln(
+        '${explore ? "Exploration incomplete" : "Flow run failed"}: ${Redaction.text('$e')}',
+      );
+      exit(explore ? 2 : 1);
+    }
+  }
 
   // Configure structured logging — all output goes to stderr (stdout is MCP JSON-RPC).
   _setupLogging(results['log-level'] as String);

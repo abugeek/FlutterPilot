@@ -1,5 +1,6 @@
 import 'package:mcp_dart/mcp_dart.dart';
 
+import 'redaction.dart';
 import 'retired_tools.dart';
 
 /// execute_action_chain: steps in the shape every tool that runs other tools
@@ -305,6 +306,12 @@ String listedTools(
   if (problem != null) {
     return (step: null, problem: '$path.arguments: $problem');
   }
+  if (coerced['screenshot'] == true) {
+    return (
+      step: null,
+      problem: '$path: screenshot belongs on the top-level tool, not a step.',
+    );
+  }
   return (step: (tool: translated.tool, arguments: coerced), problem: null);
 }
 
@@ -361,4 +368,30 @@ ChainPreflight preflightChain(
   }
   if (steps.isEmpty) return ChainPreflight.invalid(emptyProblem, null);
   return ChainPreflight.ready(steps);
+}
+
+/// A ref, mark or typed character is not a stable, reviewable flow step.
+/// The SDK must additionally approve every actual destination of enter_text.
+bool recordableStep(ChainStep step) {
+  final a = step.arguments;
+  // A selector, assertion or route may carry the same credentials as
+  // typed input. Masking it would silently change the recorded action.
+  if (Redaction.text('$a') != '$a' ||
+      a.containsKey('ref') ||
+      a.containsKey('mark') ||
+      RegExp(
+        r'^(?:#|mark:?)\d+$',
+        caseSensitive: false,
+      ).hasMatch('${a['key']}')) {
+    return false;
+  }
+  return switch (step.tool) {
+    'enter_text' =>
+      a['text'] is String && a.keys.every((k) => k == 'key' || k == 'text'),
+    'press_key' =>
+      a.length == 1 &&
+          const {'enter', 'tab', 'escape', 'back'}.contains(a['key']),
+    'fill_form' => false,
+    _ => true,
+  };
 }

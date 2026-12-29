@@ -8,13 +8,14 @@ description: Inspect, drive and debug a running Flutter app through FlutterPilot
 Start with `get_app_summary` to see the running app and its capabilities.
 
 ## When to Use
-- **Autonomous UI Driving**: Filling forms, tapping buttons, and navigating complex user journeys without requiring manual `ValueKey`s.
-- **One call instead of several**: `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
-- **Subtree scoping**: `get_widget_tree(rootKey: "form_id")` returns only one dialog or form.
+- Tap or type by label or key.
+- `fp check` replays saved flows after edits. Use `fp check --install` for a Stop hook. See `docs/flows.md`.
+- `fp explore [--scenario NAME]` searches trusted test apps for failures and saves flows. Only SDK HTTP is guarded.
+- `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
 - **Crash Reports**: the exception, the failing source location, route and recent requests (`get_errors(report: true)`).
-- **Memory & Allocation Inspections**: Checking heap capacity, used bytes, and top Dart classes (`get_memory_details`, `classes: true`).
+- Check heap use and top Dart classes with `get_memory_details(classes: true)`.
 - **Visual regression**: `compare_screenshot(name, save: true)`, then `compare_screenshot(name)` — changed % and a diff image with changes in magenta.
 
 ---
@@ -31,8 +32,8 @@ call_tool("get_widget_tree", {"compact": true})
 // Only one dialog, form, or bottom sheet
 call_tool("get_widget_tree", {"rootKey": "login_form", "compact": true})
 
-// Quick visual screenshot
-call_tool("capture_screenshot", {})
+// After a plain full PNG at the same scale, skip a duplicate (0) or wait for change (ms)
+call_tool("capture_screenshot", {"waitForChangeMs": 0})
 ```
 
 ### 2. High-Speed UI Driving & Composite Macros
@@ -50,13 +51,14 @@ call_tool("fill_form", {
   "submitWith": "Button['Continue']"
 })
 
-// A known sequence of steps in one call, with a check at the end
+// Save a passing chain with synthetic data for fp check
 call_tool("execute_action_chain", {
+  "saveFlow": "search",
   "steps": [
-    {"tool": "enter_text", "arguments": {"key": "TextField['Username']", "text": "alice"}},
-    {"tool": "enter_text", "arguments": {"key": "TextField['Password']", "text": "secret123"}},
-    {"tool": "tap_widget", "arguments": {"key": "Button['Sign In']"}},
-    {"tool": "wait_for", "arguments": {"route": "/home"}}
+    {"tool": "enter_text", "arguments": {"key": "Search", "text": "sample"}},
+    {"tool": "press_key", "arguments": {"key": "enter"}},
+    {"tool": "wait_for", "arguments": {"key": "Sample result"}},
+    {"tool": "assert_widget", "arguments": {"text": "Sample result", "exact": true}}
   ]
 })
 ```

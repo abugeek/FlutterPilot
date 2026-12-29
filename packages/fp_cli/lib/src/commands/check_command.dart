@@ -6,6 +6,7 @@ import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
 
 import '../change_check.dart';
+import '../flow_guard.dart';
 import '../smoke.dart';
 import 'doctor_command.dart';
 import 'mcp_command.dart';
@@ -40,6 +41,11 @@ class CheckCommand extends Command<void> {
             'uses, else claude.',
       )
       ..addFlag('uninstall', negatable: false, help: 'Undo --install.')
+      ..addFlag(
+        'stop',
+        negatable: false,
+        help: 'Stop this project’s warm flow workers.',
+      )
       ..addFlag('hook', negatable: false, hide: true)
       ..addOption('server', hide: true, help: 'The fp_server executable.');
   }
@@ -49,8 +55,7 @@ class CheckCommand extends Command<void> {
 
   @override
   final String description =
-      'Hot reload the running app and report compile errors, new exceptions '
-      'and overflows. Exit code 1 if there are any.';
+      'Run saved flows headlessly and hot reload a running app. Exit 1 on failure.';
 
   @override
   Future<void> run() async {
@@ -64,6 +69,11 @@ class CheckCommand extends Command<void> {
         args['project-root'] as String,
       ),
     );
+    if (args['stop'] as bool) {
+      await FlowGuard(project).stop();
+      stdout.writeln('Flow guard stopped.');
+      return;
+    }
     if (!File(p.join(project, 'pubspec.yaml')).existsSync()) {
       if (args['hook'] as bool) return;
       usageException('No pubspec.yaml in $project.');
@@ -86,6 +96,10 @@ class CheckCommand extends Command<void> {
           _setHook(project, host, install: install);
         }
       }
+      if (install && exitCode == 0) {
+        final check = ChangeCheck(project);
+        check.done(check.lastEdit());
+      }
       return;
     }
     if (args['hook'] as bool) return _hook(project);
@@ -93,17 +107,12 @@ class CheckCommand extends Command<void> {
     final check = ChangeCheck(project);
     final edit = check.lastEdit();
     final (:ran, :problem) = await _check(project);
-    if (ran) check.done(edit);
-    stdout.writeln(
-      !ran
-          ? 'Not checked: $problem'
-          : problem ?? 'Reloaded. No compile errors, exceptions or overflows.',
-    );
+    if (ran && problem == null) check.done(edit);
+    if (!ran) stdout.writeln('Not checked: $problem');
     if (problem != null) exitCode = 1;
   }
 
-  /// Silent unless the app is running and the edits broke it: a hook that
-  /// talks when it has nothing to say costs tokens on every turn.
+  /// No server startup or stdin read on unchanged turns.
   Future<void> _hook(String project) async {
     final check = ChangeCheck(project);
     final edit = check.lastEdit();
@@ -112,14 +121,12 @@ class CheckCommand extends Command<void> {
     // Set while Claude goes on because of this hook.
     final before = input['stop_hook_active'] == true ? check.blocks : 0;
     if (before >= ChangeCheck.maxBlocks) return check.done(edit);
-    final (:ran, :problem) = await _check(
-      project,
-    ).timeout(const Duration(seconds: 45), onTimeout: () => _notRun(''));
-    if (!ran) return;
+    final (:ran, :problem) = await _check(project);
+    if (!ran) return check.done(edit);
     check.done(edit, blocks: problem == null ? 0 : before + 1);
     if (problem == null) return;
     stderr.writeln(
-      'FlutterPilot reloaded the running app with your changes:\n$problem\n'
+      'FlutterPilot check failed. '
       'Fix this before you finish. If your changes are not the cause, say so '
       'and finish.',
     );
@@ -144,10 +151,62 @@ class CheckCommand extends Command<void> {
 
   /// `ran` is false when there is no app to ask; `problem` then says why.
   Future<({bool ran, String? problem})> _check(String project) async {
-    final server = await SmokeCommand.serverCommand(
-      project,
-      executable: argResults!['server'] as String?,
-    );
+    final hook = argResults!['hook'] as bool;
+    final guard = FlowGuard(project);
+    final flows = guard.hasFlows;
+    try {
+      final server = await SmokeCommand.serverCommand(
+        project,
+        executable: argResults!['server'] as String?,
+      );
+      final problems = <String>[];
+      void report(String line) {
+        if (!hook) {
+          stdout.writeln(line);
+        } else if (line.startsWith('FAIL ')) {
+          stderr.writeln(line);
+        }
+        if (line.startsWith('FAIL ')) problems.add(line);
+      }
+
+      final results = await Future.wait([
+        _reload(server),
+        if (flows)
+          guard
+              .run(server, report)
+              .then(
+                (ok) => (ran: true, problem: ok ? null : 'Flow checks failed.'),
+              ),
+      ]);
+      final reload = results.first;
+      if (reload.ran) {
+        if (reload.problem != null) {
+          report('FAIL reload: ${reload.problem}');
+        } else {
+          report('Reloaded. No compile errors, exceptions or overflows.');
+        }
+      } else if (flows) {
+        report('Live reload skipped: ${reload.problem}');
+      } else {
+        return reload;
+      }
+      if (flows && results.last.problem != null && problems.isEmpty) {
+        report('FAIL Flow checks incomplete.');
+      }
+      return (
+        ran: true,
+        problem: problems.isEmpty ? null : problems.join('\n'),
+      );
+    } catch (e) {
+      final message = 'Check incomplete: $e';
+      stderr.writeln(message);
+      return (ran: true, problem: message);
+    }
+  }
+
+  Future<({bool ran, String? problem})> _reload(
+    ({String executable, List<String> args, String? workingDirectory}) server,
+  ) async {
     final session = await McpSession.start(
       server.executable,
       [...server.args, '--reload-only', '--no-call-log'],
@@ -155,7 +214,11 @@ class CheckCommand extends Command<void> {
       clientName: 'flutterpilot-check',
     );
     try {
-      final reload = await session.call('hot_reload', const {});
+      final reload = await session.call(
+        'hot_reload',
+        const {},
+        timeout: const Duration(seconds: 45),
+      );
       return verdict(reload);
     } finally {
       await session.close();
@@ -215,9 +278,8 @@ class CheckCommand extends Command<void> {
     stdout.writeln(
       install
           ? '✅ ${host.label} now runs "fp check" when it is about to finish '
-                'in this project, and goes on if its changes broke the running '
-                'app. It says nothing when all is well, no Dart file changed '
-                'or no app runs.\n'
+                'in this project. Saved flows run even without a running app. '
+                'Silent on success or when no Dart file or flow changed.\n'
                 '   In ${host.file} (yours, not for git); undo with '
                 '"fp check --uninstall".'
                 '${host == HookHost.codex ? '\n   Codex runs a new hook only '
@@ -283,7 +345,7 @@ class CheckCommand extends Command<void> {
         'command': named.contains(' ')
             ? '"$named" check --hook'
             : '$named check --hook',
-      'timeout': 60,
+      'timeout': 130,
     };
   }
 
@@ -293,8 +355,8 @@ class CheckCommand extends Command<void> {
     // Run by PowerShell, where a quoted path is a string without the `&`.
     if (Platform.isWindows)
       'commandWindows': '& "$fp" check --hook -p "$project"',
-    'timeout': 60,
-    'statusMessage': 'Checking the running app',
+    'timeout': 130,
+    'statusMessage': 'Checking Flutter changes',
   };
 }
 

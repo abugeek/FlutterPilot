@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 42538 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 42565 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -107,10 +107,11 @@ Rebuild counts of the app's widgets with source location. First call starts coun
 
 ## `tap_widget`
 
-Taps widget by key/text/selector (auto-scrolls) or x/y. Reports route, diff and tappable elements.
+Tap key/text/selector (auto-scroll) or x/y. Returns route, diff and controls.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
+| `screenshot` | boolean | no |  |
 | `key` | string | no | Key, selector, text or icon. |
 | `ref` | string | no | cursor:index from get_interactive_elements |
 | `mark` | integer | no | Set-of-Mark id. |
@@ -271,18 +272,21 @@ Audit layout, accessibility and design.
 
 ## `execute_action_chain`
 
-Run steps until failure. Return outcomes and final screen state.
+Run steps until failure.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `steps` | array | yes | Ordered list of {tool, arguments} steps. |
+| `screenshot` | boolean | no |  |
+| `steps` | array | yes | Ordered {tool, arguments} steps. |
 | `review` | boolean | no | Screenshot and design audit. |
 | `rows` | array | no | Repeat field edits + checks with {{column}} text. |
-| `exportAsTest` | boolean | no | Write executed flow as an integration test. |
-| `testName` | string | no | Generated test name. |
-| `testFilePath` | string | no | Output test file path. |
+| `saveFlow` | string | no | Name for fp check. Include assert_widget. |
+| `scenario` | string | no | Mocks for saveFlow. |
+| `exportAsTest` | boolean | no |  |
+| `testName` | string | no |  |
+| `testFilePath` | string | no |  |
 
-**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, completedSteps: int, completedRows?: int, totalRows?: int, report?: string, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, layoutFailed?: int, clippedElements?: int, coveredControls?: int, fixedText?: int, textSizes?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, panelGutters?: int, panelAlignment?: int, nestedPanels?: int, sectionSpacing?: int, peerDrift?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
+**Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{recordableText?: bool, failureKind?: "keyboardCovered"|"loading"|"ambiguous"|"notFound"|"notVisible"|"notActionable"|"valueMismatch"|"enabledMismatch"|"countMismatch"|"textNotVisible", passed: bool, completedSteps: int, completedRows?: int, totalRows?: int, report?: string, review?: {incomplete: bool, findings?: {overflows: int, tapTargets: int, unlabeled: int, lowContrast: int, readingOrderJumps: int, crampedScrollables?: int, layoutFailed?: int, clippedElements?: int, coveredControls?: int, fixedText?: int, textSizes?: int, clippedText?: int, coveredText?: int, offGridSpacing?: int, offGridRadii?: int, outsideScheme?: int, designMismatches?: int, compositionErrors?: int, unevenGaps?: int, cardStack?: int, rowAlignment?: int, gridSpace?: int, gridAlignment?: int, weakHierarchy?: int, textHeight?: int, smallNavigation?: int, narrowText?: int, fieldAlignment?: int, summaryDrift?: int, panelGutters?: int, panelAlignment?: int, nestedPanels?: int, sectionSpacing?: int, peerDrift?: int}}, totalSteps: int, failedStep?: int, failureReason?: string, status?: "ok"|"refused"|"unavailable"}`
 
 ## `native_screenshot`
 
@@ -347,10 +351,11 @@ Brings app back to foreground on simulator/device, resuming state and execution.
 
 ## `navigate_to`
 
-Navigates to route or deep link (go_router or Navigator).
+Open route or deep link (go_router/Navigator).
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
+| `screenshot` | boolean | no |  |
 | `route` | string | yes | Route or deep link URL. |
 | `action` | string: go \| push \| replace | no | Default "go" (push/replace use go_router). |
 | `deepLink` | boolean | no | Open as OS deep link. |
@@ -358,8 +363,8 @@ Navigates to route or deep link (go_router or Navigator).
 | `failureKey` | string | no |  |
 | `anyOf` | array | no |  |
 | `timeoutMs` | integer | no |  |
-| `pathParams` | object | no | Path params map. |
-| `queryParams` | object | no | Query params map. |
+| `pathParams` | object | no |  |
+| `queryParams` | object | no |  |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{requested: string, resolvedUri?: string, current?: string, waitRequired: bool, waitStatus?: "found"|"missing", completed: bool, uncertain: bool, status?: "ok"|"refused"|"unavailable"}`
 
@@ -408,16 +413,17 @@ Crawls reachable screens via list rows and tabs; reports route graph and health 
 
 ## `capture_screenshot`
 
-Capture the screen or a widget. Use labeled for Set-of-Mark.
+Capture screen/widget. labeled adds Set-of-Mark.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
+| `waitForChangeMs` | integer | no | Wait for changed pixels vs last full PNG (0–10000). |
 | `key` | string | no | Crop to this widget. |
 | `format` | string: png \| jpeg \| webp | no | Default png. |
 | `scale` | number | no | 0.2–1.0 (default 0.5). |
-| `labeled` | boolean | no | Overlay numbered badges on interactive elements. |
+| `labeled` | boolean | no | Number interactive elements. |
 | `quality` | integer | no | JPEG 10-100 (default 80). |
 
 ## `compare_screenshot`
@@ -523,15 +529,16 @@ _Read-only._
 
 ## `hot_reload`
 
-Reload Dart edits, preserving state. Check settlement and errors.
+Reload Dart edits, keep state, check settle/errors.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
+| `screenshot` | boolean | no |  |
 | `review` | boolean | no | Screenshot and design audit. |
 | `restart` | boolean | no | Restart and reset state. |
 | `waitForSettled` | boolean | no | Verify settlement and errors (default true). |
 | `waitFor` | string | no | Wait for widget key/text. |
-| `settleTimeoutMs` | integer | no | Screen settle timeout in ms (default 2000). |
+| `settleTimeoutMs` | integer | no | Default 2000 ms. |
 
 ## `launch_app`
 
@@ -539,7 +546,7 @@ Builds and launches app on a device, awaits first frame, and connects. Pass rela
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
-| `device` | string | no | flutter run -d: "macos", "chrome", an id. |
+| `device` | string | no | "headless" (no window), "macos", an id. |
 | `target` | string | no | Entrypoint (default lib/main.dart). |
 | `mode` | string: debug \| profile | no | Default debug. |
 | `project` | string | no | App folder, if several. |

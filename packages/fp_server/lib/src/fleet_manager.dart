@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:vm_service/vm_service.dart';
 import 'package:vm_service/vm_service_io.dart';
 
+import 'headless.dart';
+
 /// What a device's VM service reports about the app running there.
 class DeviceInfo {
   const DeviceInfo({required this.platform, this.app, required this.hasSdk});
@@ -71,7 +73,7 @@ Future<DeviceInfo> probeDevice(
       var hasSdk = false;
       for (final ref in info.isolates ?? const []) {
         final isolate = await vm.getIsolate(ref.id!);
-        final root = isolate.rootLib?.uri;
+        final root = appRootLibrary(isolate);
         if (root != null && root.startsWith('package:')) {
           app ??= root.substring(8).split('/').first;
         }
@@ -84,7 +86,7 @@ Future<DeviceInfo> probeDevice(
       return DeviceInfo(
         platform: info.targetCPU == 'Web'
             ? 'web'
-            : info.operatingSystem ?? 'unknown',
+            : await appPlatform(vm, info) ?? 'unknown',
         app: app,
         hasSdk: hasSdk,
       );

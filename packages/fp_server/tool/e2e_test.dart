@@ -4,6 +4,9 @@ import 'dart:io';
 
 import 'package:fp_server/src/app_launcher.dart' show browserFlagsFor;
 import 'package:fp_server/src/dtd_discovery.dart';
+import 'package:fp_server/src/fleet_manager.dart' show probeDevice;
+import 'package:fp_server/src/hang_diagnosis.dart';
+import 'package:fp_server/src/headless.dart';
 import 'package:fp_server/src/web_limits.dart';
 import 'package:fp_server/src/zero_code.dart';
 
@@ -31,7 +34,8 @@ Future<void> main(List<String> args) async {
   final verbose = args.contains('--verbose');
   final isDesktop = const {'macos', 'linux', 'windows'}.contains(device);
   final isWeb = device == 'chrome' || device == 'web-server';
-  final isMobile = !isDesktop && !isWeb;
+  final isHeadless = device == headless;
+  final isMobile = !isDesktop && !isWeb && !isHeadless;
   final isIos = isMobile && !device.startsWith('emulator');
   final repo = Directory.fromUri(Platform.script.resolve('../../..')).path;
   final serverDir = '${repo}packages/fp_server';
@@ -60,17 +64,24 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  Future<void> sh(String exe, List<String> a, {String? cwd}) async {
+  Future<String> sh(
+    String exe,
+    List<String> a, {
+    String? cwd,
+    Map<String, String>? environment,
+  }) async {
     // On Windows `flutter` is flutter.bat: only a shell finds it.
     final r = await Process.run(
       exe,
       a,
       workingDirectory: cwd,
+      environment: environment,
       runInShell: Platform.isWindows,
     );
     if (r.exitCode != 0) {
       throw 'FAILED: $exe ${a.join(' ')}\n${r.stdout}\n${r.stderr}';
     }
+    return r.stdout as String;
   }
 
   /// What the Dart Tooling Daemon side looked like when discovery failed.
@@ -128,7 +139,12 @@ Future<void> main(List<String> args) async {
     if (zeroCode) {
       File('$app/lib/main.dart').writeAsStringSync(_plainMain);
     } else {
-      await sh('flutter', ['pub', 'add', 'dio'], cwd: app);
+      await sh('flutter', [
+        'pub',
+        'add',
+        'dio',
+        if (isHeadless) 'shared_preferences',
+      ], cwd: app);
       await sh('dart', [
         'run',
         '${repo}packages/fp_cli/bin/fp.dart',
@@ -136,7 +152,22 @@ Future<void> main(List<String> args) async {
         '--local',
         repo,
       ], cwd: app);
-      File('$app/lib/main.dart').writeAsStringSync(_fixtureMain);
+      // Exercise both preferences APIs before runApp: a missing native
+      // Foundation class used to leave the test shell up with no app.
+      final source = isHeadless
+          ? "import 'package:shared_preferences/shared_preferences.dart';\n"
+                "import 'package:fp_shared_preferences/fp_shared_preferences.dart';\n"
+                "${_fixtureMain.replaceFirst('void main() {', '''
+Future<void> main() async {
+  final prefs = await SharedPreferences.getInstance();
+  SharedPrefsPilotInspector.register(prefs);
+  await prefs.setString('pilot', 'ready');
+  final asyncPrefs = SharedPreferencesAsync();
+  await asyncPrefs.setBool('online', true);
+  if (await asyncPrefs.getBool('online') != true) throw StateError('prefs');
+''')}"
+          : _fixtureMain;
+      File('$app/lib/main.dart').writeAsStringSync(source);
       await sh('flutter', ['pub', 'get'], cwd: app);
       await sh('dart', [
         'run',
@@ -150,7 +181,160 @@ Future<void> main(List<String> args) async {
       ], cwd: app);
     }
 
+    if (isHeadless && !zeroCode) {
+      print('▶ fp flows (two isolated headless apps)');
+      // Neither a default target nor a missing define can pass this check.
+      File('$app/lib/alternate.dart').writeAsStringSync(
+        File('$app/lib/main.dart')
+            .readAsStringSync()
+            .replaceFirst(
+              "import ",
+              "import 'dart:io' show File, Platform;\nimport ",
+            )
+            .replaceFirst('Future<void> main() async {', r"""
+class Dirty { static bool ran = false; static double? initialWidth; }
+
+Future<void> main() async {
+  final channel = const OptionalMethodChannel('e2e/battery');
+  final marker = File('${Platform.environment['FLUTTERPILOT_DATA_DIR']!}/dirty');
+  if (Dirty.ran || marker.existsSync() ||
+      (await SharedPreferences.getInstance()).containsKey('pilot') ||
+      await channel.invokeMethod<int>('level') != null) {
+    throw StateError('A previous flow leaked state');
+  }
+  Dirty.ran = true;
+  marker.writeAsStringSync('dirty');
+""")
+            .replaceFirst(
+              "Text('Version A')",
+              "Text(String.fromEnvironment('FLOW_TITLE')), "
+                  r"LayoutBuilder(builder: (c, box) => Text('Width ${box.maxWidth} / ${MediaQuery.sizeOf(c).width} / ${Dirty.initialWidth ??= MediaQuery.sizeOf(c).width}'))",
+            ),
+      );
+      final config = File('$app/flutterpilot/launch.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          r'{"command":["flutter","run","-d","${device}","-t","lib/alternate.dart","--dart-define=FLOW_TITLE=Alternate"]}',
+        );
+      final flow = File('$app/flutterpilot/flows/home.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode([
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Alternate', 'exact': true},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {
+                'text': 'Width 390.0 / 390.0 / 390.0',
+                'exact': true,
+              },
+            },
+          ]),
+        );
+      final wide = File('$app/wide.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            'windowSize': '800x600',
+            'steps': jsonDecode(
+              flow.readAsStringSync().replaceAll('390.0', '800.0'),
+            ),
+          }),
+        );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'flows',
+        '--local',
+        repo,
+        '--workers',
+        '2',
+        flow.path,
+        wide.path,
+      ], cwd: app);
+      // The first flow dirties a static, preferences and a channel mock.
+      // The same worker must see none of them, and run the edited code.
+      final steps = jsonDecode(flow.readAsStringSync()) as List;
+      steps.add({
+        'tool': 'mock_platform_channel',
+        'arguments': {
+          'channel': 'e2e/battery',
+          'method': 'level',
+          'result': 87,
+        },
+      });
+
+      steps.add({
+        'tool': 'tap_widget',
+        'arguments': {'key': 'Battery', 'waitFor': 'Battery 87%'},
+      });
+      steps.add({
+        'tool': 'assert_widget',
+        'arguments': {'text': 'Battery 87%', 'exact': true},
+      });
+      flow.writeAsStringSync(jsonEncode(steps));
+      final check = ['run', '${repo}packages/fp_cli/bin/fp.dart', 'check'];
+      Future<String> worker(int use) async {
+        final output = await sh(
+          'dart',
+          check,
+          cwd: app,
+          environment: {'FP_GUARD_TRACE': '1'},
+        );
+        final id = RegExp('pid ([0-9]+), use $use,').firstMatch(output)?[1];
+        if (id == null) throw 'No warm worker trace: $output';
+        return id;
+      }
+
+      try {
+        final first = await worker(1);
+        final alternate = File('$app/lib/alternate.dart');
+        alternate.writeAsStringSync(
+          alternate.readAsStringSync().replaceFirst(
+            "Text(String.fromEnvironment('FLOW_TITLE'))",
+            "Text('Edited')",
+          ),
+        );
+        flow.writeAsStringSync(
+          flow.readAsStringSync().replaceFirst('Alternate', 'Edited'),
+        );
+        if (await worker(2) != first) throw 'Shell was replaced between edits';
+        print(
+          '✅ fp check replays edited code with clean static, storage and mocks',
+        );
+      } finally {
+        await sh('dart', [...check, '--stop'], cwd: app);
+        config.deleteSync();
+      }
+      // Exercise the exploration assertion in a fresh phone-sized shell.
+      flow.writeAsStringSync(
+        jsonEncode([
+          {
+            'tool': 'tap_widget',
+            'arguments': {'key': 'taskRow'},
+          },
+          {
+            'tool': 'assert_recovered',
+            'arguments': {'kind': 'exception'},
+          },
+        ]),
+      );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'flows',
+        '--local',
+        repo,
+        flow.path,
+      ], cwd: app);
+      flow.deleteSync();
+    }
+
     print('▶ flutter run -d $device (first build can take a few minutes)');
+    if (isHeadless) {
+      writeHeadlessEntrypoint(Directory(app), 'lib/main.dart');
+    }
     flutter = await Process.start(
       'flutter',
       [
@@ -159,14 +343,30 @@ Future<void> main(List<String> args) async {
         // What `flutterpilot dev` passes; lets a server find the app (§3.1).
         '--vmservice-out-file=.dart_tool/flutterpilot_vm_uri',
         '-d',
-        device,
+        isHeadless ? headlessFlutterDevice : device,
+        if (isHeadless) ...['-t', headlessEntrypointFile(Directory(app))],
+        // CI's emulator draws with SwiftShader, whose OpenGL ES crashes the
+        // whole emulator process under Impeller (flutter/flutter#197912):
+        // here on the first capture at text scale 2.
+        if (device.startsWith('emulator')) '--no-enable-impeller',
         ...browserFlagsFor(device),
       ],
       workingDirectory: app,
+      environment: isHeadless
+          ? {'FLUTTERPILOT_DATA_DIR': headlessData(Directory(app), device)}
+          : null,
       runInShell: Platform.isWindows,
     );
     final wsUri = Completer<String>();
     final started = Completer<void>();
+    final guard = FixtureGuard(
+      probe: () async {
+        await probeDevice(
+          await wsUri.future,
+          timeout: const Duration(seconds: 5),
+        );
+      },
+    );
     String? appId;
     flutter.stdout
         .transform(utf8.decoder)
@@ -182,6 +382,10 @@ Future<void> main(List<String> args) async {
               appLog.add('${params?['log'] ?? params?['message']}');
             } else if (e['event'] == 'app.stop') {
               appLog.add('app.stop ${params ?? ''}');
+              guard.stop('flutter run reported app.stop');
+              if (!wsUri.isCompleted) {
+                wsUri.completeError('app.stop before the VM was ready');
+              }
             }
             if (e['event'] == 'app.debugPort' && !wsUri.isCompleted) {
               wsUri.complete(params!['wsUri'] as String);
@@ -199,6 +403,7 @@ Future<void> main(List<String> args) async {
     // A failed build ends flutter run; say so instead of waiting 20 minutes.
     unawaited(
       flutter.exitCode.then((code) {
+        guard.stop('flutter run exited ($code)');
         if (!wsUri.isCompleted) {
           wsUri.completeError('flutter run exited ($code) before the app ran');
         }
@@ -206,7 +411,7 @@ Future<void> main(List<String> args) async {
     );
     // First Gradle/Xcode builds on CI runners can take well over 10 minutes.
     final uri = await wsUri.future.timeout(const Duration(minutes: 20));
-    await started.future.timeout(const Duration(minutes: 2));
+    await guard.watch('app.started', started.future);
     print('▶ app running at $uri');
 
     server = await Process.start(Platform.resolvedExecutable, [
@@ -214,8 +419,14 @@ Future<void> main(List<String> args) async {
       'bin/fp_server.dart',
       '--uri',
       uri,
+      // Launch the second slot from this disposable fixture's launch.json.
+      // Scenario replay also restores the fixture's test preferences.
+      if (isHeadless && !zeroCode) ...['-p', app, '--allow-destructive'],
     ], workingDirectory: serverDir);
-    final mcp = _Mcp(server);
+    final mcp = _Mcp(server, guard: guard);
+    unawaited(
+      server.exitCode.then((code) => guard.stop('MCP server exited ($code)')),
+    );
     server.stderr
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -1002,6 +1213,29 @@ Future<void> main(List<String> args) async {
         'text': 'Task pending',
         'exact': true,
       });
+      await check(
+        'fill_form targets the checkbox and sets its value',
+        'fill_form',
+        {
+          'fields': {'taskRow': true},
+        },
+        ['Filled 1/1'],
+      );
+      await check(
+        'fill_form is idempotent',
+        'fill_form',
+        {
+          'fields': {'taskRow': true},
+        },
+        ['Filled 1/1'],
+      );
+      await check('task remains checked', 'assert_widget', {
+        'text': 'Task complete',
+        'exact': true,
+      });
+      await check('restore task', 'fill_form', {
+        'fields': {'taskRow': false},
+      });
       // ROADMAP §5.2: the tap runs inside a CPU profile and still happens
       // (the next check sees its result on screen).
       if (isWeb) {
@@ -1146,6 +1380,28 @@ Future<void> main(List<String> args) async {
           {'windowSize': device == 'windows' ? '1280x720' : '800x600'},
           [device == 'windows' ? 'viewport now 1280x720' : 'viewport now 800x'],
         );
+      } else if (isHeadless) {
+        await check(
+          'window size on a headless run',
+          'set_app_settings',
+          {'windowSize': '800x600'},
+          ['✓ window 800x600'],
+        );
+        await check(
+          'reset restores headless viewport',
+          'set_app_settings',
+          {'reset': true},
+          ['✓ window 390x844'],
+        );
+        await check('app sees the default size', 'get_app_summary', {}, [
+          '390x844',
+        ]);
+        await check(
+          'restore fixture size',
+          'set_app_settings',
+          {'windowSize': '800x600'},
+          ['✓ window 800x600'],
+        );
       } else if (device != 'macos') {
         await check(
           'window size is refused off desktop, not faked',
@@ -1162,6 +1418,10 @@ Future<void> main(List<String> args) async {
         ['use WIDTHxHEIGHT'],
         true,
       );
+      // The first tap takes the focus (and its highlight) off the text field.
+      // Wait until its own badge (700 ms) is gone before the baseline.
+      await check('tap outside the field', 'tap_widget', {'key': 'card'});
+      await Future<void>.delayed(const Duration(seconds: 1));
       await check(
         'save baseline',
         'compare_screenshot',
@@ -1182,11 +1442,22 @@ Future<void> main(List<String> args) async {
         {'name': 'home', 'threshold': 0.5},
         ['PASSED'],
       );
+      await check('capture before dialog', 'capture_screenshot');
       await check(
         'open a dialog',
         'tap_widget',
         {'key': 'Dialog'},
         ['A dialog'],
+      );
+      await check(
+        'visual wait returns the changed image',
+        'capture_screenshot',
+        {'waitForChangeMs': 1000},
+        ['Pixels or dimensions changed'],
+        false,
+        Duration.zero,
+        null,
+        true,
       );
       await check(
         'a dialog is in the screenshot',
@@ -1195,7 +1466,16 @@ Future<void> main(List<String> args) async {
         ['FAILED'],
         true,
       );
-      await check('close the dialog', 'tap_widget', {'key': 'Close dialog'});
+      await check(
+        'close the dialog with a screenshot',
+        'tap_widget',
+        {'key': 'Close dialog', 'screenshot': true},
+        ['Screen (0.5×)'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
       await check('assert_widget needs a check', 'assert_widget', {}, [
         'Say what to check',
       ], true);
@@ -1324,6 +1604,7 @@ Future<void> main(List<String> args) async {
         'verified text edit has no extra quiet watch',
         'execute_action_chain',
         {
+          if (isHeadless) 'saveFlow': 'typed',
           'steps': [
             {
               'tool': 'enter_text',
@@ -1335,13 +1616,17 @@ Future<void> main(List<String> args) async {
             },
           ],
         },
-        ['2/2 steps done'],
+        [
+          '2/2 steps done',
+          if (isHeadless) 'Saved flutterpilot/flows/typed.json',
+        ],
         false,
         Duration.zero,
         null,
         false,
         ['Nothing changed in the 0.'],
       );
+      if (isHeadless) File('$app/flutterpilot/flows/typed.json').deleteSync();
       await check(
         'mixed chain reports the controls hidden by intermediate feedback',
         'execute_action_chain',
@@ -1394,10 +1679,28 @@ Future<void> main(List<String> args) async {
           'Step 3 wait_for',
         ],
       );
-      await check(
-        'action chain stops at a failed check',
+      await checkAbsent(
+        'a read-only chain skips watching for delayed action effects',
         'execute_action_chain',
         {
+          'steps': [
+            {
+              'tool': 'wait_for',
+              'arguments': {'key': 'Name'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Pilot', 'exact': true},
+            },
+          ],
+        },
+        ['Nothing changed in the'],
+      );
+      await check(
+        'failed check still returns the screen and stops the chain',
+        'execute_action_chain',
+        {
+          'screenshot': true,
           'steps': [
             {
               'tool': 'assert_widget',
@@ -1414,6 +1717,9 @@ Future<void> main(List<String> args) async {
           'Step 1 assert_widget failed',
           'Not run: press_key',
         ],
+        true,
+        Duration.zero,
+        null,
         true,
       );
       await check(
@@ -1615,6 +1921,63 @@ Future<void> main(List<String> args) async {
         true,
         const Duration(seconds: 3), // after the page transition ends
       );
+      await check(
+        'disabled text is not writable',
+        'enter_text',
+        {'key': 'locked', 'text': 'overwrite'},
+        ['read-only'],
+        true,
+      );
+      await check(
+        'disabled text cannot be cleared',
+        'enter_text',
+        {'key': 'locked', 'text': ''},
+        ['read-only'],
+        true,
+      );
+      await check(
+        'disabled field prevents submission',
+        'fill_form',
+        {
+          'fields': {'locked': 'overwrite'},
+          'submitWith': 'PIN',
+        },
+        ['Filled 0/1', 'read-only'],
+        true,
+      );
+      await check(
+        'typing respects input formatters',
+        'enter_text',
+        {'key': 'digits', 'text': 'abc23'},
+        ['input formatters'],
+        true,
+      );
+      await check(
+        'only the accepted digits remain',
+        'get_widget_properties',
+        {'key': 'digits'},
+        ['"text":"23"'],
+      );
+      await check(
+        'a refused checkbox is not counted',
+        'fill_form',
+        {
+          'fields': {'refuse': true},
+          'submitWith': 'PIN',
+        },
+        ['Filled 0/1', 'still false'],
+        true,
+      );
+      await check(
+        'disabled submit is refused',
+        'fill_form',
+        {
+          'fields': {'PIN': '123'},
+          'submitWith': 'disabledSubmit',
+        },
+        ['Filled 1/1', 'disabled'],
+        true,
+      );
       await checkAbsent(
         'password is not echoed',
         'enter_text',
@@ -1773,7 +2136,18 @@ Future<void> main(List<String> args) async {
         'a row that does not exist',
         'scroll_into_view',
         {'key': 'Row 9999'},
-        ['Widget not found'],
+        ['Widget not found', 'Scroll offset restored'],
+        true,
+      );
+      await check('a miss kept the selected row visible', 'assert_widget', {
+        'text': 'Row 480',
+        'exact': true,
+      });
+      await check(
+        'a pointer barrier is identified',
+        'tap_widget',
+        {'key': 'ignoredTitle'},
+        ['IgnorePointer'],
         true,
       );
       // Pull to refresh answers with the refresh's result: on Android the
@@ -1799,6 +2173,24 @@ Future<void> main(List<String> args) async {
         {'key': 'card'},
         // The quiet time is measured: 0.6 s on a slow runner.
         ['Nothing changed in the', 's after it either'],
+      );
+
+      await check(
+        'a quiet chain reports a timer error without a widget change',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Late error'},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'Version A', 'exact': true},
+            },
+          ],
+        },
+        ['timer failed'],
       );
 
       // ROADMAP §5.6: an unmocked request goes out through dart:io and
@@ -1952,6 +2344,28 @@ Future<void> main(List<String> args) async {
       'Already running and connected',
       'relaunch:true',
     ], true);
+
+    if (isHeadless && !zeroCode) {
+      final config = File('$app/flutterpilot/launch.json')
+        ..createSync(recursive: true);
+      try {
+        config.writeAsStringSync(
+          r'{"command":["missing-launcher-for-test","${device}"]}',
+        );
+        await check(
+          'failed second slot launch',
+          'launch_app',
+          {'device': 'headless-2', 'relaunch': true},
+          ['exited with code'],
+          true,
+        );
+        await check('first slot survives', 'assert_widget', {
+          'text': 'Version B',
+        });
+      } finally {
+        config.deleteSync();
+      }
+    }
 
     // Fleet: name the app as flutter run prints its URI (http://.../), then
     // check that listing, switching and bad input are reported honestly.
@@ -2542,6 +2956,7 @@ Future<void> main(List<String> args) async {
         : null;
     final pid = int.tryParse('${pgrep?.stdout}'.trim().split('\n').first);
     if (pid != null) {
+      mcp.guard = null; // The following check expects the fixture to die.
       Process.killPid(pid, ProcessSignal.sigabrt);
       await check(
         'a native crash is reported when the app dies',
@@ -2572,6 +2987,7 @@ Future<void> main(List<String> args) async {
   } catch (e) {
     failed++;
     print('❌ $e');
+    explain((server: 0, app: 0));
   } finally {
     copy?.kill();
     server?.kill();
@@ -2579,10 +2995,11 @@ Future<void> main(List<String> args) async {
     // Wait for them to go before deleting: a `flutter run` killed a moment
     // ago, and the app it started, still hold the app's files on Windows
     // (field test #340).
-    for (final p in [copy, server, flutter]) {
-      if (p == null) continue;
-      await p.exitCode.timeout(const Duration(seconds: 5), onTimeout: () => -1);
-    }
+    await Future.wait([
+      for (final p in [copy, server, flutter])
+        if (p != null)
+          p.exitCode.timeout(const Duration(seconds: 5), onTimeout: () => -1),
+    ]);
     await deleteWithRetries(work);
   }
   print(failed == 0 ? '\nE2E passed' : '\nE2E: $failed failed');
@@ -2614,10 +3031,89 @@ Future<void> deleteWithRetries(
   }
 }
 
+/// The main client always has a live fixture. Discovery probes in other
+/// folders and the deliberate native crash check don't have that contract.
+class FixtureGuard {
+  FixtureGuard({this.deadline = const Duration(seconds: 35), this.probe});
+  final Duration deadline;
+  final Future<void> Function()? probe;
+  String? _reason;
+  final _pending = <Completer<String>>{};
+
+  void stop(String reason) {
+    if (_reason != null) return;
+    _reason = reason;
+    for (final waiter in _pending) {
+      waiter.complete(reason);
+    }
+  }
+
+  Future<T> watch<T>(
+    String operation,
+    Future<T> reply, {
+    Duration? limit,
+  }) async {
+    if (_reason != null) throw StateError('$operation: $_reason');
+    final stopped = Completer<String>();
+    _pending.add(stopped);
+    // A desktop integration build can legitimately take several minutes.
+    // Keep checking the original app even if the server is busy building.
+    Timer? heartbeat;
+    if (limit != null && probe != null) {
+      heartbeat = Timer.periodic(deadline, (timer) async {
+        try {
+          await probe!();
+        } catch (e) {
+          if (timer.isActive) stop('Fixture VM did not answer: $e');
+        }
+      });
+    }
+    final T result;
+    try {
+      result =
+          await Future.any([
+            reply,
+            stopped.future.then<T>(
+              (why) => throw StateError('$operation: $why'),
+            ),
+          ]).timeout(
+            limit ?? deadline,
+            onTimeout: () => throw TimeoutException(
+              'No reply to $operation. Stopping the fixture run.',
+              limit ?? deadline,
+            ),
+          );
+    } finally {
+      heartbeat?.cancel();
+      _pending.remove(stopped);
+    }
+    if (result case {'result': {'isError': true, 'content': List content}}) {
+      for (final item in content) {
+        if (item case {'text': String message}) {
+          if (message.contains('is frozen: adb lists it') ||
+              message.startsWith('[connectionLost]') ||
+              message.contains('No running Flutter app found') ||
+              message.contains('No active Flutter app connection') ||
+              message.contains('VM Service connection lost') ||
+              message.startsWith('[timeout] VM Service timed out') ||
+              isNoAnswer(message)) {
+            throw StateError('$operation: $message');
+          }
+        }
+      }
+    }
+    return result;
+  }
+}
+
 /// Minimal line-delimited JSON-RPC client for the MCP stdio transport.
 class _Mcp {
   /// [onRequest] answers requests the server sends (e.g. `roots/list`).
-  _Mcp(this._p, {Map<String, dynamic>? Function(String method)? onRequest}) {
+  _Mcp(
+    this._p, {
+    this.guard,
+    Map<String, dynamic>? Function(String method)? onRequest,
+  }) {
     _p.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((
       line,
     ) {
@@ -2642,6 +3138,7 @@ class _Mcp {
     });
   }
 
+  FixtureGuard? guard;
   final Process _p;
   final _pending = <int, Completer<Map<String, dynamic>>>{};
   var _id = 0;
@@ -2660,11 +3157,14 @@ class _Mcp {
         'params': params,
       }),
     );
-    // generate_test builds and runs an integration test: minutes.
-    return c.future.timeout(
-      const Duration(minutes: 10),
-      onTimeout: () => {'error': 'timeout'},
-    );
+    final operation = params['name'] as String? ?? method;
+    // Only generating and running the integration test needs minutes.
+    final limit =
+        operation == 'generate_test' && params['arguments']?['name'] != null
+        ? const Duration(minutes: 10)
+        : null;
+    return guard?.watch(operation, c.future, limit: limit) ??
+        c.future.timeout(const Duration(seconds: 40));
   }
 
   void notify(String method) =>
@@ -2809,6 +3309,13 @@ class _HomeState extends State<Home> {
       // Keep the action list reachable above an Android keyboard. The
       // fixed content above still exercises the injected overflow.
       Flexible(child: SingleChildScrollView(child: Wrap(children: [
+        TextButton(
+          onPressed: () async {
+            await Future<void>.delayed(const Duration(milliseconds: 180));
+            FlutterError.reportError(FlutterErrorDetails(exception: StateError('timer failed')));
+          },
+          child: const Text('Late error'),
+        ),
         // Navigates after a short "request": the tap's response should
         // still show the page it led to.
         TextButton(
@@ -2916,7 +3423,7 @@ class _ListPageState extends State<ListPage> {
     appBar: AppBar(
       title: Text('picked ${_picked.replaceAll(' ', '_')}'),
       actions: [
-        Text('Refreshed $_refreshed'),
+        IgnorePointer(child: Text('Refreshed $_refreshed', key: const ValueKey('ignoredTitle'))),
         // To the very top: a pull to refresh starts only there.
         IconButton(
           tooltip: 'Top',
@@ -2948,10 +3455,13 @@ class DetailsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Details page')),
-    body: const TextField(
-      obscureText: true,
-      decoration: InputDecoration(labelText: 'PIN'),
-    ),
+    body: Column(children: [
+      const TextField(obscureText: true, decoration: InputDecoration(labelText: 'PIN')),
+      const TextField(key: ValueKey('locked'), enabled: false),
+      const ElevatedButton(key: ValueKey('disabledSubmit'), onPressed: null, child: Text('Save')),
+      TextField(key: const ValueKey('digits'), inputFormatters: [FilteringTextInputFormatter.digitsOnly]),
+      Checkbox(key: const ValueKey('refuse'), value: false, onChanged: (_) {}),
+    ]),
   );
 }
 ''';

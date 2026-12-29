@@ -14,7 +14,7 @@ void main() {
     );
     expect(src, contains("import 'package:hn/ui/feed_screen.dart';"));
     expect(src, contains('ProviderScope(child: MaterialApp('));
-    expect(src, contains('home: FeedScreen())'));
+    expect(src, contains('home: Material(child: FeedScreen())'));
     expect(src, contains('const Size(390, 844)'));
     expect(src, contains("'goldens/feed_screen_phone.png'"));
   });

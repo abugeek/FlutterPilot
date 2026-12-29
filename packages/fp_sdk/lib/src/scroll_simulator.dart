@@ -16,139 +16,204 @@ import 'onstage.dart';
 /// listeners run as for a user.
 class ScrollSimulator {
   /// How long a search may take before giving up.
-  static const Duration timeLimit = Duration(seconds: 10);
+  ScrollSimulator({this.timeLimit = const Duration(milliseconds: 2800)});
 
-  /// Scrolls until the widget matching [target] is built and hittable.
-  /// Lists not holding it are put back where they were.
-  ///
-  /// First pages through the lists on screen; then, if the target was not
-  /// found, through the lists across each one's axis too (a row of
-  /// horizontal cards in a vertical feed), each inner list once.
-  ///
-  /// A [PageView] is only paged through with [pages]: turning its pages
-  /// shows the user other screens (a tab, a whole section of the app), too
-  /// much for an action whose target may just be misspelled.
-  static Future<bool> scrollUntilVisible(
-    String target, {
-    bool pages = false,
-  }) async {
-    if (await _reveal(target)) return true;
-    final deadline = DateTime.now().add(timeLimit);
-    // Whether the second pass can find more than the first did.
-    var more = false;
-    for (final nested in const [false, true]) {
-      if (nested && !more) return false;
-      final searched = <ScrollableState>{};
+  final Duration timeLimit;
+
+  /// A PageView can change screens. Only page it on an explicit request.
+  static Future<bool> scrollUntilVisible(String target, {bool pages = false}) =>
+      ScrollSimulator().search(target, pages: pages);
+
+  final _clock = Stopwatch();
+  final _yield = Stopwatch();
+  final _searched = <ScrollableState>{};
+  final _starts = <ScrollableState, double>{};
+  bool incomplete = false;
+  bool _coveredRoute = false;
+  bool get allowPartial => !incomplete && !_coveredRoute && blocked == null;
+  String? blocked;
+
+  String get report {
+    final offsets = <String>[];
+    var restored = true;
+    var detached = false;
+    for (final entry in _starts.entries) {
+      if (!entry.key.mounted) {
+        detached = true;
+        continue;
+      }
+      final p = entry.key.position;
+      if (!p.hasPixels) continue;
+      if ((p.pixels - entry.value).abs() > 0.1) restored = false;
+      if (offsets.length < 3) {
+        offsets.add('${p.axis.name} ${p.pixels.toStringAsFixed(1)}');
+      }
+    }
+    return [
+      if (_coveredRoute)
+        'Another route is on top. Lists behind it were skipped.',
+      if (incomplete)
+        'Search stopped at the time limit. Some rows may be unexamined.',
+      if (detached) 'A list left the tree. Its current offset is unknown.',
+      if (offsets.isNotEmpty)
+        'Scroll offset${restored ? " restored" : ""}: ${offsets.join(", ")}.',
+    ].join(' ');
+  }
+
+  Future<bool> search(String target, {bool pages = false}) async {
+    _clock.start();
+    _yield.start();
+    var found = false;
+    final handles = <KeepAliveHandle>[];
+    try {
+      final built = PilotWidgetInspector.findElement(target, partial: false);
+      if (built != null) {
+        found = await _reveal(built, target);
+        return found;
+      }
       for (final list in _lists(
         WidgetsBinding.instance.rootElement,
         pages: pages,
       )) {
-        if (await _search(list, target, deadline, nested ? searched : null)) {
-          return true;
+        if (!list.mounted) continue;
+        // Moving the outer list can dispose a visible carousel and lose
+        // its offset. Keep the original rows alive until we put them back.
+        for (final inner in _lists(list.context as Element, pages: pages)) {
+          if (inner.position.pixels == inner.position.minScrollExtent) continue;
+          final handle = KeepAliveHandle();
+          handles.add(handle);
+          KeepAliveNotification(handle).dispatch(inner.context);
         }
-        if (DateTime.now().isAfter(deadline)) return false;
-        more = more || _sawMore;
+        found = await _search(list, target, pages);
+        if (found || incomplete || blocked != null) break;
+      }
+      return found;
+    } finally {
+      try {
+        if (!found) {
+          for (final entry in _starts.entries.toList().reversed) {
+            await _jump(entry.key, entry.value);
+          }
+        }
+      } finally {
+        for (final handle in handles) {
+          handle.dispose();
+        }
       }
     }
-    return false;
   }
 
-  /// Whether the last [_search] passed lists across its axis, or its own
-  /// list got longer meanwhile ("load more").
-  static bool _sawMore = false;
-
-  /// True once [target] is on screen; a built but off-screen widget is
-  /// scrolled to (through every list around it). Text matches whole only:
-  /// the list may not have built the item a partial match stands for.
-  static Future<bool> _reveal(String target) async {
-    var element = PilotWidgetInspector.findElement(target, partial: false);
-    if (element == null) return false;
-    if (HitTestUtils.isElementHittable(element)) return true;
+  Future<bool> _reveal(Element element, String target) async {
+    if (PilotWidgetInspector.lastMatchHittable) return true;
+    blocked = HitTestUtils.pointerBlock(element);
+    if (blocked != null) return false;
+    element.visitAncestorElements((e) {
+      if (e is StatefulElement && e.state is ScrollableState) {
+        final state = e.state as ScrollableState;
+        _starts.putIfAbsent(state, () => state.position.pixels);
+      }
+      return true;
+    });
     try {
       await Scrollable.ensureVisible(element, alignment: 0.5);
     } catch (_) {
       return false;
     }
     await _frame();
-    element = PilotWidgetInspector.findElement(target, partial: false);
-    return element != null && HitTestUtils.isElementHittable(element);
+    final shown = PilotWidgetInspector.findElement(target, partial: false);
+    if (shown == null) return false;
+    if (PilotWidgetInspector.lastMatchHittable) return true;
+    blocked = HitTestUtils.missedHit(shown);
+    return false;
   }
 
-  /// Looks for [target] from both ends of [list] inward, so an item near
-  /// either end is found in a jump or two and one in the middle costs at
-  /// most one sweep. With [searched] (the inner lists already searched),
-  /// also through the lists across its axis on each page.
-  static Future<bool> _search(
-    ScrollableState list,
-    String target,
-    DateTime deadline,
-    Set<ScrollableState>? searched,
-  ) async {
-    if (!list.mounted) return false;
-    final position = list.position;
-    final start = position.pixels;
-    final step = _pageOf(list);
-    final top = position.minScrollExtent;
-    final bottom = position.maxScrollExtent;
-    if (searched == null) _sawMore = false;
-    // Nothing to page through (a list with no laid-out viewport yet).
-    if (step < 1) return _reveal(target);
-
-    /// Jumps to [offset] and checks the page there, and the lists across
-    /// its axis (each once).
-    Future<bool> at(double offset) async {
-      await _jump(list, offset);
-      if (await _reveal(target)) return true;
-      if (!list.mounted) return false;
-      if (searched == null) {
-        _sawMore =
-            _sawMore ||
-            position.maxScrollExtent > bottom + 1 ||
-            _lists(
-              list.context as Element,
-            ).any((inner) => inner.position.axis != position.axis);
-        return false;
-      }
-      for (final inner in _lists(list.context as Element)) {
-        if (inner.position.axis == position.axis || !searched.add(inner)) {
-          continue;
+  // "Row 3" in a list opened at row 400, or "add480" at the top.
+  // The number is only a hint for the first page to check. An id need not
+  // be an index and sliver extents are estimates. Always verify the exact
+  // target, then sweep normally if this guess missed.
+  static double? _firstPage(ScrollableState list, String target) {
+    final match = RegExp(r'^\D+(\d+)$').firstMatch(target);
+    final index = int.tryParse(match?[1] ?? '');
+    final p = list.position;
+    if (index == null ||
+        !p.maxScrollExtent.isFinite ||
+        !p.minScrollExtent.isFinite) {
+      return null;
+    }
+    double? page;
+    void visit(Element e) {
+      if (page != null || e.widget is Scrollable) return;
+      if (e is SliverMultiBoxAdaptorElement) {
+        final count = e.estimatedChildCount;
+        if (count != null && index < count) {
+          final extent =
+              p.maxScrollExtent - p.minScrollExtent + p.viewportDimension;
+          page =
+              (p.minScrollExtent +
+                      (index + 0.5) * extent / count -
+                      p.viewportDimension / 2)
+                  .clamp(p.minScrollExtent, p.maxScrollExtent);
         }
-        if (await _search(inner, target, deadline, null)) return true;
+        return;
       }
-      return false;
+      e.visitOnstageChildren(visit);
     }
 
-    // Nothing new to build: the first look saw all of it, wherever it is
-    // scrolled to. The end may still load more; the lists inside are left
-    // to the second pass.
-    if (_holdsAllItsContent(list)) {
-      final found = await at(bottom);
-      if (!found) await _jump(list, start);
-      return found;
-    }
+    list.context.visitChildElements(visit);
+    return page;
+  }
 
-    // The ends first: a row above a list opened near its end, or below one
-    // left at the top, is found without paging through the rows between —
-    // on a slow platform that is the difference between a blink and the
-    // whole budget.
-    for (final end in [top, bottom]) {
-      if (await at(end)) return true;
-      if (DateTime.now().isAfter(deadline)) {
-        await _jump(list, start);
-        return false;
+  // A variable-extent SliverList lays out intervening rows on a jump.
+  // Alternating ends rebuilds them quadratically. Sweep in one direction
+  // from the nearer end, using the current extent as estimates change.
+  Future<bool> _search(ScrollableState list, String target, bool pages) async {
+    if (!list.mounted || !_searched.add(list)) return false;
+    final p = list.position;
+    final start = p.pixels;
+    final whole = _holdsAllItsContent(list);
+    var guess = whole ? null : _firstPage(list, target);
+    final from = guess ?? start;
+    final backwards =
+        !whole && p.maxScrollExtent - from < from - p.minScrollExtent;
+    final end = whole || backwards ? p.maxScrollExtent : p.minScrollExtent;
+    var offset = guess ?? (end.isFinite ? end : start);
+    while (list.mounted) {
+      if (_clock.elapsed >= timeLimit) {
+        incomplete = true;
+        break;
       }
-    }
-
-    // Then both ends inward at once: whatever the target's place, at most
-    // one sweep is walked, and half of it for anything nearer an end.
-    var up = top + step;
-    var down = bottom - step;
-    while (up <= down && DateTime.now().isBefore(deadline)) {
-      if (await at(up)) return true;
-      if (await at(down)) return true;
-      if (!list.mounted) return false;
-      up += step;
-      down -= step;
+      if (p.pixels != offset) {
+        await _jump(list, offset);
+        if (!list.mounted) break;
+        final element = PilotWidgetInspector.findElement(
+          target,
+          under: list.context as Element,
+          partial: false,
+        );
+        if (element != null) {
+          if (await _reveal(element, target)) return true;
+          if (blocked != null) break;
+        }
+      }
+      if (!list.mounted) break;
+      if (guess != null && guess != end) {
+        guess = null;
+        offset = end;
+        continue;
+      }
+      for (final inner in _lists(list.context as Element, pages: pages)) {
+        if (await _search(inner, target, pages)) return true;
+        if (incomplete || blocked != null) break;
+      }
+      if (incomplete || blocked != null || !list.mounted || whole) break;
+      final step = p.viewportDimension * 0.9;
+      if (step < 1) break;
+      final next = (offset + (backwards ? -step : step)).clamp(
+        p.minScrollExtent,
+        p.maxScrollExtent,
+      );
+      if (next == offset) break;
+      offset = next;
     }
     await _jump(list, start);
     return false;
@@ -165,15 +230,13 @@ class ScrollSimulator {
     return all;
   }
 
-  /// How far one jump goes: most of a viewport, so consecutive views
-  /// overlap and every item is on screen in one of them (the finder sees a
-  /// list's visible children, not those built in its cache area).
-  static double _pageOf(ScrollableState list) =>
-      list.position.viewportDimension * 0.9;
-
-  static Future<void> _jump(ScrollableState list, double pixels) async {
+  Future<void> _jump(ScrollableState list, double pixels) async {
     if (!list.mounted) return;
-    list.position.jumpTo(pixels);
+    final p = list.position;
+    final offset = pixels.clamp(p.minScrollExtent, p.maxScrollExtent);
+    if (p.pixels == offset) return;
+    _starts.putIfAbsent(list, () => p.pixels);
+    p.jumpTo(offset);
     await _frame();
   }
 
@@ -182,9 +245,13 @@ class ScrollSimulator {
   ///
   /// Without [pages], what the current page of a [PageView] holds instead
   /// of the page view.
-  static List<ScrollableState> _lists(Element? root, {bool pages = true}) {
+  List<ScrollableState> _lists(Element? root, {bool pages = true}) {
     final found = <ScrollableState>[];
     void visit(Element element) {
+      if (HitTestUtils.isRouteBelowTop(element.widget)) {
+        _coveredRoute = true;
+        return;
+      }
       if (element is StatefulElement && element.state is ScrollableState) {
         final state = element.state as ScrollableState;
         final p = state.position;
@@ -195,8 +262,8 @@ class ScrollSimulator {
         if (pages || !fullPages) {
           if (p.hasContentDimensions && p.maxScrollExtent > p.minScrollExtent) {
             found.add(state);
+            return;
           }
-          return;
         }
       }
       element.visitOnstageChildren(visit);
@@ -206,23 +273,27 @@ class ScrollSimulator {
     return found;
   }
 
-  /// Builds and lays out what a jump brought in. While the window is
-  /// hidden, frames are off and the OS throttles vsync (~70 ms a frame on a
-  /// covered macOS window): the search only needs the widgets built and
-  /// placed, so that is done at once and painting waits for the next frame.
-  static Future<void> _frame() async {
+  // Process intermediate pages without waiting for vsync each time.
+  // Yield periodically for input, scroll listeners and animations.
+  Future<void> _frame() async {
     final binding = WidgetsBinding.instance;
     final root = binding.rootElement;
-    if (!binding.framesEnabled &&
+    if ((!binding.framesEnabled || _yield.elapsedMilliseconds < 80) &&
         binding.schedulerPhase == SchedulerPhase.idle &&
         root != null) {
       binding.buildOwner!.buildScope(root);
-      binding.rootPipelineOwner.flushLayout();
+      // Drain dirty layers before disposing rows. Otherwise the next
+      // frame tries to paint a layer that finalizeTree already released.
+      binding.rootPipelineOwner
+        ..flushLayout()
+        ..flushCompositingBits()
+        ..flushPaint();
       // As a frame ends: unmount what scrolled out. Left inactive, a row's
       // list still reports mounted, and scrolling it fails.
       binding.buildOwner!.finalizeTree();
       return;
     }
+    _yield.reset();
     final done = Completer<void>();
     binding.addPostFrameCallback((_) {
       if (!done.isCompleted) done.complete();

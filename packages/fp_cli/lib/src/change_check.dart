@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 /// What `fp check` remembers of a project between runs: the edits it has
@@ -24,24 +25,34 @@ class ChangeCheck {
     }
   }
 
-  /// When the app's Dart code last changed: its own and that of the packages
-  /// it takes from a folder (a monorepo). Null without any.
-  int? lastEdit() {
-    int? newest;
-    for (final root in [project, ..._localPackages()]) {
-      final lib = Directory(p.join(root, 'lib'));
-      if (!lib.existsSync()) continue;
+  /// Fingerprint names, sizes and modification times of the Dart files of the
+  /// app and its local packages, its flows and scenarios, without starting a server or reading sources.
+  String lastEdit() {
+    final files = <String>[];
+    // Flows and their mocks decide the verdict as much as the code does: an
+    // agent that edits only those after a failure must be checked again.
+    for (final (folder, type) in [
+      for (final root in [project, ..._localPackages()])
+        (p.join(root, 'lib'), '.dart'),
+      (p.join(project, 'flutterpilot', 'flows'), '.json'),
+      (p.join(project, 'flutterpilot', 'scenarios'), '.json'),
+    ]) {
+      final dir = Directory(folder);
+      if (!dir.existsSync()) continue;
       try {
-        for (final f in lib.listSync(recursive: true, followLinks: false)) {
-          if (f is! File || !f.path.endsWith('.dart')) continue;
-          final at = f.lastModifiedSync().millisecondsSinceEpoch;
-          if (newest == null || at > newest) newest = at;
+        for (final f in dir.listSync(recursive: true, followLinks: false)) {
+          if (f is! File || !f.path.endsWith(type)) continue;
+          final stat = f.statSync();
+          files.add(
+            '${f.path}:${stat.modified.microsecondsSinceEpoch}:${stat.size}',
+          );
         }
       } on FileSystemException {
         // A file deleted during the scan: what was read still counts.
       }
     }
-    return newest;
+    // The newest mtime alone misses deletions and checkouts of older files.
+    return sha256.convert(utf8.encode(jsonEncode(files..sort()))).toString();
   }
 
   /// pub writes a path relative to the app for folder packages, and a
@@ -65,11 +76,11 @@ class ChangeCheck {
   }
 
   /// Whether [edit] is not what the last run checked.
-  bool isNew(int? edit) => edit != null && edit != _read()['checked'];
+  bool isNew(String edit) => edit != _read()['checked'];
 
   int get blocks => _read()['blocks'] as int? ?? 0;
 
-  void done(int? edit, {int blocks = 0}) {
+  void done(String edit, {int blocks = 0}) {
     _stamp.parent.createSync(recursive: true);
     _stamp.writeAsStringSync(jsonEncode({'checked': edit, 'blocks': blocks}));
   }

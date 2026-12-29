@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fp_server/src/app_launcher.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
@@ -225,6 +226,60 @@ void main() {
       expect(File('${tmp.path}/$launchLogFile').existsSync(), isFalse);
     });
 
+    test('a stale supervisor file cannot identify a reused pid', () {
+      File('${tmp.path}/$launchPidFile')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('locked $pid');
+      expect(runningLaunchPid(tmp), isNull);
+    }, skip: Platform.isWindows);
+
+    test('late exit output cannot enter the next launch log', () {
+      final file = File('${tmp.path}/$launchLogFile')
+        ..createSync(recursive: true);
+      final writer = file.openSync(mode: FileMode.append);
+      try {
+        writer.writeStringSync('old');
+        startLaunchLog(tmp);
+        writer.writeStringSync(' exited');
+      } finally {
+        writer.closeSync();
+      }
+      expect(file.readAsStringSync(), isEmpty);
+      expect(
+        File('${tmp.path}/$previousLaunchLogFile').readAsStringSync(),
+        'old exited',
+      );
+    }, skip: Platform.isWindows);
+
+    test('a locked pid is live even without kill -0 access', () async {
+      final file = File('${tmp.path}/$launchPidFile')
+        ..createSync(recursive: true);
+      final helper = File('${tmp.path}/hold.dart')
+        ..writeAsStringSync(r'''
+import 'dart:io';
+void main(List<String> args) {
+  final lock=File(args.single).openSync(mode:FileMode.write);
+  lock.lockSync();
+  lock.writeStringSync('locked 2147483647');
+  stdout.writeln('ready');
+  stdin.readLineSync();
+  lock.closeSync();
+}
+''');
+      final other = await Process.start(Platform.resolvedExecutable, [
+        helper.path,
+        file.path,
+      ]);
+      try {
+        await other.stdout.first;
+        expect(runningLaunchPid(tmp), 2147483647);
+      } finally {
+        await other.stdin.close();
+        await other.exitCode;
+      }
+      expect(runningLaunchPid(tmp), isNull);
+    }, skip: Platform.isWindows);
+
     test('a running launch is found per device', () {
       File('${tmp.path}/${launchFileFor(launchPidFile, 'ios')}')
         ..createSync(recursive: true)
@@ -246,6 +301,65 @@ void main() {
       }
       expect(logs('default'), ['flutterpilot_run.ios.log']);
       expect(logs('ios'), ['flutterpilot_run.ios.log']);
+    });
+
+    test('reload chooses the connected VM even without a usable pid', () {
+      File launch(String device, int port, String process) {
+        File('${tmp.path}/${launchFileFor(launchPidFile, device)}')
+          ..createSync(recursive: true)
+          ..writeAsStringSync(process);
+        return File(
+          '${tmp.path}/${launchFileFor(launchLogFile, device)}',
+        )..writeAsStringSync(
+          'A Dart VM Service on x is available at: http://127.0.0.1:$port/key=/',
+        );
+      }
+
+      launch('headless', 1, '$pid');
+      final own = launch('headless-2', 2, 'unavailable');
+      expect(
+        p.normalize(
+          reloadLogs(tmp, uri: 'ws://127.0.0.1:2/key=/ws').single.path,
+        ),
+        p.normalize(own.path),
+      );
+      expect(reloadLogs(tmp, uri: 'ws://127.0.0.1:1/other=/ws'), isEmpty);
+    });
+
+    test('a missing banner cannot pick a different live launch log', () {
+      File('${tmp.path}/${launchFileFor(launchPidFile, 'headless-2')}')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('$pid');
+      final log = File(
+        '${tmp.path}/${launchFileFor(launchLogFile, 'headless-2')}',
+      )..writeAsStringSync('still building');
+      const uri = 'ws://127.0.0.1:2/key=/ws';
+      expect(reloadLogs(tmp, uri: uri, device: 'headless'), isEmpty);
+      expect(
+        p.normalize(
+          reloadLogs(tmp, uri: uri, device: 'headless-2').single.path,
+        ),
+        p.normalize(log.path),
+      );
+    });
+
+    test('headless runs are told apart by their own logs', () {
+      for (final (name, uri) in [
+        ('headless', 'http://127.0.0.1:1/a=/'),
+        ('headless-2', 'http://127.0.0.1:2/b=/'),
+        ('macos', 'http://127.0.0.1:3/c=/'),
+      ]) {
+        File('${tmp.path}/${launchFileFor(launchLogFile, name)}')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('A Dart VM Service on x is available at: $uri');
+        File(
+          '${tmp.path}/${launchFileFor(launchPidFile, name)}',
+        ).writeAsStringSync('$pid');
+      }
+      expect(runningHeadless(tmp), {
+        'headless': 'http://127.0.0.1:1/a=/',
+        'headless-2': 'http://127.0.0.1:2/b=/',
+      });
     });
 
     test('a new log keeps the previous one per device', () {

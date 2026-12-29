@@ -34,7 +34,7 @@ Once connected, ask your agent to inspect the running app. It should start with
 | Update the CLI, server and app packages | `fp upgrade` |
 | Connect another AI coding agent | `fp mcp install -c <client>` |
 | Check the app and MCP setup | `fp doctor` |
-| Have Claude Code or Codex test the running app before it says it is done | `fp check --install` |
+| Have Claude Code or Codex run [saved flows](docs/flows.md) and check a live app before finishing | `fp check --install` |
 | Keep a shell agent connected or hand off verification | [Agent sessions and measured results](docs/session-workflows.md) |
 | Generate acceptance checks and verify saved state after relaunch | [Plan generation and persistence checks](docs/feature-workflow.md#generate-a-plan) |
 | Compare alternative layouts on a real settings page | [Check row widths, margins and decoration](docs/feature-workflow.md#compare-rows-across-a-screen) · [ConverterNOW results](docs/feature-pilot-results.md#comparing-appearance-settings-in-converternow) |

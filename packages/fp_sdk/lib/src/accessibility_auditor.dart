@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'ai_overlay_manager.dart';
 import 'hit_test_utils.dart';
 import 'primary_view.dart';
+import 'preview_stub.dart' if (dart.library.io) 'preview_io.dart';
 import 'screen_capture.dart';
 import 'source_locator.dart';
 import 'type_names.dart';
@@ -38,15 +39,29 @@ class AccessibilityAuditor {
   static bool isLarge(double fontSize, bool bold) =>
       fontSize >= 18 || (bold && fontSize >= 14);
 
-  static Future<Map<String, dynamic>> audit({
-    Future<void> Function(ui.Image image)? onCapturedImage,
-  }) async {
+  static Future<Map<String, dynamic>> audit({bool preview = false}) async {
     final root = await _semanticsRoot();
-    final contrast = await _lowContrast(onCapturedImage: onCapturedImage);
+    await _settle();
+    final (ribbons, hasText) = _contrastTargets();
+    // Keep disposal inside the timed operation so even a late image is
+    // released. ReviewCondition can restore the layout if the raster stalls.
+    final shot = preview || hasText
+        ? await _screenPixels().timeout(const Duration(seconds: 5))
+        : null;
+    final contrast = shot == null
+        ? (issues: const <String>[], underBanner: 0)
+        : _lowContrast(shot, ribbons);
     final nodes = root == null ? const <_Node>[] : _inTraversalOrder(root);
     return {
       'unlabeled': _unlabeled(nodes),
       'lowContrast': contrast.issues,
+      if (preview && shot != null)
+        'conditionPreview': {
+          ...previewBytes(shot.rgba),
+          'width': shot.width,
+          'height': shot.height,
+          'scale': (primaryView?.devicePixelRatio ?? 1) * 0.5 / shot.pixelRatio,
+        },
       if (contrast.underBanner > 0)
         'contrastSkippedUnderBanner': contrast.underBanner,
       'readingOrder': [
@@ -282,12 +297,10 @@ class AccessibilityAuditor {
   /// "LOCAL") is not checked: the ribbon is painted over it on purpose, and
   /// measured against the ribbon a navigation label read as 1.18:1. Those
   /// texts are counted in `underBanner` so the skip is visible.
-  static Future<({List<String> issues, int underBanner})> _lowContrast({
-    Future<void> Function(ui.Image image)? onCapturedImage,
-  }) async {
-    final shot = await _screenPixels(onCapturedImage: onCapturedImage);
-    if (shot == null) return (issues: const <String>[], underBanner: 0);
-    final ribbons = bannerCorners();
+  static ({List<String> issues, int underBanner}) _lowContrast(
+    ScreenPixels shot,
+    List<Rect> ribbons,
+  ) {
     var underBanner = 0;
     // One line per code and colors: a list repeats the same Text per row.
     final issues = <String, (String, int)>{};
@@ -375,12 +388,19 @@ class AccessibilityAuditor {
   static const double bannerReach = 64;
 
   /// The corner square each on-screen `Banner` paints its ribbon over, in
-  /// global logical pixels.
-  static List<Rect> bannerCorners() {
+  /// global logical pixels. Check for paragraphs in the same walk so
+  /// a text-free screen needs no readback unless a preview was requested.
+  static (List<Rect>, bool) _contrastTargets() {
+    var hasText = false;
     final corners = <Rect>[];
     void visit(Element element) {
       final widget = element.widget;
       if (isSecondaryView(widget)) return;
+      if (!hasText &&
+          element is RenderObjectElement &&
+          element.renderObject is RenderParagraph) {
+        hasText = true;
+      }
       if (widget is Banner) {
         final ro = element.renderObject;
         if (ro is RenderBox && ro.attached && ro.hasSize) {
@@ -413,7 +433,7 @@ class AccessibilityAuditor {
     }
 
     WidgetsBinding.instance.rootElement?.visitOnstageChildren(visit);
-    return corners;
+    return (corners, hasText);
   }
 
   static bool _isDisabledControl(Widget widget) {
@@ -445,10 +465,7 @@ class AccessibilityAuditor {
   static String _hex(int argb) =>
       '#${(argb & 0xffffff).toRadixString(16).padLeft(6, '0')}';
 
-  /// The whole screen as RGBA at 1 pixel per logical pixel.
-  static Future<ScreenPixels?> _screenPixels({
-    Future<void> Function(ui.Image image)? onCapturedImage,
-  }) async {
+  static Future<void> _settle() async {
     final hadOverlay = AiOverlayManager.clearNow();
     if (hadOverlay) {
       // Flush one frame so cleared AI ripple controllers dispose before
@@ -464,28 +481,42 @@ class AccessibilityAuditor {
         await Future<void>.delayed(const Duration(milliseconds: 16));
       }
     }
+    await ScreenCapture.settle();
+    await Future<void>.delayed(Duration.zero);
+  }
+
+  /// One raster and one readback, shared by contrast and the preview.
+  static Future<ScreenPixels> _screenPixels() async {
+    final view = primaryView;
+    if (view == null) throw StateError('No primary view to audit.');
+    final ratio = captureRatio(view.physicalSize / view.devicePixelRatio);
+    final image = await ScreenCapture.grab(pixelRatio: ratio);
+    if (image == null) throw StateError('No rendered frame to audit.');
     try {
-      final image = await ScreenCapture.image();
-      if (image == null) return null;
-      try {
-        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-        if (onCapturedImage != null) {
-          await onCapturedImage(image);
-        }
-        if (data == null) return null;
-        return ScreenPixels(
-          data.buffer.asUint8List(),
-          image.width,
-          image.height,
-          Offset.zero,
-        );
-      } finally {
-        image.dispose();
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null) {
+        throw StateError('Could not read the screen for contrast.');
       }
-    } catch (_) {
-      return null;
+      return ScreenPixels(
+        Uint8List.sublistView(data),
+        image.width,
+        image.height,
+        Offset.zero,
+        ratio,
+      );
+    } finally {
+      image.dispose();
     }
   }
+
+  // At most 8 MiB of RGBA, including rounding up by OffsetLayer.toImage.
+  static double captureRatio(Size size) => math.min(
+    1.0,
+    math.min(
+      4096 / size.longestSide,
+      math.sqrt(2000000 / (size.width * size.height)),
+    ),
+  );
 
   /// Background and foreground inside [rect], as 0xAARRGGBB; null if the
   /// box is one color or off screen. With [textColor] (the style's, when
@@ -498,9 +529,17 @@ class AccessibilityAuditor {
     Rect rect, {
     int? textColor,
   }) {
-    final r = (rect.shift(-shot.origin)).intersect(
-      Rect.fromLTWH(0, 0, shot.width.toDouble(), shot.height.toDouble()),
-    );
+    final local = rect.shift(-shot.origin);
+    final scale = shot.pixelRatio;
+    final r =
+        Rect.fromLTRB(
+          local.left * scale,
+          local.top * scale,
+          local.right * scale,
+          local.bottom * scale,
+        ).intersect(
+          Rect.fromLTWH(0, 0, shot.width.toDouble(), shot.height.toDouble()),
+        );
     if (r.isEmpty || r.width < 2 || r.height < 2) return null;
     // At most ~4000 samples per text.
     final step = math.max(1, math.sqrt(r.width * r.height / 4000).floor());
@@ -614,7 +653,14 @@ class AccessibilityAuditor {
 
 /// A screenshot's RGBA bytes and where its top-left is on screen.
 class ScreenPixels {
-  ScreenPixels(this.rgba, this.width, this.height, this.origin);
+  ScreenPixels(
+    this.rgba,
+    this.width,
+    this.height,
+    this.origin, [
+    this.pixelRatio = 1,
+  ]);
+  final double pixelRatio;
   final Uint8List rgba;
   final int width;
   final int height;

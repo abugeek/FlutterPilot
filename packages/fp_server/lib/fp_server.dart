@@ -13,6 +13,7 @@ import 'package:path/path.dart' as path_pkg;
 import 'package:vm_service/vm_service.dart';
 
 import 'src/action_chain.dart';
+import 'src/explore_plan.dart';
 import 'src/action_matrix.dart';
 import 'src/android_device.dart';
 import 'src/app_root.dart';
@@ -34,6 +35,8 @@ import 'src/generated/guidance.g.dart';
 import 'src/gesture.dart';
 import 'src/golden_test_source.dart';
 import 'src/hang_diagnosis.dart';
+import 'src/headless.dart';
+import 'src/guard_compiler.dart';
 import 'src/source_span.dart';
 import 'src/design_reference.dart';
 import 'src/failure_guard.dart';
@@ -55,6 +58,7 @@ import 'src/plugin_tools.dart';
 import 'src/progress.dart';
 import 'src/redaction.dart';
 import 'src/reload_failure.dart';
+import 'src/reload_probe.dart';
 import 'src/scenario.dart';
 import 'src/signing_team.dart';
 import 'src/screen_memory.dart';
@@ -83,6 +87,10 @@ export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 
 part 'src/agent_session.dart';
 part 'src/constants.dart';
+part 'src/flows.dart';
+part 'src/flow_guard.dart';
+part 'src/explore.dart';
+part 'src/explore_probe.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';
 part 'src/tools/app_inspection_tools.dart';
@@ -115,6 +123,9 @@ typedef _ArgGate =
 
 /// Base class exposing the members that tool mixins need.
 abstract class _FlutterPilotServerBase {
+  // Only set on a private, in-process server with a prebuilt bundle.
+  HeadlessShell? _flow;
+
   bool get staticTools;
 
   /// Which tools are listed (`--tools core|all`).
@@ -265,7 +276,7 @@ abstract class _FlutterPilotServerBase {
     VmService vm,
     String isolateId,
   ) async {
-    var uri = (await vm.getIsolate(isolateId)).rootLib?.uri;
+    final uri = appRootLibrary(await vm.getIsolate(isolateId));
     if (uri == null) return null;
     if (uri.startsWith('package:')) {
       final resolved = (await vm.lookupResolvedPackageUris(isolateId, [
@@ -279,10 +290,15 @@ abstract class _FlutterPilotServerBase {
     if (!uri.startsWith('file:')) return null;
     final path = Uri.parse(uri).path;
     final lib = path.lastIndexOf('/lib/');
-    if (lib < 0) return null;
-    final root = fileSystemPath(path.substring(0, lib));
+    final root = lib < 0 ? null : fileSystemPath(path.substring(0, lib));
     final pubspec = File('$root/pubspec.yaml');
-    if (!pubspec.existsSync()) return null;
+    if (root == null || !pubspec.existsSync()) {
+      // Started from outside lib/: a tool/ entrypoint or a headless run.
+      final file = Uri.parse(uri).toFilePath();
+      final folder = projectRootOfFile(file);
+      if (folder == null) return null;
+      return (root: fileSystemPath(folder), mainImport: uri);
+    }
     final name = RegExp(
       r'^name:\s*([A-Za-z0-9_]+)',
       multiLine: true,
@@ -383,8 +399,19 @@ abstract class _FlutterPilotServerBase {
   /// A review observes the completed action. It must never replay it or turn
   /// a failed screenshot into a failed tap (and a potentially unsafe retry).
   ToolFunction _withReview(ToolFunction run) => (args, extra) async {
-    final result = await run(args, extra);
-    if (args['review'] != true) return result;
+    final screenshot = args['screenshot'] == true;
+    final review = args['review'] == true;
+    final context = _activeContext;
+    final generation = context?.connectionGeneration;
+    final result = await run(
+      args.containsKey('screenshot')
+          ? (Map.of(args)..remove('screenshot'))
+          : args,
+      extra,
+    );
+    if (!review && !screenshot) return result;
+    // A full review already includes an image. Only a chain that actually
+    // ran can request a failure frame. Never photograph a refused plan.
     if (result.isError) {
       final summary = result.structuredContent;
       if (summary?['failedStep'] == null ||
@@ -392,18 +419,44 @@ abstract class _FlutterPilotServerBase {
           summary?['status'] == 'unavailable') {
         return result;
       }
+    }
+    if (!review || result.isError) {
+      bool sameApp() =>
+          identical(context, _activeContext) &&
+          generation == context?.connectionGeneration;
       try {
-        final shot = await _toolCallbacks['capture_screenshot']!({
-          'scale': 0.25,
-        }, extra);
-        final image = shot.content.whereType<ImageContent>().firstOrNull;
-        if (image != null && image.data.length <= 256 * 1024) {
-          return keepingStructured(result, content: [...result.content, image]);
+        if (sameApp() && await _hiddenPhoneRefusal() == null) {
+          final shot = await _toolCallbacks['capture_screenshot']!({
+            if (review) 'scale': 0.25,
+          }, extra);
+          final image = shot.content.whereType<ImageContent>().firstOrNull;
+          if (sameApp() &&
+              !shot.isError &&
+              image != null &&
+              (!review || image.data.length <= 256 * 1024)) {
+            return keepingStructured(
+              result,
+              content: [
+                ...result.content,
+                image,
+                if (!review) TextContent(text: 'Screen (0.5×)'),
+              ],
+            );
+          }
         }
       } on Object {
-        // Preserve the original failure even when the screen disappears.
+        // Keep the original verdict even when the app disappears.
       }
-      return result;
+      return keepingStructured(
+        result,
+        content: [
+          ...result.content,
+          TextContent(
+            text:
+                'Screenshot unavailable. Check capture_screenshot separately without repeating the action.',
+          ),
+        ],
+      );
     }
     final content = [...result.content];
     Map<String, dynamic>? audit;
@@ -417,10 +470,13 @@ abstract class _FlutterPilotServerBase {
         final shot = await _toolCallbacks['capture_screenshot']!({}, extra);
         content.addAll(shot.content);
       } else {
-        final review = await _toolCallbacks['audit_screen_health']!({
-          'designQuality': true,
-          'preview': true,
-        }, extra);
+        final review = await SessionTrace.time(
+          'review',
+          () async => _toolCallbacks['audit_screen_health']!({
+            'designQuality': true,
+            'preview': true,
+          }, extra),
+        );
         audit = review.structuredContent;
         if (review.isError == true || audit?['incomplete'] != false) {
           content.add(TextContent(text: 'Screen review incomplete.'));
@@ -576,7 +632,7 @@ abstract class _FlutterPilotServerBase {
           }
           final rpcs = isolate.extensionRPCs ?? const <String>[];
           if (!rpcs.any((r) => r.startsWith('ext.flutter.'))) continue;
-          final root = isolate.rootLib?.uri ?? '';
+          final root = appRootLibrary(isolate) ?? '';
           final package = RegExp(r'^package:[^/]+/').stringMatch(root);
           return diagnoseNoAnswer(
             vm,
@@ -914,6 +970,11 @@ abstract class _FlutterPilotServerBase {
   /// off or locked, else null.
   Future<CallToolResult?> _hiddenPhoneRefusal();
 
+  Future<void> _resizeHeadless(
+    DeviceRuntimeContext context,
+    ({int width, int height}) size,
+  );
+
   /// Resizes the desktop app window to `WIDTHxHEIGHT` via the host OS.
   Future<({String line, bool failed})> _setWindowSize(
     Map<String, dynamic> p,
@@ -1042,7 +1103,6 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   /// (task 09). Null in production.
   @visibleForTesting
   final Future<void> Function()? debugInitialConnect;
-  String? _cachedMainIsolateId;
   Timer? _reconnectTimer;
   Duration _currentBackoff = const Duration(seconds: 1);
   static const Duration _minBackoff = Duration(seconds: 1);
@@ -1357,6 +1417,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     try {
       _vmService = await connectVmService(_vmServiceUri!);
     } catch (_) {
+      if (_flow != null) rethrow; // Never adopt another app in a worker.
       // The phone's forward on this Mac may just be gone (cable replugged,
       // adb restarted) while the app still runs: make it again.
       var restored = false;
@@ -1435,8 +1496,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     activeContext.resetIdentity();
     _deviceContexts[activeDevice] = activeContext;
     activeContext.service = _vmService;
+    activeContext.resetMainIsolate();
     activeContext.connectionGeneration = _connectionGeneration;
-    activeContext.cachedMainIsolateId = null;
     activeContext.hasSdk = null;
     activeContext.lifecycle = null;
     activeContext.zeroCodeErrors.clear();
@@ -1456,7 +1517,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     try {
       _nativeCrash = null;
       final vm = await _vmService!.getVM();
-      activeContext.operatingSystem = vm.operatingSystem;
+      final platform = await appPlatform(_vmService!, vm);
+      activeContext.operatingSystem = platform;
       activeContext.identify(vm);
       activeContext.targetCPU = vm.targetCPU;
       try {
@@ -1465,12 +1527,12 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         );
         _scheduleToolVisibility();
       } catch (_) {}
-      await _updateNativeToolVisibility(vm.operatingSystem, pid: vm.pid);
-      _crashTarget = vm.pid == null || vm.operatingSystem == null
+      await _updateNativeToolVisibility(platform, pid: vm.pid);
+      _crashTarget = vm.pid == null || platform == null
           ? null
           : CrashTarget(
               pid: vm.pid!,
-              operatingSystem: vm.operatingSystem!,
+              operatingSystem: platform,
               since: DateTime.now(),
               simulatorUdid: _simulatorApp?.udid,
               iosDevice: _iosDeviceApp?.device,
@@ -1546,7 +1608,6 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (_isReconnecting || _disposed) return;
     _isReconnecting = true;
     _vmService = null;
-    _cachedMainIsolateId = null;
     final activeContext =
         _deviceContexts[_fleetManager.activeDeviceId ?? 'default'];
     if (activeContext != null) {
@@ -1563,7 +1624,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   }
 
   void _attemptReconnect() {
-    if (_disposed) return;
+    if (_disposed || _flow != null) return;
 
     final jitter =
         (_currentBackoff.inMilliseconds * 0.25 * (2 * _random.nextDouble() - 1))
@@ -1641,19 +1702,21 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     // web startup, or a restart after "flutterpilot init"): list its tools then.
     try {
       context.isolateEvents = service.onIsolateEvent.listen((Event event) {
+        if (!identical(context.service, service)) return;
         // Hot restart starts a new isolate; the SDK's error buffer resets
         // with it, so the zero-code one does too.
         if (event.kind == EventKind.kIsolateStart) {
           context.zeroCodeErrors.clear();
+          context.freshnessSource.reset();
         }
         // A restart from the terminal or the IDE ends the isolate calls go to;
         // the next one looks up its successor.
         if (event.kind == EventKind.kIsolateExit) {
           final gone = event.isolate?.id;
           if (gone != null && gone == context.cachedMainIsolateId) {
-            context.cachedMainIsolateId = null;
+            context.resetMainIsolate();
           }
-          _appRootByIsolate.remove(gone);
+          _appRootByIsolate[service]?.remove(gone);
         }
         // A reload from the terminal or the IDE counts like one of ours.
         if (event.kind == EventKind.kIsolateReload) {
@@ -1664,7 +1727,6 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (event.kind == EventKind.kIsolateStart ||
             event.kind == EventKind.kIsolateReload) {
           context.interactiveElements.reset();
-          context.freshnessSource.reset();
           _notifyAppReloaded();
         }
         // Plugins register when the app sets them up (after Firebase init,
@@ -1723,6 +1785,9 @@ class FlutterPilotServer extends _FlutterPilotServerBase
               // Subscribers get the new error list and summary pushed (task 27).
               _notifyErrorsChanged();
 
+              // Disposable flow shells read the error buffer directly.
+              // They have no MCP client to receive a proactive alert.
+              if (_flow != null) return;
               await _selfHealManager.handleCrash(
                 exception: exception,
                 severity: severity,
@@ -1998,7 +2063,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (callback == null) {
       throw ArgumentError.value(name, 'name', 'is not a registered tool');
     }
-    return Future.sync(() => callback(args, extra ?? _testExtra));
+    return Future.sync(() => callback(args, extra ?? _localExtra));
   }
 
   /// Appends a debug log entry for testing `get_debug_logs` without a live VM.
@@ -2015,9 +2080,8 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     timestamp: timestamp,
   );
 
-  /// A [RequestHandlerExtra] for [callToolForTest]. Tools that run other tools
-  /// pass it along; none of them reaches transport from a test.
-  static final RequestHandlerExtra _testExtra = RequestHandlerExtra(
+  /// Calls from tests and flow workers have no client transport.
+  static final RequestHandlerExtra _localExtra = RequestHandlerExtra(
     signal: BasicAbortController().signal,
     requestId: 0,
     sendNotification: (_, {relatedTask}) async {},
@@ -2310,7 +2374,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       }
       if (_vmService == null && _initialConnectPending) return null;
     }
-    if (_vmService == null) await _connectWithUri();
+    if (_vmService == null && _flow == null) await _connectWithUri();
     if (_vmService == null) return _deviceContexts[deviceId];
     return (_deviceContexts[deviceId] ??= DeviceRuntimeContext(
       deviceId: deviceId,
@@ -2339,7 +2403,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       final vm = await service.getVM();
       context
         ..identify(vm)
-        ..operatingSystem = vm.operatingSystem
+        ..operatingSystem = await appPlatform(service, vm)
         ..targetCPU = vm.targetCPU
         ..connectionGeneration = _connectionGeneration
         ..hasSdk = await _waitForSdkExtensions(service);
@@ -2497,7 +2561,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     }
   }
 
-  final Map<String, String> _appRootByIsolate = {};
+  final _appRootByIsolate = Expando<Map<String, String>>();
 
   /// Tells the SDK where the app's own code lives, so it can tell app widgets
   /// from framework/package widgets (the DevTools "summary tree" rule). Taken
@@ -2509,11 +2573,12 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     Map<String, String> args,
   ) async {
     if (!extension.startsWith('ext.flutterpilot.')) return args;
-    var root = _appRootByIsolate[isolateId];
+    final roots = _appRootByIsolate[vm] ??= {};
+    var root = roots[isolateId];
     if (root == null) {
       var resolved = creationLocationRoot(_projectRoot.absolute.path);
       try {
-        var uri = (await vm.getIsolate(isolateId)).rootLib?.uri;
+        var uri = appRootLibrary(await vm.getIsolate(isolateId));
         if (uri != null && uri.startsWith('package:')) {
           uri = (await vm.lookupResolvedPackageUris(isolateId, [
             uri,
@@ -2522,10 +2587,16 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (uri != null && uri.startsWith('file:')) {
           final path = Uri.parse(uri).path;
           final lib = path.lastIndexOf('/lib/');
-          if (lib > 0) resolved = path.substring(0, lib);
+          if (lib > 0) {
+            resolved = path.substring(0, lib);
+          } else if (projectRootOfFile(Uri.parse(uri).toFilePath())
+              case final folder?) {
+            // A tool/ entrypoint.
+            resolved = creationLocationRoot(folder);
+          }
         }
       } catch (_) {}
-      root = _appRootByIsolate[isolateId] = resolved;
+      root = roots[isolateId] = resolved;
     }
     return {...args, 'projectRoot': root};
   }
@@ -2555,6 +2626,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       lostResponse: _connectionDropped,
       reconnect: () async {
         _markContextConnectionLost(context);
+        if (_flow != null) return;
         try {
           if (context.deviceId == _fleetManager.activeDeviceId) {
             await _connectToVmService();
@@ -2591,16 +2663,13 @@ class FlutterPilotServer extends _FlutterPilotServerBase
   }) async {
     budget.check();
     final vmService = context.service;
-    // The global cache is the active device's isolate, not another one's.
-    String? cachedIsolateId =
-        context.cachedMainIsolateId ??
-        (context.deviceId == _fleetManager.activeDeviceId
-            ? _cachedMainIsolateId
-            : null);
+    String? cachedIsolateId = context.cachedMainIsolateId;
     // The isolate that just said it has no such extension.
     String? without;
     void cacheIsolate(String? isolateId) {
-      context.cachedMainIsolateId = isolateId;
+      if (identical(context.service, vmService)) {
+        context.cachedMainIsolateId = isolateId;
+      }
       cachedIsolateId = isolateId;
     }
 
@@ -2642,7 +2711,14 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       ErrorCategory.connectionLost,
     );
 
-    Future<Response> send(String id) async {
+    _ExtensionResult unresponsive() => _ExtensionResult.error(
+      'No answer from the app within ${budget.clock.elapsed.inSeconds} s. '
+      'The UI isolate also missed two pings. Check the app before retrying: '
+      'a change may still apply.',
+      ErrorCategory.timeout,
+    );
+
+    Future<Response?> send(String id) async {
       final args = await _withAppRoot(vmService, id, extension, stringArgs);
       budget.check();
       final call = _SessionCall.current;
@@ -2656,9 +2732,23 @@ class FlutterPilotServer extends _FlutterPilotServerBase
       if (!replaySafe) call?.sent = true;
       final watch = Stopwatch()..start();
       try {
-        return await vmService
+        final response = vmService
             .callServiceExtension(extension, isolateId: id, args: args)
             .timeout(callTimeout);
+        if (context.isWeb || !extension.startsWith('ext.flutterpilot.')) {
+          return await response;
+        }
+        return await whileIsolateAnswers(
+          response,
+          rendering: () async => flutterRendering(
+            (await vmService.getStack(id, limit: 8)).frames ?? const [],
+            appRootLibrary(await vmService.getIsolate(id)),
+          ),
+          ping: () => vmService.callServiceExtension(
+            'ext.flutterpilot.ping',
+            isolateId: id,
+          ),
+        );
       } finally {
         SessionTrace.add('vm', watch.elapsed);
       }
@@ -2668,6 +2758,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     if (cachedIsolateId != null) {
       try {
         final response = await send(cachedIsolateId!);
+        if (response == null) return unresponsive();
         if (response.json != null) {
           if (response.json!['error'] != null) {
             return _ExtensionResult.error(
@@ -2729,6 +2820,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (isolateRef.id == null || isolateRef.id == without) continue;
         try {
           final response = await send(isolateRef.id!);
+          if (response == null) return unresponsive();
           if (response.json != null) {
             if (response.json!['error'] != null) {
               return _ExtensionResult.error(

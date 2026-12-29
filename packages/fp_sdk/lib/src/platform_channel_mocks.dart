@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -15,6 +16,42 @@ import 'redaction.dart';
 /// platform-channel calls (a plugin's camera, location, permission) in the
 /// native side's place.
 class FlutterPilotBinding extends WidgetsFlutterBinding {
+  // Constrain the very first layout too. A transient 800×600 overflow
+  // must not be attributed to a phone-sized flow.
+  static Size? flowSize;
+
+  // View builds its MediaQuery from raw engine metrics, even with the
+  // correct render constraints. Apps can cache this value on first build.
+  @override
+  Widget wrapWithDefaultView(Widget rootWidget) {
+    if (flowSize == null) return super.wrapWithDefaultView(rootWidget);
+    return super.wrapWithDefaultView(
+      Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(size: flowSize),
+          child: rootWidget,
+        ),
+      ),
+    );
+  }
+
+  void resizeFlow() {
+    final view = renderViews.single;
+    view.configuration = createViewConfigurationFor(view);
+  }
+
+  @override
+  ViewConfiguration createViewConfigurationFor(RenderView renderView) {
+    final config = super.createViewConfigurationFor(renderView);
+    final size = flowSize;
+    if (size == null) return config;
+    return ViewConfiguration(
+      logicalConstraints: BoxConstraints.tight(size),
+      physicalConstraints: config.physicalConstraints,
+      devicePixelRatio: config.devicePixelRatio,
+    );
+  }
+
   @override
   BinaryMessenger createBinaryMessenger() =>
       PlatformChannelMocks.wrap(super.createBinaryMessenger());
@@ -43,6 +80,10 @@ class PlatformChannelMocks {
   static const _json = JSONMethodCodec();
   static const _maxCalls = 200;
   static const _pigeon = 'dev.flutter.pigeon.';
+
+  /// Answers for a native side that does not exist (a headless run), after
+  /// the mocks; null for a channel it does not cover.
+  static ByteData? Function(String channel, ByteData? message)? standIn;
 
   static bool _installed = false;
   static final _mocks = <String, Map<String, Object?>>{};
@@ -261,6 +302,11 @@ class _Messenger extends BinaryMessenger {
     final hit = PlatformChannelMocks._intercept(channel, message);
     if (hit.mocked) return Future.value(hit.reply);
     final call = hit.call;
+    if (PlatformChannelMocks.standIn?.call(channel, message)
+        case final reply?) {
+      call?.outcome = 'answered';
+      return Future.value(reply);
+    }
     final sent = _inner.send(channel, message);
     if (call == null || sent == null) return sent;
     return sent.then((reply) {

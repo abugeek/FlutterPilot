@@ -352,7 +352,7 @@ mixin _DevtoolsToolsMixin on _FlutterPilotServerBase {
     final packages = <String>{};
     String? root;
     try {
-      var uri = (await vm.getIsolate(isolateId)).rootLib?.uri;
+      var uri = appRootLibrary(await vm.getIsolate(isolateId));
       if (uri != null && uri.startsWith('package:')) {
         packages.add(uri.substring(8).split('/').first);
         uri = (await vm.lookupResolvedPackageUris(isolateId, [

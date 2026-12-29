@@ -186,6 +186,31 @@ class McpAnswer {
   final Map<String, dynamic>? structured;
 }
 
+/// get_errors returns a rolling buffer. Keep the app's evidence intact
+/// without attaching unchanged errors to every subsequent route.
+class SmokeErrors {
+  final _seen = <String>{};
+
+  String read(McpAnswer answer) {
+    if (answer.isError || answer.structured?['status'] == 'unavailable') {
+      return 'Could not check errors. ${answer.text}';
+    }
+    final text = answer.text.trim();
+    if (answer.structured?['hasErrors'] == false ||
+        text.startsWith('No recent errors') ||
+        text.startsWith('No errors')) {
+      return '';
+    }
+    if (text.isEmpty) return 'Missing error report.';
+    // The block includes occurrence count and timestamp. A recurrence
+    // on the next route must still show up.
+    return text
+        .split(RegExp(r'\n+(?=--- Error )'))
+        .where(_seen.add)
+        .join('\n\n');
+  }
+}
+
 /// A FlutterPilot server child process spoken to over MCP stdio.
 class McpSession {
   McpSession._(this._process);

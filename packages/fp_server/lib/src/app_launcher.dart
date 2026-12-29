@@ -14,8 +14,12 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
+import 'fleet_manager.dart' show normalizeVmServiceUri;
+import 'headless.dart';
 import 'start_command.dart';
 import 'vm_discovery.dart';
+
+export 'start_command.dart' show killLaunchTree;
 
 /// `flutter run`'s output, for a launch that fails or is still building.
 const launchLogFile = '.dart_tool/flutterpilot_run.log';
@@ -62,6 +66,7 @@ class LaunchCommand {
     this.command, {
     required this.fromConfig,
     this.takesDevice = false,
+    this.label,
   });
 
   final List<String> command;
@@ -74,8 +79,11 @@ class LaunchCommand {
   /// was put in.
   final bool takesDevice;
 
+  /// What to call the command in messages, when its arguments say little.
+  final String? label;
+
   @override
-  String toString() => command.join(' ');
+  String toString() => label ?? command.join(' ');
 }
 
 /// Whether [root] starts its app its own way ([launchConfigFile]): `target`
@@ -135,6 +143,38 @@ LaunchCommand launchCommandFor(
   String? target,
   String? mode,
 }) {
+  if (isHeadless(device)) {
+    if (mode == 'profile') {
+      throw const FormatException('A headless run is a debug build only.');
+    }
+    if (hasLaunchConfig(root) && !launchConfigTakesDevice(root)) {
+      throw const FormatException(
+        '$launchConfigFile starts the app on its own device: put \${device} '
+        'in its command to run it headless.',
+      );
+    }
+    if (!hasLaunchConfig(root)) {
+      final entry = writeHeadlessEntrypoint(root, target ?? 'lib/main.dart');
+      return LaunchCommand(
+        [headlessFlag, entry],
+        fromConfig: false,
+        label: device,
+      );
+    }
+    final base = launchCommandFor(root, device: headlessFlutterDevice);
+    final wrapped = headlessCommand(root, base.command);
+    final defines = cachedHeadlessDefines(wrapped);
+    if (defines != null) {
+      return LaunchCommand(
+        [headlessFlag, wrapped.last, ...defines],
+        label: device,
+        fromConfig: true,
+        takesDevice: true,
+      );
+    }
+    // A script or other build options: let the project do the build.
+    return LaunchCommand(wrapped, fromConfig: true, takesDevice: true);
+  }
   if (hasLaunchConfig(root)) {
     final config = _readLaunchConfig(root);
     final takesDevice = config.command.any(
@@ -420,10 +460,78 @@ String launchLogTail(String log, {int lines = 30, int maxChars = 3000}) {
 /// process is still running.
 int? runningLaunchPid(Directory root, {String? device}) {
   final file = File(p.join(root.path, launchFileFor(launchPidFile, device)));
-  if (!file.existsSync()) return null;
-  final pid = int.tryParse(file.readAsStringSync().trim());
-  if (pid == null) return null;
-  return _isRunning(pid) ? pid : null;
+  try {
+    if (!file.existsSync()) return null;
+    // Read and probe the same inode. A relaunch can replace the pid file
+    // between two opens, making the new lock appear to confirm the old pid.
+    final probe = file.openSync();
+    try {
+      final text = utf8.decode(probe.readSync(64), allowMalformed: true).trim();
+      final locked = text.startsWith('locked ');
+      final child = int.tryParse(locked ? text.substring(7) : text);
+      if (child == null || child <= 0) return null;
+      // Windows and supervisors started by older servers use plain pids.
+      if (!locked) return child == pid || _isRunning(child) ? child : null;
+      // A sandbox can deny kill -0 even for our own launch. A stale file
+      // (even a reused pid) has no supervisor holding the lock.
+      try {
+        probe.lockSync(FileLock.shared);
+        return null;
+      } on FileSystemException catch (e) {
+        // F_SETLK reports EACCES or EAGAIN for a conflicting lock.
+        return const {13, 11, 35}.contains(e.osError?.errorCode) ? child : null;
+      }
+    } finally {
+      probe.closeSync();
+    }
+  } on FileSystemException {
+    return null; // Exited while checking.
+  }
+}
+
+final _launchPidPattern = RegExp(r'^flutterpilot_run(?:\.(.+))?\.pid$');
+
+/// The connected VM identifies its log even when a new server has no
+/// permission to signal the launcher (kill -0). Check the startup banner
+/// only: a long-running app may have printed megabytes since then.
+List<File> reloadLogs(Directory root, {required String uri, String? device}) {
+  final target = normalizeVmServiceUri(uri);
+  if (target == null) return runningLaunchLogs(root, device: device);
+  File? own;
+  try {
+    for (final pid in Directory(p.join(root.path, '.dart_tool')).listSync()) {
+      final match = _launchPidPattern.firstMatch(p.basename(pid.path));
+      if (match == null || pid is! File) continue;
+      final log = File(
+        p.join(root.path, launchFileFor(launchLogFile, match[1])),
+      );
+      try {
+        final file = log.openSync();
+        final String? address;
+        try {
+          address = vmServiceUriIn(
+            utf8.decode(file.readSync(65536), allowMalformed: true),
+          );
+        } finally {
+          file.closeSync();
+        }
+        if (address == null) {
+          if (match[1] == launchSlot(device)) own = log;
+        } else if (normalizeVmServiceUri(address) == target) {
+          return [log];
+        }
+      } on FileSystemException {
+        // This launch ended, or has not written its log yet.
+      }
+    }
+  } on FileSystemException {
+    return const [];
+  }
+  // Custom runners and very long builds may lack a recognizable banner.
+  // Never substitute another slot's build output for the connected VM.
+  return own != null && runningLaunchPid(root, device: device) != null
+      ? [own]
+      : const [];
 }
 
 /// The logs of the launches in [root] that still run: the one on [device],
@@ -435,13 +543,13 @@ List<File> runningLaunchLogs(Directory root, {String? device}) {
   if (runningLaunchPid(root, device: device) != null) {
     if (log(device) case final own when own.existsSync()) return [own];
   }
-  final pidFile = RegExp(r'^flutterpilot_run(?:\.(.+))?\.pid$');
   try {
     return [
       for (final file in Directory(
         p.join(root.path, '.dart_tool'),
       ).listSync().whereType<File>())
-        if (pidFile.firstMatch(p.basename(file.path)) case final match?)
+        if (_launchPidPattern.firstMatch(p.basename(file.path))
+            case final match?)
           if (runningLaunchPid(root, device: match[1]) != null)
             if (log(match[1]) case final own when own.existsSync()) own,
     ];
@@ -449,6 +557,17 @@ List<File> runningLaunchLogs(Directory root, {String? device}) {
     return const [];
   }
 }
+
+/// The headless runs going on in [root] and where each answers, from their own
+/// logs: the platform is the same for all, so it cannot tell them apart.
+Map<String, String> runningHeadless(Directory root) => {
+  for (final log in runningLaunchLogs(root))
+    if (RegExp(
+          r'^flutterpilot_run\.(.+)\.log$',
+        ).firstMatch(p.basename(log.path))?.group(1)
+        case final name? when isHeadless(name))
+      name: ?vmServiceUriIn(log.readAsStringSync()),
+};
 
 final _winKernel32 = Platform.isWindows ? _WinKernel32() : null;
 
@@ -500,6 +619,9 @@ bool _isRunning(int pid) {
   }
 }
 
+bool get _compiled =>
+    !p.basenameWithoutExtension(Platform.resolvedExecutable).startsWith('dart');
+
 /// Starts [command] in [root] under a supervisor (this same executable with
 /// `--supervise`) that is detached from the MCP server: the app keeps
 /// running when the agent's session ends, and the next one finds it.
@@ -514,10 +636,18 @@ Future<void> startSupervised(
   Map<String, String>? environment,
   String? device,
 }) async {
+  // The old launch may still be draining its log after the app exits.
+  if (runningLaunchPid(root, device: device) != null) {
+    throw ProcessException(
+      command.first,
+      const [],
+      'The previous launcher is still running.',
+    );
+  }
   startLaunchLog(root, device: device);
   final slot = launchSlot(device);
   final exe = Platform.resolvedExecutable;
-  final compiled = !p.basenameWithoutExtension(exe).startsWith('dart');
+  final compiled = _compiled;
   if (Platform.isMacOS && compiled) {
     final app = await macLauncherApp(exe);
     if (app != null) {
@@ -630,7 +760,7 @@ void startLaunchLog(Directory root, {String? device}) {
   log.parent.createSync(recursive: true);
   try {
     if (log.existsSync() && log.lengthSync() > 0) {
-      log.copySync(
+      log.renameSync(
         p.join(root.path, launchFileFor(previousLaunchLogFile, device)),
       );
     }
@@ -661,21 +791,70 @@ Future<int> superviseLaunch(List<String> args) async {
   final log = File(p.join(root.path, launchFileFor(launchLogFile, slot)));
   final pidFile = File(p.join(root.path, launchFileFor(launchPidFile, slot)));
   log.parent.createSync(recursive: true);
-  final sink = log.openWrite(mode: FileMode.append);
-  int code;
+  // Keep the lock until all output (including the exit marker) is flushed.
+  final lease = Platform.isWindows
+      ? null
+      : pidFile.openSync(mode: FileMode.append);
   try {
-    // `flutter` is `flutter.bat` on Windows: without a shell it is not found
-    // and the launch dies with code 127 (field test #327).
-    final process = await startProgram([
-      args[1],
-      ...args.sublist(2),
-    ], workingDirectory: root.path);
-    pidFile.writeAsStringSync('${process.pid}');
-    await Future.wait([
-      process.stdout.forEach(sink.add),
-      process.stderr.forEach(sink.add),
-    ]);
-    code = await process.exitCode;
+    lease?.lockSync();
+  } on FileSystemException {
+    // A competing supervisor owns this slot and its log.
+    lease?.closeSync();
+    return 1;
+  }
+  final sink = log.openWrite(mode: FileMode.append);
+  void recordPid(int child) {
+    if (lease == null) {
+      pidFile.writeAsStringSync('$child');
+    } else {
+      lease
+        ..truncateSync(0)
+        ..writeStringSync('locked $child');
+    }
+  }
+
+  int code;
+  Directory? temp;
+  try {
+    if (isHeadless(slot)) {
+      temp = Directory.systemTemp.createTempSync('fp_tester.');
+    }
+    // A killed shell can leave its DevFS kernels in the system temp folder.
+    final environment = temp == null
+        ? null
+        : {
+            for (final key in ['TMPDIR', 'TEMP', 'TMP']) key: temp.path,
+          };
+    if (args[1] == headlessFlag && environment != null) {
+      // The supervisor is already detached. Starting another copy of the
+      // server here costs an entire Dart startup and compilation in a checkout.
+      recordPid(pid);
+      try {
+        code = await runHeadlessApp(
+          root,
+          slot!,
+          args[2],
+          args.sublist(3),
+          sink,
+          environment,
+        );
+      } catch (e) {
+        sink.writeln('Headless launch failed: $e');
+        code = 1;
+      }
+    } else {
+      final process = await startProgram(
+        args.sublist(1),
+        workingDirectory: root.path,
+        environment: environment,
+      );
+      recordPid(process.pid);
+      await Future.wait([
+        process.stdout.forEach(sink.add),
+        process.stderr.forEach(sink.add),
+      ]);
+      code = await process.exitCode;
+    }
   } on ProcessException catch (e) {
     sink.writeln('Could not start "${args[1]}": ${e.message}');
     if (Platform.isWindows && args[1].endsWith('.sh')) {
@@ -685,6 +864,18 @@ Future<int> superviseLaunch(List<String> args) async {
       );
     }
     code = 127;
+  } finally {
+    if (temp != null) {
+      try {
+        try {
+          if (args[1] != headlessFlag) cleanTesterBuild(root, temp);
+        } finally {
+          temp.deleteSync(recursive: true);
+        }
+      } on FileSystemException {
+        // A failed cleanup must not hide the command's exit status.
+      }
+    }
   }
   sink.writeln('\n$_exitMarker$code');
   await sink.flush();
@@ -692,32 +883,8 @@ Future<int> superviseLaunch(List<String> args) async {
   try {
     pidFile.deleteSync();
   } catch (_) {}
+  lease?.closeSync();
   return code;
-}
-
-/// Ends the launch command [pid] and everything it started. On Windows a
-/// launch is `cmd.exe` running a batch file (`flutter.bat`), and killing only
-/// that shell leaves the build and the app behind: `taskkill /T` takes the
-/// whole tree down (field test #327).
-Future<void> killLaunchTree(
-  int pid, {
-  bool? isWindows,
-  Future<ProcessResult> Function(String, List<String>)? run,
-}) async {
-  if (!(isWindows ?? Platform.isWindows)) {
-    Process.killPid(pid);
-    return;
-  }
-  try {
-    await (run ?? Process.run)('taskkill', [
-      '/T',
-      '/F',
-      '/PID',
-      '$pid',
-    ]).timeout(const Duration(seconds: 15));
-  } catch (_) {
-    // It exited between the check and the kill: nothing left to end.
-  }
 }
 
 /// Where a running launch is, from the end of [log] (what `flutter run`

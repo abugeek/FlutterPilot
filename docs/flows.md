@@ -1,0 +1,159 @@
+# Replay saved UI checks
+
+Run `fp flows` in the Flutter project. It reads `flutterpilot/flows/*.json` in
+filename order and uses two workers. Pass `--workers 1` for serial execution or
+`--workers 3` for more concurrency. To repeat one case, pass its path. Paths are
+relative to the shell. As with `fp smoke`, use `--local CHECKOUT` for development
+or `--server PATH` for a specific server.
+
+A file can be an `fp session plan` array or an object like this one.
+Include at least one explicit `assert_widget`. A successful tap alone does
+not verify the feature.
+
+```json
+{
+  "scenario": "empty",
+  "clock": "2026-01-01T12:00:00Z",
+  "steps": [
+    {"tool":"tap_widget","arguments":{"key":"Saved"}},
+    {"tool":"wait_for","arguments":{"key":"No saved stories yet"}},
+    {"tool":"assert_widget","arguments":{"text":"No saved stories yet","exact":true}}
+  ]
+}
+```
+
+All setup fields are optional. Add `"windowSize": "800x600"` at the top level
+to keep the old shell layout. Both `fp check` and `fp flows` now default to
+390×844, including for older files. For a bare array, wrap it as
+`{"windowSize":"800x600","steps":[...]}`. No file is migrated. Previously
+passing cases may expose overflows or need to scroll to a control.
+
+This example reads
+`flutterpilot/scenarios/empty.json` before the first request.
+
+```json
+{"mocks":[{"urlPattern":"/topstories.json","statusCode":200,"body":"[]"}]}
+```
+
+Use the `mocks` and `channelMocks` from a scenario. Navigate in steps.
+For a DB dump, preferences, state restoration or verification evidence,
+use the regular scenario and feature workflow. For a layout and accessibility
+sweep, use `fp smoke`.
+
+## Check after edits
+
+Run `fp check` to replay every saved flow, even with no app open. It also
+hot reloads the live app if available. Without saved flows the check
+requires a live app. Exit 1 means a failure or incomplete check.
+
+`fp check --install` adds a Stop hook for Claude Code or Codex. Trust it
+in Codex with `/hooks`. Changed Dart files under the app's or local packages'
+`lib/`, saved flows and scenarios trigger it. It stays silent on unchanged turns and success. On failure
+it exits 2 and sends the first failure as soon as it arrives, up to three
+continuations. Run `fp check` manually after editing only assets.
+With the Riverpod plugin a failure also names an error the app caught and
+kept in its state, with the line that threw it.
+
+Up to three private test shells and a Dart compiler stay warm per project
+for three idle minutes. Stop them with `fp check --stop`. Dart edits use a
+full restart kernel. Each flow gets a new isolate, fresh home, preferences,
+database and mocks. The next app waits while the guard removes the previous
+data. Workers retire after twelve flows. Changes to project assets, pubspec,
+package resolution, native files or launch configuration trigger assembly.
+Keep the checkout fixed during replay. Use `fp flows` for fresh processes,
+particularly with native global state or custom storage.
+
+Failed cases run first next time, followed by flows with keys, text or
+routes found as string literals in edited files. This is an ordering hint.
+Every other case still runs. Check the
+reported step and JSON line, any Dart location from the SDK and the
+screenshot in `flutterpilot/reports/`. A compiler failure prevents replay
+and has no screenshot.
+
+## Find regression cases
+
+Run `fp explore` in a trusted test app. For network data, pass the name
+of a mocks-only scenario, for example `fp explore --scenario local`.
+The same HTTP guard and isolation limits described below apply from
+startup. The explorer can press any visible button, including Submit.
+Use only apps whose requests go through that guard. Never point other
+clients, background isolates or native code at real services.
+
+The defaults are `--workers 3 --seconds 120 --seed 1`. The budget covers
+search and confirmation after building. Every attempt uses a new headless
+process and data directory. It lays out the render tree and MediaQuery at
+390×844, with landscape and large-text probes. The engine's raw FlutterView
+metrics remain those of the shell. The seed shuffles candidate actions.
+With several workers, the first to finish can add more actions. Timing
+and app data can change the paths tried before the cutoff.
+
+The report under `flutterpilot/reports/` lists observed controls and
+untried ones. It cannot count controls on screens it never saw. The search
+tries paths up to seven steps. For each source location and cause, it tries
+shorter subsequences in order of length and saves a case only after two
+more independent reproductions. The screenshot for a hang precedes the
+action. A spinner lasting ten seconds or a forward button with no visible
+effect for two seconds is an observation, not proof of intent.
+
+Each generated `flutterpilot/flows/explore-*.json` ends with the flow-only
+check `{"tool":"assert_recovered","arguments":{"kind":"overflow"}}` (kind varies) in place of `assert_widget`. Run `fp flows` after a
+fix. The check repeats the probes without relying on the old line number.
+Missing targets, unmocked HTTP or another detected failure can still fail
+the flow. Keep reports local and review selectors before sharing a flow.
+
+Exit 1 means confirmed findings. Exit 2 indicates an inconclusive run
+such as missing mocks, incomplete attempts or an unconfirmed candidate. Exit 0 means no
+confirmed findings in the coverage reported.
+
+## Record while driving
+
+Add `saveFlow: "search"` to `execute_action_chain` with an `assert_widget`.
+The server saves the successful in-app chain to a new file. Include
+`scenario: "local"` if replay needs an existing mocks-only scenario at startup.
+This selects the scenario for replay only. Run `fp check` to verify that the
+steps work from startup. For a generated Dart integration test use
+`generate_test(start: true)` before driving and `generate_test(name: "search")`
+afterwards.
+
+With an active writer session, add the same option to successive calls or
+a whole plan. Only record tools supported by `execute_action_chain`.
+
+```sh
+fp session --record-flow saved call tap_widget '{"key":"Saved"}'
+fp session --record-flow saved call assert_widget '{"text":"No saved stories yet","exact":true}'
+fp flows flutterpilot/flows/saved.json
+```
+
+Use synthetic data only. Simple `enter_text` steps require approval from
+the running SDK for **every** edited field. It refuses obscured,
+credential-named and unidentified inputs. Use `press_key` for Enter, Tab
+or Escape. Character keys, forms and ephemeral refs are excluded. The CLI
+can append setup steps separately. Keep typing in a plain in-app chain.
+A refusal after dispatch means the app may already have changed.
+Review the file before committing. Selectors, assertions, routes and mock
+bodies can contain data the SDK cannot classify.
+
+## What a run guarantees
+
+- Requires a current fp_sdk and resolved packages. Run `flutter pub get`
+  after dependency changes. Keep source fixed during a run.
+  The default target is `lib/main.dart`. For another target or defines,
+  use a plain debug command in `flutterpilot/launch.json` such as
+  `{"command":["flutter","run","-d","${device}","-t","lib/dev.dart","--dart-define=STORE=East"]}`.
+  Flows refuse scripts and unsupported build options.
+- For `fp flows`, Flutter assembles once per command. A bounded queue starts a fresh
+  Flutter test shell per file from the same snapshot without hot reload.
+  The render tree and root MediaQuery use the flow size. Code that reads
+  FlutterView directly still sees the underlying test shell.
+  Each has temporary home, temp and plugin data directories. This does
+  not sandbox native code, arbitrary files or shared external services.
+- A wired DioPilotInterceptor serves the mocks. Unmatched HTTP reaching
+  the SDK's dart:io wrapper is blocked and fails the flow, even if the app
+  catches it. Native clients, raw sockets, other isolates and replacement
+  HTTP overrides can bypass that wrapper.
+- The UTC clock fixes `package:clock` reads in the app zone. Timers,
+  animations and `DateTime.now()` still run normally. Wait for UI conditions.
+- A failed or incomplete chain, unavailable error check or SDK error
+  (including an overflow) fails the run with exit 1. Look for a 1-based
+  step and a screenshot under `flutterpilot/reports/` when available.
+  These can contain app data. Errors after the last check can be missed.

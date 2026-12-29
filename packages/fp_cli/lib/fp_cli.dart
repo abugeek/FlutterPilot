@@ -14,3 +14,5 @@ export 'src/commands/smoke_command.dart';
 export 'src/commands/session_command.dart';
 export 'src/commands/feature_command.dart';
 export 'src/commands/migrate_command.dart';
+export 'src/commands/flows_command.dart';
+export 'src/commands/explore_command.dart';

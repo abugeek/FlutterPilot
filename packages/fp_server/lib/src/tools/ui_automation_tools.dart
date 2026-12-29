@@ -83,8 +83,7 @@ String _screenNow(Map<String, dynamic>? data, {ScreenMemory? memory}) {
   }
   if (post?['loading'] == true) {
     buffer.write(
-      '\nA progress indicator is showing: results may still be loading; '
-      'wait_for them.',
+      '\nA progress indicator is visible. It may loop independently of the result.',
     );
   }
   final overflows = post?['overflows'] as List?;
@@ -438,10 +437,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     _tool(
       'tap_widget',
       description:
-          'Taps widget by key/text/selector (auto-scrolls) or x/y. '
-          'Reports route, diff and tappable elements.',
+          'Tap key/text/selector (auto-scroll) or x/y. Returns route, diff and controls.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'key': JsonSchema.string(description: 'Key, selector, text or icon.'),
           'ref': JsonSchema.string(
             description: 'cursor:index from get_interactive_elements',
@@ -465,7 +464,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'settleTimeoutMs': JsonSchema.integer(),
         },
       ),
-      callback: (p, e) async {
+      callback: _withReview((p, e) async {
         if (p['ref'] case final String ref) {
           final context = _activeContext;
           final guard = context?.interactiveElements.cursor.resolve(ref);
@@ -620,7 +619,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             TextContent(text: dialog == null ? feedback : '$feedback\n$dialog'),
           ],
         );
-      },
+      }),
     );
 
     _tool(
@@ -1030,6 +1029,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           final tapRes = await _callExtensionRaw('ext.flutterpilot.tapWidget', {
             'key': target.toString(),
           });
+          if (res.data?['scroll'] case final String offset) {
+            tapRes.data?['note'] = [offset, ?tapRes.data?['note']].join(' ');
+          }
           if (tapRes.isError) return tapRes.toCallToolResult();
           final fromRoute =
               (tapRes.data?['delta'] as Map<String, dynamic>?)?['fromRoute']
@@ -1201,6 +1203,32 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             ? '\n⚠️ Form validation issues (${validationList.length}): ${validationList.join('; ')}'
             : '';
 
+        // Don't wait for a confirmation after a refused field or submit.
+        if (filled != total || (submit != null && !submitted)) {
+          final reason =
+              res.data?['failure'] ??
+              (failedField == null
+                  ? 'Submit was not tapped.'
+                  : 'Could not fill "$failedField".');
+          return withVerdict(
+            CallToolResult(
+              isError: true,
+              content: [
+                TextContent(
+                  text:
+                      'Filled $filled/$total fields${submitted ? ' and tapped submit' : ''}. $reason',
+                ),
+              ],
+            ),
+            fillFormVerdict(
+              submitted: submitted,
+              filledCount: filled,
+              totalFields: total,
+              failedField: failedField,
+              validationErrors: validationList,
+            ),
+          );
+        }
         final waitFor = p['waitFor']?.toString();
         final failureKey = p['failureKey']?.toString();
         final rawAnyOf = p['anyOf'];
@@ -1745,7 +1773,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final auditParams = {
           'anchor': ?anchor as String?,
           'condition': ?condition,
-          if (condition != null && preview) 'conditionPreview': 'true',
+          if (preview) 'conditionPreview': 'true',
           if (designQuality) 'designQuality': 'true',
           if (learn) 'conventions': 'true',
           if (spec != null) 'designSpec': jsonEncode(spec),
@@ -1773,21 +1801,26 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               gaps.add('$label: $reason during $condition.');
             }
             conditions.add(proof);
-            if (!preview) return;
-            final png = data['conditionPreview'];
-            if (png is! String || png.isEmpty) {
-              gaps.add('$label: no preview under $condition.');
+          }
+          if (!preview) return;
+          final pixels = data['conditionPreview'];
+          if (condition != null || pixels != null) {
+            final image = auditPreview(pixels);
+            final name = condition == null
+                ? '$label preview'
+                : '$label · $condition';
+            if (image == null) {
+              gaps.add('$name: no preview.');
             } else {
+              final scale = image.capped ? 'size limited' : '0.5×';
+              previewContent.add(TextContent(text: '$name ($scale)'));
               previewContent.add(
-                TextContent(text: '$label · $condition (0.5×)'),
-              );
-              previewContent.add(
-                ImageContent(data: png, mimeType: 'image/png'),
+                ImageContent(data: image.png, mimeType: 'image/png'),
               );
             }
             return;
           }
-          if (!preview) return;
+          // Older SDKs only return an inline preview under a condition.
           final shot = await _callExtensionRaw(
             'ext.flutterpilot.captureScreenshot',
             {'scale': '0.5'},
@@ -2513,7 +2546,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               : null;
           // Windows resizes the client area directly. macOS resizes the
           // outer window, so restoring its client area would lose the title bar.
-          final restoreSize = context?.operatingSystem == 'windows'
+          final restoreSize =
+              const {'windows', headless}.contains(context?.operatingSystem)
               ? initialSize
               : initialOs;
           if (restore &&
@@ -2522,6 +2556,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                       const {
                         'macos',
                         'windows',
+                        headless,
                       }.contains(context?.operatingSystem) &&
                       restoreSize == null))) {
             return invalid(
@@ -2578,6 +2613,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                   const {
                     'macos',
                     'windows',
+                    headless,
                   }.contains(context?.operatingSystem)) {
                 usedOsResize = true;
               }
@@ -2587,6 +2623,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                     const {
                       'macos',
                       'windows',
+                      headless,
                     }.contains(context?.operatingSystem)) {
                   matrixBuffer.writeln(
                     '• $vp ($dim) resize failed. ${osResized.line}',
@@ -3039,13 +3076,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'execute_action_chain',
-      description:
-          'Run steps until failure. Return outcomes and final screen state.',
+      description: 'Run steps until failure.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'steps': JsonSchema.array(
             items: compositeStepSchema(),
-            description: 'Ordered list of {tool, arguments} steps.',
+            description: 'Ordered {tool, arguments} steps.',
           ),
           'review': JsonSchema.boolean(
             description: 'Screenshot and design audit.',
@@ -3054,13 +3091,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             items: JsonSchema.object(),
             description: 'Repeat field edits + checks with {{column}} text.',
           ),
-          'exportAsTest': JsonSchema.boolean(
-            description: 'Write executed flow as an integration test.',
+          'saveFlow': JsonSchema.string(
+            description: 'Name for fp check. Include assert_widget.',
           ),
-          'testName': JsonSchema.string(description: 'Generated test name.'),
-          'testFilePath': JsonSchema.string(
-            description: 'Output test file path.',
-          ),
+          'scenario': JsonSchema.string(description: 'Mocks for saveFlow.'),
+          'exportAsTest': JsonSchema.boolean(),
+          'testName': JsonSchema.string(),
+          'testFilePath': JsonSchema.string(),
         },
         required: ['steps'],
       ),
@@ -3077,6 +3114,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             status: 'refused',
           ),
         );
+        final save = p['saveFlow'] as String?;
+        if (p['scenario'] != null && save == null) {
+          return error('scenario needs saveFlow.');
+        }
+        if (save != null && (p['rows'] != null || p['exportAsTest'] == true)) {
+          return error('Save one plain chain without rows or exportAsTest.');
+        }
         if (p['rows'] case final List rows) {
           if (p['exportAsTest'] == true) {
             return error('Row plans write local evidence. Omit exportAsTest.');
@@ -3111,6 +3155,49 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           return error(preflight.problem!, failedStep: preflight.problemStep);
         }
         final steps = preflight.steps;
+
+        final inApp = [for (final step in steps) ?inAppChainAction(step)];
+        final typing = steps.any((s) => s.tool == 'enter_text');
+        if (p['exportAsTest'] == true &&
+            (typing && inApp.length != steps.length ||
+                steps.any((s) => !recordableStep(s)))) {
+          return error(
+            'Use generate_test for forms, mixed text entry or character keys.',
+          );
+        }
+        File? flow;
+        String? source;
+        if (save != null) {
+          try {
+            if (!RegExp(r'^[a-z0-9_-]+$').hasMatch(save)) {
+              return error('Use a lower_case flow name.');
+            }
+            if (steps.length != inApp.length ||
+                steps.any((s) => !recordableStep(s))) {
+              return error(
+                'Use synthetic values, stable in-app steps, simple enter_text and named control keys.',
+              );
+            }
+            final vm = (await _deviceContextForParameters(const {}))?.service;
+            final id = vm == null ? null : await _uiIsolateId(vm, null);
+            final entry = id == null ? null : await _appEntrypoint(vm!, id);
+            if (entry == null) return error('Cannot locate the running app.');
+            flow = File('${entry.root}/flutterpilot/flows/$save.json');
+            if (flow.existsSync()) {
+              return error('$save.json exists. Use a new name.');
+            }
+            source = const JsonEncoder.withIndent('  ').convert({
+              'scenario': ?p['scenario'],
+              'steps': [
+                for (final s in steps)
+                  {'tool': s.tool, 'arguments': s.arguments},
+              ],
+            });
+            HeadlessFlow.parse(Directory(entry.root), flow, source);
+          } catch (e) {
+            return error('Cannot save flow: ${_brief(e)}');
+          }
+        }
 
         // Taps and text entries alone run inside the app, in one round trip.
         Future<String?> exportJourney({required bool passed}) async {
@@ -3183,11 +3270,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
         }
 
-        final inApp = [for (final step in steps) ?inAppChainAction(step)];
         if (inApp.length == steps.length) {
           final res = await _callExtensionRaw(
             'ext.flutterpilot.executeActionChain',
-            {'actions': json.encode(inApp)},
+            {
+              'actions': json.encode(inApp),
+              if (_flow != null) 'failOnError': 'true',
+            },
           );
           if (res.isError) {
             return withVerdict(
@@ -3249,7 +3338,34 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             }
           }
           buffer.write(_formatActionFeedback('Chain finished', const {}, res));
-          final exported = await exportJourney(passed: failure == null);
+          final approved = !typing || res.data?['recordableText'] == true;
+          String? refused;
+          if (failure == null && !approved && p['exportAsTest'] == true) {
+            refused = 'Nothing exported. SDK did not approve all text fields.';
+          }
+          if (failure == null && flow != null) {
+            if (!approved ||
+                executed != steps.length ||
+                total != steps.length) {
+              refused =
+                  'Nothing saved. Incomplete chain or SDK did not approve all text fields.';
+            } else {
+              try {
+                flow.createSync(recursive: true, exclusive: true);
+                flow.writeAsStringSync('$source\n');
+                buffer.write(
+                  '\nSaved flutterpilot/flows/$save.json. Run fp check to verify from startup.',
+                );
+              } on FileSystemException {
+                refused =
+                    'Steps ran, but writing $save.json failed. Inspect the file before retrying.';
+              }
+            }
+          }
+          if (refused != null) buffer.write('\n$refused');
+          final exported = await exportJourney(
+            passed: failure == null && approved,
+          );
           if (exported != null) {
             buffer.writeln(
               '\n✓ Exported journey to runnable integration test: $exported',
@@ -3257,15 +3373,16 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           return withVerdict(
             CallToolResult(
-              isError: failure != null,
+              isError: failure != null || refused != null,
               content: [TextContent(text: buffer.toString())],
             ),
             actionChainVerdict(
-              passed: failure == null,
+              passed: failure == null && refused == null,
+              recordableText: typing ? approved : null,
               completedSteps: executed,
               totalSteps: total,
               failedStep: failure == null ? null : executed + 1,
-              failureReason: failure,
+              failureReason: failure ?? refused,
               failureKind:
                   failure != null && steps[executed].tool == 'assert_widget'
                   ? assertionFailureKind(res.data?['failureKind'])
@@ -3382,7 +3499,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               .whereType<TextContent>()
               .map((c) => c.text)
               .join('\n');
-          failed = res.isError == true;
+          failed =
+              res.isError == true ||
+              (step.tool == 'wait_for' &&
+                  res.structuredContent?['met'] != true);
           // A check inside a chain is evidence like one called alone (the
           // chain itself is recorded as the action).
           if (Verification.checks.contains(step.tool)) {
@@ -3415,7 +3535,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           outcomes,
           failed: failed,
         );
-        final exported = await exportJourney(passed: !failed);
+        final exported = await exportJourney(passed: !failed && !typing);
         final fullText = exported != null
             ? '$chainDesc\n\n✓ Exported journey to runnable integration test: $exported'
             : chainDesc;

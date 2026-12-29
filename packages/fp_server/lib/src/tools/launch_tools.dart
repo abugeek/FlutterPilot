@@ -17,7 +17,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
       inputSchema: ToolInputSchema(
         properties: {
           'device': JsonSchema.string(
-            description: 'flutter run -d: "macos", "chrome", an id.',
+            description: '"headless" (no window), "macos", an id.',
           ),
           'target': JsonSchema.string(
             description: 'Entrypoint (default lib/main.dart).',
@@ -113,6 +113,28 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     Map<String, dynamic> params, [
     RequestHandlerExtra? extra,
   ]) async {
+    if (_flow case final flow?) {
+      final address = await flow.start().timeout(const Duration(seconds: 30));
+      if (address == null) {
+        throw StateError('Shell exited before VM startup. ${flow.lastLine}');
+      }
+      if (!await _connectAs(headless, address)) {
+        throw StateError('Cannot connect to the headless VM.');
+      }
+      final vm = _vmService!;
+      if ((await vm.getVM()).pid != flow.process.pid) {
+        throw StateError('Unexpected VM process.');
+      }
+      if (flow is _GuardShell) await flow.begin(vm);
+      await _sdkExtensionsReady;
+      if (!await _SelfHealToolsMixin._waitForRestartedApp(vm, sdk: true)) {
+        throw StateError('No first frame with fp_sdk.');
+      }
+      await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
+        'timeoutMs': '500',
+      });
+      return _launchResult('Headless flow ready.');
+    }
     final relaunch = params['relaunch'] == true;
     final context = _activeContext;
     final connected = _vmService != null && context?.service != null;
@@ -187,10 +209,27 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
         );
       }
     }
+    // Runs a server before this one started have no name here yet.
+    if (foundRoot != null) {
+      for (final MapEntry(key: name, value: uri) in runningHeadless(
+        foundRoot,
+      ).entries) {
+        final at = normalizeVmServiceUri(uri) ?? uri;
+        final previous = _fleetManager.registerDevice(name, at);
+        if (previous != null) await _renameDeviceContext(previous, name);
+      }
+    }
     final activeName = _fleetManager.activeDeviceId;
     final runningName = relaunch && connected && activeName != 'default'
         ? activeName
         : null;
+    if (isHeadless(params['device'] as String?) && hasConfig && !takesDevice) {
+      return _launchResult(
+        '$launchConfigFile starts the app on its own device: put \${device} '
+        'in its command to run it headless.',
+        isError: true,
+      );
+    }
     final asked = launchDevice(
       requested: guardedDevice ?? params['device'] as String?,
       hasConfig: hasConfig,
@@ -219,7 +258,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
       return _launchResult(
         'Already running and connected: $info. Nothing was launched. '
         '${elsewhere ? 'It is not the active device: switch_device(id: "${_fleetManager.idForUri(uri) ?? asked}") targets it. ' : ''}'
-        '${context?.buildMode == BuildMode.profile && !elsewhere ? 'It is a profile build (no hot reload): relaunch:true builds it again.' : 'hot_reload(restart: true) loads every changed Dart file and runs main() again in about a second.'} '
+        '${context?.buildMode == BuildMode.profile && !elsewhere ? 'It is a profile build (no hot reload): relaunch:true builds it again.' : 'hot_reload(restart: true) loads Dart changes and runs main() again.'} '
         'Pass relaunch:true only for what that cannot load: pubspec.yaml, '
         'assets, native code, dart-define/.env values, another device or '
         'mode. To run it on another device as well, pass that device.',
@@ -308,9 +347,10 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           root,
           command.command,
           device: name,
-          environment: team == null
-              ? null
-              : {'FLUTTER_XCODE_DEVELOPMENT_TEAM': team},
+          environment: {
+            'FLUTTER_XCODE_DEVELOPMENT_TEAM': ?team,
+            if (isHeadless(name)) ...headlessEnvironment(root, name!),
+          },
         );
       } on ProcessException catch (e) {
         return _launchResult(
@@ -383,6 +423,25 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
           vm,
           sdk: _activeContext?.hasSdk == true,
         );
+    if (drawn && _activeContext?.operatingSystem == headless) {
+      try {
+        await _resizeHeadless(_activeContext!, headlessDefaultSize);
+      } catch (_) {
+        // It stays at the shell's 800x600, which the summary shows.
+      }
+    }
+    // A test shell can send a first frame without runApp. Keep the
+    // connection for diagnostics, but don't report a successful app start.
+    if (isHeadless(name) && _activeContext?.hasSdk == true) {
+      final ping = await _callExtensionRaw('ext.flutterpilot.ping', {});
+      if (ping.data?['startupError'] case final String error) {
+        return _launchResult(
+          'Connected to $name, but no app widget tree. Startup error: '
+          '${Redaction.text(error.split('\n').first)}. See get_errors.',
+          isError: true,
+        );
+      }
+    }
     if (guard != null) {
       try {
         final next = await _restartIdentity(root);
@@ -429,6 +488,7 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
       '${drawn ? '' : ' It has not drawn its first frame yet: wait_for or get_app_summary in a moment.'}'
       '${ignored.isEmpty ? '' : ' ${ignored.join(', ')} not applied: $launchConfigFile sets the command.'}'
       '${signingTeam == null ? '' : ' Signed with team $signingTeam (the only Apple Development certificate on this Mac; set FLUTTER_XCODE_DEVELOPMENT_TEAM or a Team in Xcode to choose another).'}'
+      '${isHeadless(name) ? ' No window: look with capture_screenshot; size it with set_app_settings(windowSize:). Native plugins have no native side: mock_platform_channel lists and answers their calls.${headlessNote(root) == null ? '' : ' ${headlessNote(root)}'}' : ''}'
       '\nLeave it running: after editing Dart code call hot_reload. '
       'Build output: $logFile'
       '${relaunch ? ' (the app before it: ${launchFileFor(previousLaunchLogFile, name)})' : ''}.',
@@ -549,7 +609,9 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
     checkCancelled();
     final uri = device == null ? _connectedUri : _uriRunningOn(device);
     final own = uri != null && uri != _connectedUri;
-    VmService? vm = own ? null : _vmService;
+    // A named slot with no URI has no VM to stop. The active app may
+    // belong to another slot and must survive even a failed relaunch.
+    VmService? vm = uri == null || own ? null : _vmService;
     if (guard != null &&
         (own || vm == null || call == null || !_writers.owns(guard))) {
       throw const FormatException(

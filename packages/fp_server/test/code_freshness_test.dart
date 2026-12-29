@@ -64,6 +64,81 @@ void main() {
     },
   );
 
+  test(
+    'cold reload reuses discovery, then requires a live matching ping',
+    () async {
+      write('pubspec.yaml', started);
+      final metadata = FreshnessSource();
+      final vm = _Vm();
+      final info = VM(startTime: 1, isolates: [IsolateRef(id: 'main')]);
+      final isolate = Isolate(
+        id: 'main',
+        startTime: 2,
+        rootLib: LibraryRef(
+          uri: Uri.file('${tmp.path}/lib/main.dart').toString(),
+        ),
+      );
+      final source = await metadata.resolve(
+        vm,
+        generation: 1,
+        respondingIsolate: 'main',
+        discovered: (info, isolate),
+      );
+      expect(source!.isolateStarted.millisecondsSinceEpoch, 2);
+      expect(
+        await metadata.resolve(vm, generation: 1, respondingIsolate: 'main'),
+        source,
+      );
+      verifyNever(vm.getVM);
+      verifyNever(() => vm.getIsolate(any()));
+    },
+  );
+
+  test(
+    'rediscovery, reconnect and a reset during a VM read invalidate metadata',
+    () async {
+      write('pubspec.yaml', started);
+      final cache = FreshnessSource();
+      final first = _Vm(), second = _Vm();
+      final info = VM(startTime: 1, isolates: [IsolateRef(id: 'ui')]);
+      Isolate isolate(int time) => Isolate(
+        id: 'ui',
+        startTime: time,
+        rootLib: LibraryRef(
+          uri: File('${tmp.path}/lib/main.dart').uri.toString(),
+        ),
+      );
+      Future<AppSource?> read(_Vm vm, [int? time]) => cache.resolve(
+        vm,
+        generation: 1,
+        respondingIsolate: 'ui',
+        discovered: time == null ? null : (info, isolate(time)),
+      );
+      await read(first, 1);
+      expect((await read(first, 2))!.isolateStarted.millisecondsSinceEpoch, 2);
+      when(second.getVM).thenAnswer((_) async => info);
+      when(() => second.getIsolate('ui')).thenAnswer((_) async => isolate(3));
+      expect((await read(second))!.isolateStarted.millisecondsSinceEpoch, 3);
+      cache.reset();
+      final pending = read(second);
+      cache.reset();
+      expect(await pending, isNull);
+      expect((await read(second))!.isolateStarted.millisecondsSinceEpoch, 3);
+      verify(second.getVM).called(3);
+      expect(
+        await cache.resolve(
+          second,
+          generation: 1,
+          respondingIsolate: 'ui',
+          discovered: (info, Isolate(id: 'ui')),
+        ),
+        isNull,
+      );
+      when(() => second.getIsolate('ui')).thenAnswer((_) async => isolate(4));
+      expect((await read(second))!.isolateStarted.millisecondsSinceEpoch, 4);
+    },
+  );
+
   test('an app that runs what is on disk has nothing to say', () {
     write('lib/main.dart', started.subtract(const Duration(minutes: 5)));
     write('pubspec.lock', started.subtract(const Duration(minutes: 5)));

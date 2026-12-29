@@ -137,7 +137,10 @@ class UiHealthAuditor {
 
   /// A caller building a snapshot can share its controls with both checks.
   /// The list must come from this frame, before yielding to the event loop.
+  /// [summary] skips the extra overlap walk and type details that neither
+  /// getAppSnapshot nor the crawler returns.
   static Map<String, dynamic> audit({
+    bool summary = false,
     bool designQuality = false,
     bool conventions = false,
     Map<String, dynamic> designSpec = const {},
@@ -223,10 +226,11 @@ class UiHealthAuditor {
           debugIsWidgetLocalCreation(widget)) {
         unlaid = element;
       }
-      if (widget is Text && ro is RenderParagraph) {
+      if (!summary && widget is Text && ro is RenderParagraph) {
         textSizes.observe(element, ro);
       }
-      if (widget is Text &&
+      if (!summary &&
+          widget is Text &&
           ro is RenderParagraph &&
           fixedText.length < 20 &&
           _ignoresTextScale(element, ro)) {
@@ -311,9 +315,11 @@ class UiHealthAuditor {
         if (unlaid case final e?)
           {'type': typeNameOf(e.widget), 'source': _source(e)},
       ],
-      'coveredControls': PilotWidgetInspector.coveredControls(),
-      'fixedText': fixedText,
-      'textSizes': textSizes.findings(_source),
+      if (!summary) ...{
+        'coveredControls': PilotWidgetInspector.coveredControls(),
+        'fixedText': fixedText,
+        'textSizes': textSizes.findings(_source),
+      },
     };
     if (design != null) result.addAll(design.result());
     return result;

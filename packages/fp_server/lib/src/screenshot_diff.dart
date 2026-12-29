@@ -5,8 +5,29 @@ import 'package:image/image.dart' as img;
 
 /// Owns one compressed capture. Its encoded bytes never change.
 class ScreenshotFrame {
-  ScreenshotFrame(Uint8List bytes) : _bytes = bytes;
-  ScreenshotFrame.fromBase64(String base64) : _base64 = base64;
+  ScreenshotFrame(Uint8List bytes, {this.fullScreenScale}) : _bytes = bytes;
+  ScreenshotFrame.fromBase64(String base64)
+    : _base64 = base64,
+      fullScreenScale = null;
+
+  /// Only plain full-screen PNG captures can seed a visual wait.
+  final double? fullScreenScale;
+
+  /// Null means unreadable. Never resample a resize into a match or
+  /// mistake an encoding difference for a pixel change.
+  bool? samePixels(ScreenshotFrame other) {
+    if (matches(other)) return true;
+    final a = decode(), b = other.decode();
+    if (a == null || b == null) return null;
+    if (a.width != b.width || a.height != b.height) return false;
+    return diffScreenshots(
+          a,
+          b,
+          ignoreStatusBar: false,
+          masks: const [],
+        ).pixels ==
+        0;
+  }
 
   Uint8List? _bytes;
   String? _base64;

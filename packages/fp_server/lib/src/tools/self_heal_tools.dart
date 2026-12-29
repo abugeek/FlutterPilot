@@ -5,10 +5,10 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   void _registerSelfHealTools() {
     _tool(
       'hot_reload',
-      description:
-          'Reload Dart edits, preserving state. Check settlement and errors.',
+      description: 'Reload Dart edits, keep state, check settle/errors.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'review': JsonSchema.boolean(
             description: 'Screenshot and design audit.',
           ),
@@ -22,7 +22,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
             description: 'Wait for widget key/text.',
           ),
           'settleTimeoutMs': JsonSchema.integer(
-            description: 'Screen settle timeout in ms (default 2000).',
+            description: 'Default 2000 ms.',
           ),
         },
       ),
@@ -73,6 +73,13 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
         isError: true,
       );
     }
+    final generation = context.connectionGeneration;
+    bool sameConnection() =>
+        identical(context, _activeContext) &&
+        identical(context.service, vmService) &&
+        generation == context.connectionGeneration;
+    CallToolResult changed(String message) =>
+        CallToolResult(isError: true, content: [TextContent(text: message)]);
     // Registrations are replayed asynchronously right after connecting.
     for (
       var i = 0;
@@ -97,18 +104,18 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
     }
     ({String root, Map<String, int> logs, DateTime since})? before;
     try {
-      // These reads do not depend on each other: started together, and the
-      // ping below decides whether the others matter.
-      final beforeFuture = _beforeReload(vmService, context);
-      final sdkFuture = context.hasSdk == null || service == 'hotRestart'
-          ? _hasSdkExtensions(vmService).catchError((_) => false)
-          : Future.value(context.hasSdk!);
-      final vmFuture = vmService.getVM();
       // A hot restart of an app stuck in a loop made flutter_tools wait its
-      // full two minutes, then blamed a compile error. Ask the UI isolate
-      // something first: no answer means it cannot take a reload now.
-      final (ping, vm) = await (_uiAnswers(vmService), vmFuture).wait;
-      final isolateId = vm.isolates?.firstOrNull?.id;
+      // full two minutes, then blamed a compile error.
+      final ping = await SessionTrace.time(
+        'ping',
+        () => probeReload(
+          vmService,
+          cachedSdkIsolate: context.hasSdk == true
+              ? context.cachedMainIsolateId
+              : null,
+        ),
+      );
+      final isolateId = ping.isolateId;
       if (!ping.ready) {
         return CallToolResult(
           isError: true,
@@ -122,13 +129,34 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
           ],
         );
       }
-      before = await beforeFuture;
-      final hadSdk = await sdkFuture;
+      if (!sameConnection()) {
+        return changed('Connection changed before reload. Nothing sent.');
+      }
+      if (ping.discovered != null && context.cachedMainIsolateId != isolateId) {
+        context.resetMainIsolate();
+        context.cachedMainIsolateId = isolateId;
+      }
+      before = await SessionTrace.time(
+        'beforeReload',
+        () => _beforeReload(vmService, context, ping),
+      );
+      if (!sameConnection() ||
+          (ping.sdk == true && context.cachedMainIsolateId != isolateId)) {
+        return changed('App changed before reload. Nothing sent.');
+      }
+      final hadSdk = ping.sdk ?? context.hasSdk ?? false;
       // The first bad frame can arrive before flutter_tools returns.
       final reloadStarted = DateTime.now();
-      await vmService
-          .callMethod(method, isolateId: isolateId)
-          .timeout(const Duration(minutes: 2));
+      await SessionTrace.time(
+        'flutter',
+        () => vmService
+            .callMethod(method, isolateId: isolateId)
+            .timeout(const Duration(minutes: 2)),
+      );
+      const uncertain =
+          'Connection changed during reload. Inspect the running app before retrying.';
+      if (!sameConnection()) return changed(uncertain);
+      if (service == 'hotRestart') context.resetMainIsolate();
       _selfHealManager.reset();
       context.lastReload = reloadStarted;
       context.reloadCursor = ping.cursor;
@@ -139,7 +167,14 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
               p['settleTimeoutMs'] != null ||
               (waitFor != null && waitFor.isNotEmpty));
       if (service == 'hotRestart' &&
-          !await _waitForRestartedApp(vmService, sdk: hadSdk)) {
+          !await SessionTrace.time(
+            'restartReady',
+            () => _waitForRestartedApp(
+              vmService,
+              sdk: hadSdk,
+              previousIsolate: context.isWeb ? null : isolateId,
+            ),
+          )) {
         return CallToolResult(
           content: [
             TextContent(
@@ -155,6 +190,16 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
           ],
         );
       }
+      if (service == 'hotRestart' && context.headlessSize != null) {
+        try {
+          await SessionTrace.time(
+            'resize',
+            () => _resizeHeadless(context, context.headlessSize!),
+          );
+        } catch (_) {
+          // The restart itself worked; the summary shows the viewport.
+        }
+      }
       if (service == 'reloadSources' &&
           !verifySettled &&
           p['waitForSettled'] != false) {
@@ -162,26 +207,36 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       }
       if (verifySettled) {
         final timeoutMs = (p['settleTimeoutMs'] as num?)?.toInt() ?? 2000;
-        final settle = await _callExtensionRaw(
-          'ext.flutterpilot.waitForAnimation',
-          {
+        final settle = await SessionTrace.time(
+          'reloadSettle',
+          () => _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
             'timeoutMs':
                 (p['quickSettle'] == true && timeoutMs > 400 ? 400 : timeoutMs)
                     .toString(),
-          },
+          }),
         );
         final waited = waitFor != null && waitFor.isNotEmpty
-            ? await _callExtensionRaw('ext.flutterpilot.waitForWidget', {
-                'key': waitFor,
-                'timeoutMs': timeoutMs.toString(),
-              })
+            ? await SessionTrace.time(
+                'reloadWidget',
+                () => _callExtensionRaw('ext.flutterpilot.waitForWidget', {
+                  'key': waitFor,
+                  'timeoutMs': timeoutMs.toString(),
+                }),
+              )
             : null;
         // None of these reads depends on another.
-        final (errorRes, stackRes, unseen) = await (
-          _callExtensionRaw('ext.flutterpilot.getErrors', {}),
-          _callExtensionRaw('ext.flutterpilot.getNavigationStack', {}),
-          _editedButNotOnScreen(before, context),
-        ).wait;
+        final (errorRes, stackRes, unseen) = await SessionTrace.time(
+          'verify',
+          () => (
+            _callExtensionRaw('ext.flutterpilot.getErrors', {}),
+            _callExtensionRaw('ext.flutterpilot.getNavigationStack', {}),
+            SessionTrace.time(
+              'editedFiles',
+              () => _editedButNotOnScreen(before, context),
+            ),
+          ).wait,
+        );
+        if (!sameConnection()) return changed(uncertain);
         final errData = errorRes.data ?? const <String, dynamic>{};
         final split = errorsByReload(
           ((errData['errors'] as List?) ?? const [])
@@ -274,15 +329,20 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
       final details = err is RPCError
           ? '${err.message} ${err.details ?? ''}'
           : '$err';
+      final diagnostics = before != null && mayBeCompileError(details)
+          ? await SessionTrace.time(
+              'diagnostics',
+              () => _compileErrors(before!),
+            )
+          : null;
       return CallToolResult(
         content: [
           TextContent(
             text: reloadFailureText(
               service,
               details,
-              compileErrors: before != null && mayBeCompileError(details)
-                  ? await _compileErrors(before)
-                  : '',
+              compileErrors: diagnostics?.compiler ?? '',
+              syntaxErrors: diagnostics?.syntax ?? '',
             ),
           ),
         ],
@@ -319,44 +379,36 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   Future<({String root, Map<String, int> logs, DateTime since})?> _beforeReload(
     VmService vm,
     DeviceRuntimeContext context,
+    ReloadProbe ping,
   ) async {
     try {
-      for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
-        final isolate = await vm.getIsolate(ref.id!);
-        var uri = isolate.rootLib?.uri;
-        if (uri != null && uri.startsWith('package:')) {
-          uri = (await vm.lookupResolvedPackageUris(ref.id!, [
-            uri,
-          ])).uris?.first;
-        }
-        if (uri == null || !uri.startsWith('file:')) continue;
-        final root = projectRootOfFile(Uri.parse(uri).toFilePath());
-        if (root == null) continue;
-        final started = isolate.startTime;
-        return (
-          root: root,
-          logs: {
-            for (final log in runningLaunchLogs(
-              Directory(root),
-              device: _fleetManager.activeDeviceId,
-            ))
-              log.path: log.lengthSync(),
-          },
-          since:
-              context.lastReload ??
-              (started == null
-                  ? DateTime.now().subtract(const Duration(hours: 1))
-                  : DateTime.fromMillisecondsSinceEpoch(started)),
-        );
-      }
+      final source = await context.freshnessSource.resolve(
+        vm,
+        generation: context.connectionGeneration,
+        respondingIsolate: ping.sdk == null ? null : ping.isolateId,
+        discovered: ping.discovered,
+      );
+      if (source == null) return null;
+      return (
+        root: source.root,
+        logs: {
+          for (final log in reloadLogs(
+            Directory(source.root),
+            uri: context.uri,
+            device: _fleetManager.activeDeviceId,
+          ))
+            log.path: log.lengthSync(),
+        },
+        since: context.lastReload ?? source.isolateStarted,
+      );
     } catch (_) {}
     return null;
   }
 
   /// The compiler's errors for a reload that just failed: from the
-  /// `flutter run` output when launch_app started the app, else from
-  /// `dart analyze` on the Dart files edited since the last good reload.
-  Future<String> _compileErrors(
+  /// `flutter run` when available. Otherwise try a read-only parse
+  /// before the slower analyzer. Keep disk-only syntax findings distinct.
+  Future<({String compiler, String syntax})> _compileErrors(
     ({String root, Map<String, int> logs, DateTime since}) before,
   ) async {
     if (before.logs.isNotEmpty) {
@@ -389,65 +441,30 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
                   fromLog: true,
                 ),
               );
-              return errors;
+              return (compiler: errors, syntax: '');
             }
           } catch (_) {}
         }
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      }
-    }
-    // Only when the supervised log had nothing: analyze the edited files once.
-    return analyzerFallbackErrors(
-      root: before.root,
-      since: before.since,
-      runner: runProgram,
-    );
-  }
-
-  /// Whether the Flutter UI isolate answers a service extension within 5 s.
-  /// True when there is nothing to ask yet (an app still starting).
-  static Future<({bool ready, ErrorCursor? cursor})> _uiAnswers(
-    VmService vm,
-  ) async {
-    try {
-      for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
-        final rpcs = (await vm.getIsolate(ref.id!)).extensionRPCs ?? const [];
-        final sdk = rpcs.contains('ext.flutterpilot.ping');
-        if (!sdk && !rpcs.contains('ext.flutter.didSendFirstFrameEvent')) {
-          continue;
+        if (i < 5) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
         }
-        final pong = await vm
-            .callServiceExtension(
-              sdk
-                  ? 'ext.flutterpilot.ping'
-                  : 'ext.flutter.didSendFirstFrameEvent',
-              isolateId: ref.id,
-            )
-            .timeout(const Duration(seconds: 5));
-        return (
-          ready: true,
-          cursor: parseErrorCursor(pong.json?['errorCursor']),
-        );
-      }
-      return (ready: true, cursor: null);
-    } on TimeoutException {
-      return (ready: false, cursor: null);
-    } catch (_) {
-      return (ready: true, cursor: null);
-    }
-  }
-
-  static Future<bool> _hasSdkExtensions(VmService vm) async {
-    for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
-      final isolate = await vm.getIsolate(ref.id!);
-      if (isolate.extensionRPCs?.any(
-            (e) => e.startsWith('ext.flutterpilot.'),
-          ) ??
-          false) {
-        return true;
       }
     }
-    return false;
+    final syntax = await SessionTrace.time(
+      'syntax',
+      () => syntaxErrorsOnDisk(before.root, before.since, runProgram),
+    );
+    if (syntax.isNotEmpty) return (compiler: '', syntax: syntax);
+    // Only when the supervised log had nothing: analyze the edited files once.
+    final analyzed = await SessionTrace.time(
+      'analyzer',
+      () => analyzerFallbackErrors(
+        root: before.root,
+        since: before.since,
+        runner: runProgram,
+      ),
+    );
+    return (compiler: analyzed, syntax: '');
   }
 
   /// How long a restarted app gets to draw its first frame: a real app's
@@ -462,12 +479,17 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
   static Future<bool> _waitForRestartedApp(
     VmService vm, {
     required bool sdk,
+    String? previousIsolate,
   }) async {
     final deadline = DateTime.now().add(_restartWait);
     while (DateTime.now().isBefore(deadline)) {
       try {
         for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
-          final isolate = await vm.getIsolate(ref.id!);
+          if (ref.id == previousIsolate) continue;
+          final isolate = await SessionTrace.time(
+            'getIsolate',
+            () => vm.getIsolate(ref.id!),
+          );
           final rpcs = isolate.extensionRPCs ?? const <String>[];
           if (sdk && !rpcs.any((e) => e.startsWith('ext.flutterpilot.'))) {
             continue;

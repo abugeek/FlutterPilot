@@ -36,7 +36,7 @@ extension _WidgetExtensions on FlutterPilot {
     if (HitTestUtils.isElementHittable(element)) return null;
     return ServiceExtensionResponse.error(
       ServiceExtensionResponse.extensionError,
-      _coveredMessage(target),
+      _coveredMessage(target, element),
     );
   }
 
@@ -50,13 +50,8 @@ extension _WidgetExtensions on FlutterPilot {
     );
   }
 
-  static String _coveredMessage(String target) => SoftKeyboard.isVisible
-      ? '"$target" is on screen but not tappable: the on-screen keyboard '
-            'covers it (or it is clipped) and did not close. Submit or leave '
-            'the field first (press_key enter / press_key back).'
-      : '"$target" is on screen but not tappable: a dialog, menu or overlay '
-            'covers it, or it is clipped. Dismiss the overlay (press_key '
-            'escape / press_key back) or interact with what is on top.';
+  static String _coveredMessage(String target, Element element) =>
+      '"$target" is not tappable: ${HitTestUtils.missedHit(element)}.';
 
   static String _disabledMessage(String target) {
     // Usually the reason: the form it submits does not validate.
@@ -244,8 +239,14 @@ extension _WidgetExtensions on FlutterPilot {
     return 'textNotVisible';
   }
 
-  static String _observedKind(String kind) =>
-      FlutterPilot._progressShowing() ? 'loading' : kind;
+  static String _observedKind(String kind) => switch (kind) {
+    // An indeterminate indicator may animate for the life of a screen.
+    // Keep concrete target evidence even while one is visible.
+    'valueMismatch' ||
+    'countMismatch' ||
+    'enabledMismatch' => FlutterPilot._progressShowing() ? 'loading' : kind,
+    _ => kind,
+  };
 
   // Keep the extension error channel, including with older servers. A
   // requested envelope carries an enum separately from app-controlled text.
@@ -317,7 +318,8 @@ extension _WidgetExtensions on FlutterPilot {
     Duration appearWithin = Duration.zero,
   }) async {
     trace?.stage('lookup');
-    var element = PilotWidgetInspector.findElement(target);
+    Element? lookup() => PilotWidgetInspector.findElement(target, forTap: true);
+    var element = lookup();
     bool? cachedHittable =
         element != null && PilotWidgetInspector.lastMatchHittable ? true : null;
     bool isHittable(Element el) =>
@@ -340,6 +342,7 @@ extension _WidgetExtensions on FlutterPilot {
       return (status: 'stale', error: _staleRef);
     }
     var scrolled = false;
+    final scan = ScrollSimulator();
     // A partial text match on screen ("Item 3" in "Item 399") is used only
     // when no list holds an exact one.
     // The keyboard is not a fading barrier. For an exact match under it,
@@ -354,27 +357,57 @@ extension _WidgetExtensions on FlutterPilot {
         (!coveredByKeyboard() && !isHittable(element!));
     if (look()) {
       await FlutterPilot._waitForScreenSettled();
-      resetElement(PilotWidgetInspector.findElement(target));
+      resetElement(lookup());
+      if (element != null &&
+          !PilotWidgetInspector.lastMatchPartial &&
+          !isHittable(element!) &&
+          HitTestUtils.pointerBlock(element!) != null) {
+        return (status: 'covered', error: _coveredMessage(target, element!));
+      }
       if (element != null && !coveredByKeyboard() && !isHittable(element!)) {
         // A dismissing drawer/dialog barrier may still be fading out after
         // text positions stopped moving; wait briefly for it to clear.
         final deadline = DateTime.now().add(const Duration(milliseconds: 400));
         while (DateTime.now().isBefore(deadline) && !isHittable(element!)) {
-          await Future<void>.delayed(const Duration(milliseconds: 40));
-          resetElement(PilotWidgetInspector.findElement(target));
+          await InteractionManager.nextFrameOrPoll(
+            const Duration(milliseconds: 40),
+          );
+          resetElement(lookup());
           if (element == null) break;
         }
       }
-      if (look()) {
-        scrolled = await ScrollSimulator.scrollUntilVisible(target);
-        resetElement(PilotWidgetInspector.findElement(target));
+      // Refuse duplicate whole labels. For partial matches the exact row
+      // may still be off screen ("Row 3" when "Row 398" and "Row 399" show).
+      if (element == null &&
+          PilotWidgetInspector.lastAmbiguity != null &&
+          !PilotWidgetInspector.lastMatchPartial) {
+        return (status: 'ambiguous', error: PilotWidgetInspector.lastAmbiguity);
+      }
+      if (element == null || PilotWidgetInspector.lastMatchPartial) {
+        scrolled = await scan.search(target);
+        resetElement(lookup());
+        if (scan.blocked case final reason?) {
+          return (
+            status: 'covered',
+            error: '"$target" is not tappable: $reason. ${scan.report}',
+          );
+        }
+        if (!scan.allowPartial && PilotWidgetInspector.lastMatchPartial) {
+          return (
+            status: 'notFound',
+            error: 'Exact match for "$target" unconfirmed. ${scan.report}',
+          );
+        }
       }
     }
-    if (element == null) {
-      resetElement(await _awaitTarget(target, appearWithin));
+    if (element == null && scan.allowPartial) {
+      resetElement(await _awaitTarget(target, appearWithin, forTap: true));
     }
     if (element == null) {
-      return (status: 'notFound', error: _makeWidgetNotFoundMessage(target));
+      return (
+        status: 'notFound',
+        error: _makeWidgetNotFoundMessage(target, scan),
+      );
     }
 
     RenderObject? ro = element!.renderObject;
@@ -395,7 +428,7 @@ extension _WidgetExtensions on FlutterPilot {
         scrolled = true;
       } catch (_) {}
     }
-    _tapNote = null;
+    _tapNote = scan.report.isEmpty ? null : scan.report;
     // Under the on-screen keyboard: close it, as a user would, and look again.
     if ((ro is! RenderBox ||
             !ro.hasSize ||
@@ -405,7 +438,11 @@ extension _WidgetExtensions on FlutterPilot {
       _tapNote =
           'Closed the on-screen keyboard first: it covered "$target" '
           '(the field keeps focus).';
-      resetElement(PilotWidgetInspector.findElement(target) ?? element);
+      final next = lookup();
+      if (next == null && PilotWidgetInspector.lastAmbiguity != null) {
+        return (status: 'ambiguous', error: PilotWidgetInspector.lastAmbiguity);
+      }
+      resetElement(next ?? element);
       if (!isHittable(element!)) {
         try {
           await Scrollable.ensureVisible(
@@ -423,7 +460,7 @@ extension _WidgetExtensions on FlutterPilot {
       return (status: 'noLayout', error: 'No layout for target: $target');
     }
     if (!isHittable(element!)) {
-      return (status: 'covered', error: _coveredMessage(target));
+      return (status: 'covered', error: _coveredMessage(target, element!));
     }
     if (_isElementDisabled(element!)) {
       return (status: 'disabled', error: _disabledMessage(target));
@@ -449,8 +486,8 @@ extension _WidgetExtensions on FlutterPilot {
     Duration appearWithin = Duration.zero,
     bool collectAfter = true,
   }) async {
-    var element = PilotWidgetInspector.findElement(target);
-    element ??= await _awaitTarget(target, appearWithin);
+    var element = PilotWidgetInspector.findElement(target, forTap: true);
+    element ??= await _awaitTarget(target, appearWithin, forTap: true);
     if (element == null) {
       return (
         status: 'notFound',
@@ -467,7 +504,11 @@ extension _WidgetExtensions on FlutterPilot {
       );
     }
     if (!HitTestUtils.isElementHittable(element)) {
-      return (status: 'covered', error: _coveredMessage(target), after: null);
+      return (
+        status: 'covered',
+        error: _coveredMessage(target, element),
+        after: null,
+      );
     }
     if (_isElementDisabled(element)) {
       return (status: 'disabled', error: _disabledMessage(target), after: null);
@@ -606,6 +647,7 @@ extension _WidgetExtensions on FlutterPilot {
     String text, {
     Duration appearWithin = Duration.zero,
     bool verifiedEdit = false,
+    void Function(bool)? onRecordable,
     _ActionTrace? trace,
   }) async {
     trace?.stage('lookup');
@@ -623,18 +665,33 @@ extension _WidgetExtensions on FlutterPilot {
         }
       }
     } else {
-      var element = PilotWidgetInspector.findElement(target);
+      final scan = ScrollSimulator();
+      var element = PilotWidgetInspector.findElement(target, forTap: true);
       if (element == null) {
         await FlutterPilot._waitForScreenSettled();
-        element = PilotWidgetInspector.findElement(target);
+        element = PilotWidgetInspector.findElement(target, forTap: true);
+      }
+      if (element == null &&
+          PilotWidgetInspector.lastAmbiguity != null &&
+          !PilotWidgetInspector.lastMatchPartial) {
+        return (status: 'ambiguous', error: PilotWidgetInspector.lastAmbiguity);
       }
       if (element == null || PilotWidgetInspector.lastMatchPartial) {
-        await ScrollSimulator.scrollUntilVisible(target);
-        element = PilotWidgetInspector.findElement(target);
+        await scan.search(target);
+        element = PilotWidgetInspector.findElement(
+          target,
+          partial: scan.allowPartial,
+          forTap: true,
+        );
       }
-      element ??= await _awaitTarget(target, appearWithin);
+      if (scan.allowPartial) {
+        element ??= await _awaitTarget(target, appearWithin, forTap: true);
+      }
       if (element == null) {
-        return (status: 'notFound', error: _makeWidgetNotFoundMessage(target));
+        return (
+          status: 'notFound',
+          error: _makeWidgetNotFoundMessage(target, scan),
+        );
       }
       final fields = PilotWidgetInspector.fieldsUnder(element);
       // The target resolved to something that holds several fields (a form,
@@ -661,7 +718,18 @@ extension _WidgetExtensions on FlutterPilot {
             '${_fieldsOnScreenHint()}',
       );
     }
-    _lastFieldObscured = state.widget.obscureText;
+    // TextField also sets EditableText.readOnly when disabled. Writing
+    // the controller directly bypasses both protections.
+    if (state.widget.readOnly) {
+      return (
+        status: 'readOnly',
+        error: '"${target ?? 'Focused field'}" is disabled or read-only.',
+      );
+    }
+    var sensitive =
+        TestRecorder.privateField(state, target) ||
+        Redaction.text(text) != text;
+    _lastFieldObscured = sensitive;
     // A focused field in an exact edit + check batch doesn't need to
     // acquire focus again. Never trim the two frames *after* the edit:
     // dependent fields can be rebuilt by the first frame's callbacks.
@@ -685,8 +753,15 @@ extension _WidgetExtensions on FlutterPilot {
       if (!state.mounted) {
         return (status: 'notFound', error: 'Field was removed while focusing.');
       }
+      if (state.widget.readOnly) {
+        return (
+          status: 'readOnly',
+          error: 'Field became read-only while focusing.',
+        );
+      }
     }
     trace?.stage('dispatch');
+    sensitive |= TestRecorder.privateField(state, target);
     final typed = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
@@ -696,9 +771,8 @@ extension _WidgetExtensions on FlutterPilot {
     } catch (_) {
       state.updateEditingValue(typed);
     }
-    if (state.widget.controller.text != text) {
-      state.widget.controller.value = typed;
-    }
+    // Writing the controller directly would bypass input formatters and
+    // overwrite changes made by the app's onChanged handler.
     WidgetsBinding.instance.scheduleFrame();
     trace?.stage('settle');
     await InteractionManager.pumpAndSettleAdaptive();
@@ -707,69 +781,37 @@ extension _WidgetExtensions on FlutterPilot {
     // after typing (a following press_key backspace deletes one character).
     if (state.mounted) {
       if (state.textEditingValue.text != text) {
-        state.updateEditingValue(typed);
-      } else if (state.textEditingValue.selection != typed.selection) {
+        return (
+          status: 'valueChanged',
+          error:
+              'Field did not keep the requested text. Check input formatters or validation.',
+        );
+      }
+      if (state.textEditingValue.selection != typed.selection) {
         state.updateEditingValue(
           state.textEditingValue.copyWith(selection: typed.selection),
         );
       }
     }
+    sensitive |= TestRecorder.privateField(state, target);
+    _lastFieldObscured = sensitive;
+    onRecordable?.call(!sensitive);
     if (TestRecorder.active && state.mounted) {
       TestRecorder.add(
         'enterText',
         element: state.context as Element,
         field: true,
-        data: TestRecorder.typed(text, obscured: _lastFieldObscured),
+        data: TestRecorder.typed(text, obscured: sensitive),
       );
     }
     return (status: 'ok', error: null);
-  }
-
-  /// Clears the text field [target] resolves to.
-  static Future<bool> _clearTarget(String target) async {
-    final element = PilotWidgetInspector.findElement(target);
-    if (element == null) return false;
-    bool found = false;
-    void clearText(Element e) {
-      if (found) return;
-      if (e is StatefulElement && e.state is EditableTextState) {
-        try {
-          final state = e.state;
-          if (state is EditableTextState) {
-            state.updateEditingValue(TextEditingValue.empty);
-            found = true;
-          }
-        } catch (_) {
-          try {
-            (e.state as dynamic).controller.clear();
-            found = true;
-          } catch (_) {}
-        }
-        if (found && TestRecorder.active) {
-          TestRecorder.add(
-            'enterText',
-            element: e,
-            field: true,
-            data: {'key': target, 'text': '', 'what': 'clear'},
-          );
-        }
-        return;
-      }
-      e.visitOnstageChildren(clearText);
-    }
-
-    clearText(element);
-    if (found) {
-      await InteractionManager.pumpAndSettleAdaptive();
-    }
-    return found;
   }
 
   /// Toggles the Checkbox, Switch or Radio under [target] (or sets it to
   /// [value] when provided, reporting [alreadySet] when no tap was needed).
   static Future<({String status, String? error, bool alreadySet, bool? value})>
   _toggleTarget(String target, {bool? value, VoidCallback? beforeTap}) async {
-    final element = PilotWidgetInspector.findElement(target);
+    final element = PilotWidgetInspector.findElement(target, forTap: true);
     if (element == null) {
       return (
         status: 'notFound',
@@ -792,6 +834,14 @@ extension _WidgetExtensions on FlutterPilot {
     if (value != null && PilotWidgetInspector.controlValue(toggle) == value) {
       return (status: 'ok', error: null, alreadySet: true, value: value);
     }
+    if (_isElementDisabled(toggle)) {
+      return (
+        status: 'disabled',
+        error: _disabledMessage(target),
+        alreadySet: false,
+        value: null,
+      );
+    }
     final box = toggle.renderObject;
     if (box is! RenderBox || !box.hasSize) {
       return (
@@ -804,7 +854,7 @@ extension _WidgetExtensions on FlutterPilot {
     if (!HitTestUtils.isElementHittable(toggle)) {
       return (
         status: 'covered',
-        error: _coveredMessage(target),
+        error: _coveredMessage(target, toggle),
         alreadySet: false,
         value: null,
       );
@@ -813,6 +863,17 @@ extension _WidgetExtensions on FlutterPilot {
     beforeTap?.call();
     TestRecorder.add('tap', element: toggle, data: {'target': target});
     await InteractionManager.tapAt(center, label: target);
+    if (value != null && toggle.mounted) {
+      final actual = PilotWidgetInspector.controlValue(toggle);
+      if (actual is bool && actual != value) {
+        return (
+          status: 'valueChanged',
+          error: '"$target" is still $actual after tapping. Expected $value.',
+          alreadySet: false,
+          value: actual,
+        );
+      }
+    }
     return (status: 'ok', error: null, alreadySet: false, value: value);
   }
 
@@ -825,9 +886,10 @@ extension _WidgetExtensions on FlutterPilot {
     String target,
     Duration within, {
     String? visibility,
+    bool forTap = false,
   }) async {
     Element? lookup() => visibility == null
-        ? PilotWidgetInspector.findElement(target)
+        ? PilotWidgetInspector.findElement(target, forTap: forTap)
         : _findTarget(target, visibility);
     if (visibility != null) {
       final ready = lookup();
@@ -880,10 +942,20 @@ extension _WidgetExtensions on FlutterPilot {
         '${names.map((n) => ' • "$n"').join('\n')}$_offScreenHint';
   }
 
-  static String _makeWidgetNotFoundMessage(String target) {
+  static String _makeWidgetNotFoundMessage(
+    String target, [
+    ScrollSimulator? scan,
+  ]) {
     final ambiguity = PilotWidgetInspector.lastAmbiguity;
     if (ambiguity != null && ambiguity.contains('"${target.trim()}"')) {
       return ambiguity;
+    }
+    if (scan?.blocked case final reason?) {
+      return '"$target" is not tappable: $reason. ${scan!.report}'.trim();
+    }
+    final report = scan?.report ?? '';
+    if (report.isNotEmpty) {
+      return 'Widget not found matching: "$target". $report';
     }
     final suggestions = PilotWidgetInspector.getAvailableActionableTargets();
     String didYouMean = '';
@@ -1002,16 +1074,22 @@ extension _WidgetExtensions on FlutterPilot {
       }
       if (quiet()) {
         quietMs = watch.elapsedMilliseconds;
+        // A timer can throw without changing the route or scheduling a frame.
+        FlutterPilot._collectNewErrors(post);
       } else {
         // It did something after all: read the screen it led to.
-        final errors = post['newErrorCount'] as int? ?? 0;
+        final previous = post;
         trace?.stage('settle');
         post = await FlutterPilot.getPostActionState(
           previousRoute: routeBefore,
           settleTimeout: settleTimeout,
           quickSettle: quickSettle,
         );
-        post['newErrorCount'] = errors + (post['newErrorCount'] as int? ?? 0);
+        post['newErrorCount'] =
+            (previous['newErrorCount'] as int) + (post['newErrorCount'] as int);
+        if (previous.containsKey('lastError')) {
+          post['lastError'] ??= previous['lastError'];
+        }
         trace?.stage('diff');
         diff = PilotWidgetInspector.diffWidgetTrees(
           treeBefore,
@@ -1339,18 +1417,23 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
 
-      var element = PilotWidgetInspector.findElement(target);
+      var element = PilotWidgetInspector.findElement(target, forTap: true);
+      final scan = ScrollSimulator();
       if (element == null ||
           !HitTestUtils.isElementHittable(element) ||
           PilotWidgetInspector.lastMatchPartial) {
-        await ScrollSimulator.scrollUntilVisible(target);
-        element = PilotWidgetInspector.findElement(target);
+        await scan.search(target);
+        element = PilotWidgetInspector.findElement(
+          target,
+          partial: scan.allowPartial,
+          forTap: true,
+        );
       }
 
       if (element == null) {
         return ServiceExtensionResponse.error(
           ServiceExtensionResponse.extensionError,
-          _makeWidgetNotFoundMessage(target),
+          _makeWidgetNotFoundMessage(target, scan),
         );
       }
       final ro = element.renderObject;
@@ -1483,6 +1566,11 @@ extension _WidgetExtensions on FlutterPilot {
       // Enter often submits: say what that changed, like a tap does.
       final treeBefore = PilotWidgetInspector.captureWidgetTree();
       try {
+        final editable = KeyboardSimulator.focusedEditable();
+        final hideKey =
+            key.runes.length == 1 &&
+            editable != null &&
+            TestRecorder.privateField(editable, null);
         final field = await _keyboardSimulator.pressKey(
           key,
           modifiers: modifiers,
@@ -1491,7 +1579,7 @@ extension _WidgetExtensions on FlutterPilot {
         TestRecorder.add(
           'pressKey',
           data: {
-            'key': key,
+            if (!hideKey) 'key': key,
             'modifiers': modifiers.toList(),
             'inField': field != null,
           },
@@ -1623,22 +1711,33 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
       // No exact match in any list: a partial one already on screen will do.
-      final success =
-          await ScrollSimulator.scrollUntilVisible(target, pages: true) ||
-          switch (PilotWidgetInspector.findElement(target)) {
-            final e? => HitTestUtils.isElementHittable(e),
-            null => false,
-          };
-      if (!success) {
+      final scan = ScrollSimulator();
+      await scan.search(target, pages: true);
+      if (scan.blocked case final reason?) {
         return ServiceExtensionResponse.error(
           ServiceExtensionResponse.extensionError,
-          _makeWidgetNotFoundMessage(target),
+          '"$target" is not tappable: $reason. ${scan.report}',
         );
       }
-      final shown = PilotWidgetInspector.findElement(target);
-      if (shown != null) TestRecorder.addScroll(shown);
+      final shown = PilotWidgetInspector.findElement(
+        target,
+        partial: scan.allowPartial,
+      );
+      if (shown == null || !HitTestUtils.isElementHittable(shown)) {
+        return ServiceExtensionResponse.error(
+          ServiceExtensionResponse.extensionError,
+          shown != null
+              ? _coveredMessage(target, shown)
+              : _makeWidgetNotFoundMessage(target, scan),
+        );
+      }
+      TestRecorder.addScroll(shown);
       return ServiceExtensionResponse.result(
-        json.encode({'status': 'success', 'target': target}),
+        json.encode({
+          'status': 'success',
+          'target': target,
+          if (scan.report.isNotEmpty) 'scroll': scan.report,
+        }),
       );
     });
 
@@ -1832,48 +1931,12 @@ extension _WidgetExtensions on FlutterPilot {
           'Missing required parameter: key or target',
         );
       }
-      final element = PilotWidgetInspector.findElement(target);
-      if (element == null) {
-        return ServiceExtensionResponse.error(
-          ServiceExtensionResponse.extensionError,
-          _makeWidgetNotFoundMessage(target),
-        );
-      }
-      bool found = false;
-      void clearText(Element e) {
-        if (found) return;
-        if (e is StatefulElement && e.state is EditableTextState) {
-          try {
-            final state = e.state;
-            if (state is EditableTextState) {
-              state.updateEditingValue(TextEditingValue.empty);
-              found = true;
-            }
-          } catch (_) {
-            try {
-              (e.state as dynamic).controller.clear();
-              found = true;
-            } catch (_) {}
-          }
-          if (found) {
-            TestRecorder.add(
-              'enterText',
-              element: e,
-              field: true,
-              data: {'text': ''},
-            );
-          }
-          return;
-        }
-        e.visitOnstageChildren(clearText);
-      }
-
-      clearText(element);
-      return found
+      final result = await _enterTextInto(target, '');
+      return result.status == 'ok'
           ? ServiceExtensionResponse.result(json.encode({'status': 'success'}))
           : ServiceExtensionResponse.error(
               ServiceExtensionResponse.extensionError,
-              'No text field found under target: $target',
+              result.error!,
             );
     });
 
@@ -2099,16 +2162,17 @@ extension _WidgetExtensions on FlutterPilot {
       final y = double.tryParse(parameters['y'] ?? '');
       final Element? element;
       if (target != null && target.trim().isNotEmpty) {
+        final scan = ScrollSimulator();
         var found = PilotWidgetInspector.findElement(target);
         if (found == null && parameters['autoScroll'] != 'false') {
-          await ScrollSimulator.scrollUntilVisible(target);
+          await scan.search(target);
           found = PilotWidgetInspector.findElement(target);
         }
         element = found;
         if (element == null) {
           return ServiceExtensionResponse.error(
             ServiceExtensionResponse.extensionError,
-            _makeWidgetNotFoundMessage(target),
+            _makeWidgetNotFoundMessage(target, scan),
           );
         }
       } else if (x != null && y != null) {
@@ -2555,107 +2619,29 @@ extension _WidgetExtensions on FlutterPilot {
         // Fields that did not resolve or could not take their value. The server
         // turns the first into fill_form's structured `failedField`.
         final failedFields = <String>[];
+        String? failure;
         for (final entry in fields.entries) {
           final target = entry.key;
-          final val = entry.value;
-          var filled = false;
-          final element = PilotWidgetInspector.findElement(target);
-          if (element != null) {
-            if (element.renderObject is! RenderBox ||
-                !(element.renderObject as RenderBox).hasSize) {
-              try {
-                await Scrollable.ensureVisible(
-                  element,
-                  duration: const Duration(milliseconds: 100),
-                  alignment: 0.5,
-                );
-                await InteractionManager.pumpAndSettleAdaptive();
-              } catch (_) {}
-            }
-
-            if (val is bool) {
-              final ro = element.renderObject;
-              if (ro is RenderBox && ro.hasSize) {
-                final pos = ro.localToGlobal(ro.size.center(Offset.zero));
-                await InteractionManager.tapAt(pos, label: target);
-                filledCount++;
-                filled = true;
-              }
-            } else {
-              final text = val.toString();
-              bool entered = false;
-              void findText(Element e) {
-                if (entered) return;
-                if (e is StatefulElement && e.state is EditableTextState) {
-                  try {
-                    final state = e.state as EditableTextState;
-                    _lastFieldObscured = state.widget.obscureText;
-                    state.updateEditingValue(
-                      TextEditingValue(
-                        text: text,
-                        selection: TextSelection.collapsed(offset: text.length),
-                      ),
-                    );
-                    entered = true;
-                  } catch (_) {
-                    try {
-                      (e.state as dynamic).controller.text = text;
-                      entered = true;
-                    } catch (_) {}
-                  }
-                  if (entered) {
-                    TestRecorder.add(
-                      'enterText',
-                      element: e,
-                      field: true,
-                      data: TestRecorder.typed(
-                        text,
-                        obscured: _lastFieldObscured,
-                      ),
-                    );
-                  }
-                  return;
-                }
-                e.visitOnstageChildren(findText);
-              }
-
-              findText(element);
-              if (entered) {
-                filledCount++;
-                filled = true;
-              }
-            }
+          final value = entry.value;
+          // Use the same controls and guards as the individual actions.
+          // Tapping the centre of a row can invert an already correct value
+          // or activate the row instead of its checkbox.
+          final error = value is bool
+              ? (await _toggleTarget(target, value: value)).error
+              : (await _enterTextInto(target, value.toString())).error;
+          if (error == null) {
+            filledCount++;
+          } else {
+            failedFields.add(target);
+            failure ??= error;
           }
-          if (!filled) failedFields.add(target);
         }
 
         bool submitted = false;
-        if (submitWith != null && submitWith.isNotEmpty) {
-          final submitElem = PilotWidgetInspector.findElement(submitWith);
-          if (submitElem != null) {
-            RenderObject? ro = submitElem.renderObject;
-            if (ro is! RenderBox || !ro.hasSize || !ro.attached) {
-              try {
-                await Scrollable.ensureVisible(
-                  submitElem,
-                  duration: const Duration(milliseconds: 100),
-                  alignment: 0.5,
-                );
-                await InteractionManager.pumpAndSettleAdaptive();
-                ro = submitElem.renderObject;
-              } catch (_) {}
-            }
-            if (ro is RenderBox && ro.hasSize && ro.attached) {
-              final pos = ro.localToGlobal(ro.size.center(Offset.zero));
-              TestRecorder.add(
-                'tap',
-                element: submitElem,
-                data: {'target': submitWith},
-              );
-              await InteractionManager.tapAt(pos, label: submitWith);
-              submitted = true;
-            }
-          }
+        if (failure == null && submitWith != null && submitWith.isNotEmpty) {
+          final tap = await _tapTarget(submitWith);
+          submitted = tap.status == 'ok';
+          failure = tap.error;
         }
 
         final after = await _afterAction(
@@ -2671,6 +2657,7 @@ extension _WidgetExtensions on FlutterPilot {
             'totalFields': fields.length,
             'submitted': submitted,
             'failedFields': failedFields,
+            'failure': ?failure,
             if (validationErrors.isNotEmpty)
               'validationErrors': validationErrors,
             ...after,
@@ -2692,39 +2679,10 @@ extension _WidgetExtensions on FlutterPilot {
       final condition = parameters['condition'];
       Future<Map<String, dynamic>> measure() async {
         final designQuality = parameters['designQuality'] == 'true';
-        final wantPreview =
-            condition != null && parameters['conditionPreview'] == 'true';
-        // When the preview's target pixelRatio matches AccessibilityAuditor's
-        // 1.0 capture (e.g. 2x Retina/mobile displays at scale: 0.5), encode
-        // PNG directly from the same ui.Image to avoid a second GPU raster.
-        final baseDpr =
-            (primaryView ??
-                    WidgetsBinding
-                        .instance
-                        .platformDispatcher
-                        .views
-                        .firstOrNull)
-                ?.devicePixelRatio ??
-            1.0;
-        final canReusePreview =
-            wantPreview && ((baseDpr * 0.5) - 1.0).abs() < 0.01;
-        String? reusedPreviewBase64;
-        // The contrast pass waits for resize animations. Read geometry and
-        // component styles afterwards so moving controls aren't sampled early.
-        final a11y = await AccessibilityAuditor.audit(
-          onCapturedImage: canReusePreview
-              ? (image) async {
-                  final png = await image.toByteData(
-                    format: ui.ImageByteFormat.png,
-                  );
-                  if (png != null) {
-                    reusedPreviewBase64 = base64Encode(
-                      png.buffer.asUint8List(),
-                    );
-                  }
-                }
-              : null,
-        );
+        // Sample and locate the anchor in this layout before yielding
+        // back to the app for the next capture or the settings restore.
+        final wantPreview = parameters['conditionPreview'] == 'true';
+        final a11y = await AccessibilityAuditor.audit(preview: wantPreview);
         final auditReport = UiHealthAuditor.audit(
           designQuality: designQuality,
           conventions: parameters['conventions'] == 'true',
@@ -2745,31 +2703,20 @@ extension _WidgetExtensions on FlutterPilot {
         // Check the screen identity inside the same temporary layout as
         // the geometry. A responsive breakpoint may replace a whole pane.
         final anchor = parameters['anchor'];
-        Element? locate() =>
-            _findTarget(anchor!, 'visible', exact: true, unique: true);
         if (anchor != null) {
-          final target = locate();
+          final target = _findTarget(
+            anchor,
+            'visible',
+            exact: true,
+            unique: true,
+          );
           auditReport['anchorVisible'] = target != null;
           if (target != null && condition != null && designQuality) {
             final grid = gridCapacity(target);
             if (grid != null) auditReport['grid'] = grid;
           }
         }
-        if (wantPreview) {
-          if (reusedPreviewBase64 != null) {
-            auditReport['conditionPreview'] = reusedPreviewBase64;
-          } else {
-            final shot = await FlutterPilot._captureScreenshotData(scale: 0.5);
-            if (shot != null) {
-              auditReport['conditionPreview'] = base64Encode(shot.bytes);
-            }
-          }
-          if (auditReport['conditionPreview'] != null &&
-              anchor != null &&
-              locate() == null) {
-            auditReport['anchorVisible'] = false;
-          }
-        }
+        await Future<void>.delayed(Duration.zero);
         return auditReport;
       }
 
@@ -2793,7 +2740,14 @@ extension _WidgetExtensions on FlutterPilot {
       method,
       parameters,
     ) async {
-      final result = AppCrawler.inspectScreenForCrawl();
+      final result = switch (parameters) {
+        {'size': final String size} when ExploreScreen.enabled =>
+          await ExploreScreen.resize(size),
+        {'explore': 'true'} when ExploreScreen.enabled => ExploreScreen.inspect(
+          loading: FlutterPilot._progressShowing(),
+        ),
+        _ => AppCrawler.inspectScreenForCrawl(),
+      };
       return ServiceExtensionResponse.result(json.encode(result));
     });
 
@@ -2824,6 +2778,7 @@ extension _WidgetExtensions on FlutterPilot {
         final exactEdit = InteractionManager.exactEditPairs(decoded);
         final treeBefore = PilotWidgetInspector.captureWidgetTree();
         int executedCount = 0;
+        var approvedEdits = 0, edits = 0;
         final steps = <Map<String, dynamic>>[];
         String? failure, failureKind;
         for (var i = 0; i < decoded.length; i++) {
@@ -2861,24 +2816,28 @@ extension _WidgetExtensions on FlutterPilot {
                 appearWithin: i == 0 ? Duration.zero : _chainStepAppearWithin,
               );
             case 'enter_text' || 'enterText' || 'type':
+              edits++;
               r = await _enterTextInto(
                 target,
                 item['text']?.toString() ?? '',
                 trace: trace,
+                onRecordable: (safe) {
+                  if (safe) approvedEdits++;
+                },
                 verifiedEdit:
                     exactEdit && NavigationTracker.currentRoute == routeBefore,
                 appearWithin: i == 0 ? Duration.zero : _chainStepAppearWithin,
               );
             case 'scroll_into_view' || 'scrollIntoView' when target != null:
-              final ok = await ScrollSimulator.scrollUntilVisible(
-                target,
-                pages: true,
-              );
+              final scan = ScrollSimulator();
+              final ok = await scan.search(target, pages: true);
               r = ok
                   ? (status: 'ok', error: null)
                   : (
                       status: 'notFound',
-                      error: 'Could not scroll "$target" into view.',
+                      error:
+                          'Could not scroll "$target" into view. ${scan.blocked ?? ""} ${scan.report}'
+                              .trim(),
                     );
             case 'assert_widget' || 'assertWidget' when target != null:
               trace?.stage('lookup');
@@ -2933,13 +2892,7 @@ extension _WidgetExtensions on FlutterPilot {
                       error: 'Widget "$target" did not appear within ${ms}ms.',
                     );
             case 'clear_text' || 'clearTextField' when target != null:
-              final ok = await _clearTarget(target);
-              r = ok
-                  ? (status: 'ok', error: null)
-                  : (
-                      status: 'notFound',
-                      error: 'Text field "$target" could not be cleared.',
-                    );
+              r = await _enterTextInto(target, '');
             case 'press_key' || 'pressKey' when target != null:
               try {
                 await _keyboardSimulator.pressKey(target);
@@ -2975,7 +2928,9 @@ extension _WidgetExtensions on FlutterPilot {
               final deadline = DateTime.now().add(Duration(milliseconds: ms));
               var reached = NavigationTracker.currentRoute == target;
               while (!reached && DateTime.now().isBefore(deadline)) {
-                await Future<void>.delayed(const Duration(milliseconds: 50));
+                await InteractionManager.nextFrameOrPoll(
+                  const Duration(milliseconds: 50),
+                );
                 reached = NavigationTracker.currentRoute == target;
               }
               r = reached
@@ -3029,6 +2984,13 @@ extension _WidgetExtensions on FlutterPilot {
                     '"clear_text".',
               );
           }
+          // Flows always start in a fresh isolate. Stop at the first
+          // observed error instead of waiting on a screen it may prevent.
+          if (r.status == 'ok' &&
+              parameters['failOnError'] == 'true' &&
+              ErrorInspector.capturedCount != 0) {
+            r = (status: 'appError', error: 'App error detected by this step.');
+          }
           if (r.status == 'ok') {
             executedCount++;
           } else {
@@ -3065,29 +3027,31 @@ extension _WidgetExtensions on FlutterPilot {
                 'assertWidget',
               }.contains(step['action']),
             );
-        // An assertion cannot dispatch a delayed navigation. Preserve the
-        // settle, diff and error feedback, but skip the extra quiet window
-        // when the executed prefix contained only reads. Skipped taps do
-        // not count. A preceding action still needs the ordinary watch.
-        final readOnlyFailure =
-            failure != null &&
-            steps
-                .take(executedCount + 1)
-                .every(
-                  (s) => const {
-                    'assert_widget',
-                    'assertWidget',
-                  }.contains(s['action']),
-                );
+        // Reads cannot dispatch a delayed navigation. Still settle, diff
+        // and check errors. Count only executed steps, including a failure:
+        // a skipped tap does not need a watch, a preceding one does.
+        final readOnly = steps.every(
+          (step) =>
+              step['status'] == 'skipped' ||
+              const {
+                'assert_widget',
+                'assertWidget',
+                'wait_for',
+                'waitFor',
+                'wait_for_route',
+                'waitForRoute',
+              }.contains(step['action']),
+        );
         final after = await _afterAction(
           routeBefore: routeBefore,
           treeBefore: treeBefore,
-          watchQuiet: !verifiedEdit && !readOnlyFailure,
+          watchQuiet: !verifiedEdit && !readOnly,
           trace: trace,
         );
         return ServiceExtensionResponse.result(
           json.encode({
             'status': 'success',
+            if (edits > 0) 'recordableText': edits == approvedEdits,
             'executedCount': executedCount,
             'totalActions': decoded.length,
             'steps': steps,

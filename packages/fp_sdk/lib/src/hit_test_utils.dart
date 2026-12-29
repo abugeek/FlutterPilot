@@ -153,6 +153,40 @@ class HitTestUtils {
     return (full: full, visible: visible);
   }
 
+  /// Evidence for a failed hit test. A route below a dialog is often
+  /// wrapped in a framework IgnorePointer during the transition.
+  static String? pointerBlock(Element element) {
+    var covered = false;
+    element.visitAncestorElements((e) {
+      covered = isRouteBelowTop(e.widget);
+      return !covered;
+    });
+    if (covered) return 'blocked by another route (dialog, menu or page)';
+    for (var node = element.renderObject; node != null; node = node.parent) {
+      if (node is RenderIgnorePointer && node.ignoring) {
+        return 'ignored by IgnorePointer';
+      }
+      if (node is RenderAbsorbPointer && node.absorbing) {
+        return 'blocked by AbsorbPointer';
+      }
+      if (_hidden(node)) return 'hidden by an ancestor';
+    }
+    return null;
+  }
+
+  static String missedHit(Element element) {
+    final block = pointerBlock(element);
+    if (block != null) return block;
+    if (behindKeyboard(element, actionable: true)) {
+      return 'the on-screen keyboard covers it';
+    }
+    final bounds = _paintBounds(element, true, ignoreKeyboard: true);
+    if (bounds != null && !bounds.visible.contains(bounds.full.center)) {
+      return 'its center is clipped or outside the viewport';
+    }
+    return 'the center is blocked or does not receive pointer events';
+  }
+
   /// Checks if the [element] can receive pointer events.
   ///
   /// Performs a hit test at the center of the element and checks whether its

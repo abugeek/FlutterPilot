@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fp_sdk/src/accessibility_auditor.dart';
@@ -302,6 +304,61 @@ void main() {
     final low = (result['lowContrast'] as List).cast<String>();
     expect(low, hasLength(1));
     expect(low.single, startsWith('"Faint in the dialog"'));
+  });
+
+  testWidgets('contrast and preview share one bounded image and dispose it', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    final created = <ui.Image>[];
+    final disposed = <ui.Image>[];
+    final create = ui.Image.onCreate;
+    final dispose = ui.Image.onDispose;
+    addTearDown(() {
+      ui.Image.onCreate = create;
+      ui.Image.onDispose = dispose;
+    });
+    ui.Image.onCreate = created.add;
+    ui.Image.onDispose = disposed.add;
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(AccessibilityAuditor.audit);
+    expect(created, isEmpty);
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          backgroundColor: Colors.white,
+          body: Center(
+            child: Text('Faint', style: TextStyle(color: Color(0xffaaaaaa))),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final result = (await tester.runAsync(
+      () => AccessibilityAuditor.audit(preview: true),
+    ))!;
+    AccessibilityAuditor.debugReleaseSemantics();
+    expect(result['lowContrast'], isNotEmpty);
+    expect(result['conditionPreview'], containsPair('scale', 0.5));
+    expect(created, hasLength(1));
+    expect(disposed, created);
+    expect(created.single.debugDisposed, isTrue);
+  });
+
+  test('large and narrow surfaces stay within the capture budget', () {
+    for (final size in [const Size(3840, 2160), const Size(100, 50000)]) {
+      final ratio = AccessibilityAuditor.captureRatio(size);
+      final pixels = size * ratio;
+      expect(pixels.longestSide, lessThanOrEqualTo(4096));
+      expect(
+        pixels.width.ceil() * pixels.height.ceil(),
+        lessThanOrEqualTo(2097152),
+      );
+    }
   });
 
   test('WCAG contrast ratio', () {
