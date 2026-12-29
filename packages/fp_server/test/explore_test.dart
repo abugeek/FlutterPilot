@@ -68,6 +68,8 @@ void main() {
       expect(result.exitCode, 2, reason: result.stderr.toString());
       expect(result.stderr, contains('Exploration incomplete'));
     },
+    // Compiles the server from source.
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test('a slow first confirmation leaves the other worker available', () async {

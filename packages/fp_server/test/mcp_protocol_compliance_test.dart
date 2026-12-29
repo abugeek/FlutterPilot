@@ -1,7 +1,7 @@
 /// Task 19 · headless MCP protocol compliance, over real stdio.
 ///
-/// Every test starts `fp_server` the way an MCP client does — `dart
-/// run bin/fp_server.dart` with JSON-RPC on stdin/stdout — performs
+/// Every test starts `fp_server` the way an MCP client does — its own
+/// process with JSON-RPC on stdin/stdout — performs
 /// the `initialize` / `notifications/initialized` handshake itself, and then
 /// drives one matrix of the protocol. Nothing here needs a running Flutter
 /// app: discovery finds none, and every assertion is about framing, declared
@@ -28,6 +28,11 @@ import 'support/stdout_hygiene.dart';
 
 void main() {
   late _Inspector inspector;
+
+  // Every test starts its own server. Compile it once: from source each start
+  // took 10 s of CPU, and a busy machine missed the deadlines.
+  setUpAll(_Inspector.compile);
+  tearDownAll(() => _Inspector.dir.deleteSync(recursive: true));
 
   setUp(() async {
     inspector = await _Inspector.start();
@@ -525,7 +530,9 @@ class _Inspector {
   /// dynamic list would hide until a device is attached).
   /// `FLUTTERPILOT_TEST_RESOURCES` registers the trigger Matrix 5 uses to raise
   /// a resource update on demand (no app can reload, navigate or crash here).
-  static Future<_Inspector> start() async {
+  static final dir = Directory.systemTemp.createTempSync('fp_protocol_');
+
+  static Future<void> compile() async {
     final entrypoint = File('bin/fp_server.dart');
     if (!entrypoint.existsSync()) {
       fail(
@@ -533,9 +540,20 @@ class _Inspector {
         'run "dart test" from packages/fp_server.',
       );
     }
+    final result = await Process.run(Platform.resolvedExecutable, [
+      'compile',
+      'kernel',
+      entrypoint.path,
+      '-o',
+      '${dir.path}/server.dill',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stderr}');
+  }
+
+  static Future<_Inspector> start() async {
     final process = await Process.start(
       Platform.resolvedExecutable,
-      ['run', 'bin/fp_server.dart', '--log-level', 'severe', '--no-call-log'],
+      ['${dir.path}/server.dill', '--log-level', 'severe', '--no-call-log'],
       workingDirectory: Directory.current.path,
       environment: const {
         'FLUTTERPILOT_LIST_ALL_TOOLS': '1',
