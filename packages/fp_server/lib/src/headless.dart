@@ -11,6 +11,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:vm_service/vm_service.dart';
 
+import 'guard_inputs.dart';
 import 'start_command.dart';
 
 const headless = 'headless';
@@ -271,6 +272,7 @@ class HeadlessBuild {
     IOSink log, {
     required Directory snapshot,
     bool flow = true,
+    FlowCache? cache,
   }) async {
     _watchSignals();
     // One build at a time: every run writes the same bundle. The kernel is
@@ -287,7 +289,7 @@ class HeadlessBuild {
           throw const FormatException('Update fp_sdk before running flows.');
         }
       }
-      final build = await startChild([
+      final command = [
         tool,
         'assemble',
         '--output=$bundle',
@@ -298,13 +300,19 @@ class HeadlessBuild {
         if (defines.isNotEmpty)
           '-dDartDefines=${defines.map((d) => base64Encode(utf8.encode(d))).join(',')}',
         'copy_flutter_bundle',
-      ]);
-      await Future.wait([
-        build.stdout.forEach(log.add),
-        build.stderr.forEach(log.add),
-      ]);
-      final code = await build.exitCode;
-      if (code != 0) return code;
+      ];
+      if (cache?.reuse(bundle, command, flutter) != true) {
+        final manifest = File('$bundle.json');
+        if (manifest.existsSync()) manifest.deleteSync();
+        final build = await startChild(command);
+        await Future.wait([
+          build.stdout.forEach(log.add),
+          build.stderr.forEach(log.add),
+        ]);
+        final code = await build.exitCode;
+        if (code != 0) return code;
+        cache?.save(bundle, command, flutter);
+      }
       // Another command can rebuild while this app is still reading assets.
       for (final file in Directory(
         bundle,

@@ -270,6 +270,7 @@ Future<bool> _runFlow(
   String reportName,
   void Function(String) emit,
   _GuardShell? warm,
+  FlowFailures batch,
 ) async {
   final run = _FlowRun(build, snapshot, warm);
   if (chainStep(flow.steps.last)?.tool == 'assert_recovered') {
@@ -279,6 +280,7 @@ Future<bool> _runFlow(
   final server = run.server;
   final shell = run.shell;
   final failures = <String>[];
+  String? cause;
   int? failedStep;
   var completed = false;
   try {
@@ -308,10 +310,14 @@ Future<bool> _runFlow(
       );
     }
     completed = failures.isEmpty;
+    if (completed) batch.reached(flow);
     // There is no next tool call on a disposable VM to report late
     // failures. Cover the SDK's quiet window even for read-only chains.
     if (completed) {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await Future.wait([
+        Future<void>.delayed(const Duration(milliseconds: 300)),
+        if (warm != null) warm.guard.remember(flow, server),
+      ]);
     }
   } catch (e) {
     failures.add(_brief(e));
@@ -324,6 +330,19 @@ Future<bool> _runFlow(
           report?['status'] == 'unavailable' ||
           report?['hasErrors'] != false) {
         final first = (report?['errors'] as List?)?.firstOrNull;
+        if (first is Map &&
+            first['location'] != null &&
+            (completed ||
+                failures.singleOrNull?.contains(
+                      'App error detected by this step',
+                    ) ==
+                    true ||
+                failures.singleOrNull?.contains(
+                      'Stopped waiting after the app threw',
+                    ) ==
+                    true)) {
+          cause = '${first["message"]} ${first["location"]}';
+        }
         failures.add(
           first is Map
               ? '${_brief(first["message"])} ${first["location"] ?? ""}'
@@ -347,11 +366,23 @@ Future<bool> _runFlow(
       final caught = caughtStateError(
         state.content.whereType<TextContent>().map((c) => c.text).join('\n'),
       );
-      if (caught != null) failures.add('App state holds ${_brief(caught)}');
+      if (caught != null) {
+        if (failures.length == 1 &&
+            failures.single.contains('Stopped waiting after Riverpod error')) {
+          cause = caught;
+        }
+        failures.add('App state holds ${_brief(caught)}');
+      }
     } catch (_) {
       // No state plugin.
     }
   }
+  if (failures.isNotEmpty && completed) {
+    failedStep = flow.steps.length;
+    failures.insert(0, 'errors after step ${flow.steps.length}');
+  }
+  final where = failedStep == null ? flow.name : flow.location(failedStep);
+  final reported = batch.report(flow, failedStep, cause, failures, emit);
   try {
     if ((failures.isNotEmpty || run.missed.existsSync()) &&
         server._vmService != null) {
@@ -375,15 +406,16 @@ Future<bool> _runFlow(
   }
   final ready = run.ready;
   if (warm?.trace case final trace?) emit(trace);
-  if (failures.isNotEmpty && completed) {
-    failedStep = flow.steps.length;
-    failures.insert(0, 'errors after step ${flow.steps.length}');
-  }
+  final status = reported > 0
+      ? 'Evidence'
+      : failures.isEmpty
+      ? 'PASS'
+      : 'FAIL';
   emit(
-    '${failures.isEmpty ? "PASS" : "FAIL"} ${failedStep == null ? flow.name : flow.location(failedStep)} '
+    '$status $where '
             '(${shell.timer.elapsedMilliseconds}ms'
             '${shell.vmMs == null ? "" : ", VM ${shell.vmMs}ms"}'
-            '${ready == null ? "" : ", ready ${ready}ms"}) ${failures.join(" | ")}'
+            '${ready == null ? "" : ", ready ${ready}ms"}) ${failures.skip(reported).join(" | ")}'
         .trimRight(),
   );
   return failures.isEmpty;
@@ -405,9 +437,7 @@ Future<int> _runFlows(
   root = root.absolute;
   final timer = Stopwatch()..start();
   // Include the fixtures and launch command we actually read in this run.
-  final inputs = guard == null
-      ? null
-      : GuardInputs(root, headlessPackageConfig(root));
+  final inputs = GuardInputs(root, headlessPackageConfig(root));
   final dir = Directory('${root.path}/flutterpilot/flows');
   final files = paths.isNotEmpty
       ? paths.map(File.new).toList()
@@ -437,27 +467,36 @@ Future<int> _runFlows(
       'inline --dart-define values in launch.json.',
     );
   }
-  final candidate = HeadlessBuild(root, command[1], command.sublist(2));
+  final candidate = HeadlessBuild(
+    root,
+    _guardTarget(root, command[1]),
+    command.sublist(2),
+  );
   final parent = File(headlessEntrypointFile(root)).parent
     ..createSync(recursive: true);
+  final batch = FlowFailures();
   if (guard != null) {
-    await guard.prepare(candidate, inputs!, emit);
-    final order = {
-      for (final flow in flows)
-        flow: flow.priority(guard.failed, guard.editedSource),
-    };
+    await guard.prepare(candidate, inputs, emit);
+    final order = {for (final flow in flows) flow: guard.priority(flow)};
     flows.sort((a, b) {
       final priority = order[a]!.compareTo(order[b]!);
       return priority != 0 ? priority : a.name.compareTo(b.name);
     });
     guard.failed.clear();
+    batch.schedule(flows);
   }
   final build = guard?.build ?? candidate;
   final snapshot = guard?.snapshot ?? parent.createTempSync('flows-');
   final reportName = 'flows-${DateTime.now().microsecondsSinceEpoch}';
   try {
     if (guard == null) {
-      final code = await build.assemble(stdout, snapshot: snapshot);
+      final cache = FlowCache(inputs);
+      final code = await build.assemble(
+        stdout,
+        snapshot: snapshot,
+        cache: cache,
+      );
+      if (cache.changes != null) emit('Validated snapshot');
       if (code != 0) return 1;
     }
     var next = 0, passed = 0;
@@ -465,6 +504,12 @@ Future<int> _runFlows(
       while (!build.cancelled && next < flows.length) {
         final index = next++;
         final flow = flows[index];
+        if (await batch.blocker(flow, index) case final source?) {
+          emit(
+            'BLOCKED ${flow.location(1)} not run, same startup wait as $source.',
+          );
+          continue;
+        }
         final warm = guard?.shell(slot);
         final ok = await _runFlow(
           build,
@@ -474,6 +519,7 @@ Future<int> _runFlows(
           reportName,
           emit,
           warm,
+          batch,
         );
         if (ok) {
           passed++;
@@ -492,16 +538,16 @@ Future<int> _runFlows(
       'Build + snapshot ${timer.elapsedMilliseconds}ms, $count worker(s), layout ${flows.map((f) => f.windowSize).toSet().join(", ")}',
     );
     await Future.wait(List.generate(count, worker));
-    if (inputs != null) {
-      final after = GuardInputs(root, headlessPackageConfig(root));
-      if (after.rebuild(inputs) ||
-          after.changed(inputs).isNotEmpty ||
-          after.fixturesChanged(inputs)) {
-        throw StateError('Inputs changed during check. Run fp check again.');
-      }
+    final after = GuardInputs(root, headlessPackageConfig(root));
+    if (after.rebuild(inputs) ||
+        after.changed(inputs).isNotEmpty ||
+        after.fixturesChanged(inputs)) {
+      throw StateError('Inputs changed during check. Run fp check again.');
     }
     emit(
-      '$passed/${files.length} passed in ${timer.elapsedMilliseconds}ms${build.cancelled ? " (cancelled)" : ""}',
+      '$passed/${files.length} passed in ${timer.elapsedMilliseconds}ms'
+      '${batch.blocked == 0 ? "" : ", ${batch.blocked} blocked (fp flows runs each)"}'
+      '${build.cancelled ? " (cancelled)" : ""}',
     );
     return !build.cancelled && passed == files.length ? 0 : 1;
   } finally {

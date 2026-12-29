@@ -163,7 +163,9 @@ class CheckCommand extends Command<void> {
       void report(String line) {
         if (!hook) {
           stdout.writeln(line);
-        } else if (line.startsWith('FAIL ')) {
+        } else if (line.startsWith('FAIL ') ||
+            line.startsWith('BLOCKED ') ||
+            line.startsWith('Evidence ')) {
           stderr.writeln(line);
         }
         if (line.startsWith('FAIL ')) problems.add(line);

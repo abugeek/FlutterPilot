@@ -26,8 +26,20 @@ class StateHistory {
     dropped = 0;
   }
 
+  // Only actual provider values, never text that looks like an exception.
+  static final _failed = <String>{};
+  static final _loading = <String>{};
+  static bool get loading => _loading.isNotEmpty;
+  static String? failedProvider(String? name) => name == null
+      ? _failed.lastOrNull
+      : _failed.contains(name)
+      ? name
+      : null;
+
   /// Everything, as after a hot restart (tests).
   static void reset() {
+    _failed.clear();
+    _loading.clear();
     clear();
     _last.clear();
   }
@@ -40,6 +52,13 @@ class StateHistory {
       return;
     }
     final id = '$source/$name';
+    if (source == 'riverpod') {
+      _failed.remove(name);
+      _loading.remove(name);
+      final type = value.runtimeType.toString();
+      if (type.startsWith('AsyncError<')) _failed.add(name);
+      if (type.startsWith('AsyncLoading<')) _loading.add(name);
+    }
     final to = _text(name, value);
     final from = _last[id];
     _last[id] = to;
@@ -49,6 +68,10 @@ class StateHistory {
   /// [name] is gone (an autoDispose provider nobody listens to, a closed
   /// bloc): the next value starts from scratch.
   static void disposed(String source, String name) {
+    if (source == 'riverpod') {
+      _failed.remove(name);
+      _loading.remove(name);
+    }
     final from = _last.remove('$source/$name');
     _add({'source': source, 'name': name, 'from': ?from, 'disposed': true});
   }

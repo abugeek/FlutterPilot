@@ -42,7 +42,7 @@ sweep, use `fp smoke`.
 
 ## Check after edits
 
-Run `fp check` to replay every saved flow, even with no app open. It also
+Run `fp check` to check saved flows, even with no app open. It also
 hot reloads the live app if available. Without saved flows the check
 requires a live app. Exit 1 means a failure or incomplete check.
 
@@ -54,21 +54,34 @@ continuations. Run `fp check` manually after editing only assets.
 With the Riverpod plugin a failure also names an error the app caught and
 kept in its state, with the line that threw it.
 
-Up to three private test shells and a Dart compiler stay warm per project
-for three idle minutes. Stop them with `fp check --stop`. Dart edits use a
-full restart kernel. Each flow gets a new isolate, fresh home, preferences,
-database and mocks. The next app waits while the guard removes the previous
-data. Workers retire after twelve flows. Changes to project assets, pubspec,
-package resolution, native files or launch configuration trigger assembly.
-Keep the checkout fixed during replay. Use `fp flows` for fresh processes,
-particularly with native global state or custom storage.
+The guard keeps one shell and a Dart compiler for three idle minutes.
+Up to two extra shells retire after 15 idle seconds. Use `fp check --stop`
+to release all workers. Each replay gets a fresh isolate, home, preferences,
+database and mocks. Workers retire after twelve flows.
 
-Failed cases run first next time, followed by flows with keys, text or
-routes found as string literals in edited files. This is an ordering hint.
-Every other case still runs. Check the
-reported step and JSON line, any Dart location from the SDK and the
-screenshot in `flutterpilot/reports/`. A compiler failure prevents replay
-and has no screenshot.
+After a stop, the next check can reuse Flutter's last bundle under
+`.dart_tool/flutterpilot/`. A manifest fingerprints the build command,
+environment, project inputs, Flutter dependencies and bundle contents.
+Dart-only edits can use the validated kernel as compiler input. The guard
+recompiles the changes before launching. Other changes require assembly.
+Keep packages resolved and the checkout fixed during a run.
+
+Previous failures run first. Other hints include literals in edited code
+and files that created widgets on the last screen. The first error includes
+its cause when available. Repeats point to the first flow. Screenshots go
+under `flutterpilot/reports/`. A compile failure prevents replay.
+
+When two checks hit the same Dart error at the same initial `wait_for`,
+`fp check` can mark remaining cases with that exact wait, fixed clock,
+mocks and size **BLOCKED**. Those cases did not run. The command exits 1.
+Use `fp flows` to execute each file independently in a fresh process.
+
+A headless wait can stop early after an exception or a Riverpod error
+with no observed timer, loading indicator or scheduled frame. A real HTTP
+request through the SDK disables this shortcut for the isolate because
+response completion is unknown. Missing text alone does not shorten the
+wait. An early stop is a hint. Native work, other isolates and custom
+clients can escape observation.
 
 ## Find regression cases
 
@@ -141,7 +154,7 @@ bodies can contain data the SDK cannot classify.
   use a plain debug command in `flutterpilot/launch.json` such as
   `{"command":["flutter","run","-d","${device}","-t","lib/dev.dart","--dart-define=STORE=East"]}`.
   Flows refuse scripts and unsupported build options.
-- For `fp flows`, Flutter assembles once per command. A bounded queue starts a fresh
+- `fp flows` validates or assembles one bundle. A bounded queue starts a fresh
   Flutter test shell per file from the same snapshot without hot reload.
   The render tree and root MediaQuery use the flow size. Code that reads
   FlutterView directly still sees the underlying test shell.
