@@ -275,7 +275,7 @@ class FlutterPilot {
   /// The contract with the FlutterPilot server, as a number both carry (see
   /// the server's sdk_protocol.dart): raised together whenever the server
   /// starts relying on something new here.
-  static const protocol = 5;
+  static const protocol = 6;
 
   /// Set by the app to describe work in progress that should survive (or not)
   /// navigation: `() => 'cart: 3 items, customer Acme'`, null when there is

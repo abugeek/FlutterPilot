@@ -2416,6 +2416,15 @@ void main() {
       await check('reload kept state', 'assert_widget', {
         'text': 'Hello, Pilot (200)',
       });
+      if (isHeadless) {
+        await check(
+          'old copy names the label now visible',
+          'assert_widget',
+          {'text': 'Version A', 'exact': true},
+          ['Version B'],
+          true,
+        );
+      }
 
       // A new overflow often reaches the SDK before reloadSources returns.
       // It belongs to this edit even if the next frame is already clean.

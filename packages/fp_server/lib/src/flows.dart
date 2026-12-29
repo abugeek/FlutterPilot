@@ -326,6 +326,8 @@ Future<bool> _runFlow(
   final shell = run.shell;
   final failures = <String>[];
   String? cause;
+  String? kind, caught;
+  Map? error;
   int? failedStep;
   var completed = false;
   try {
@@ -340,6 +342,7 @@ Future<bool> _runFlow(
         verdict?['completedSteps'] != flow.steps.length ||
         verdict?['totalSteps'] != flow.steps.length) {
       final step = verdict?['failedStep'];
+      kind = assertionFailureKind(verdict?['failureKind']);
       if (step is int) failedStep = step;
       final tool = step is int && step > 0 && step <= flow.steps.length
           ? chainStep(flow.steps[step - 1])?.tool
@@ -394,6 +397,7 @@ Future<bool> _runFlow(
           report?['status'] == 'unavailable' ||
           report?['hasErrors'] != false) {
         final first = (report?['errors'] as List?)?.firstOrNull;
+        if (first is Map) error = first;
         if (first is Map &&
             first['location'] != null &&
             (completed ||
@@ -427,7 +431,7 @@ Future<bool> _runFlow(
     // shows its own message, so nothing was thrown for get_errors to report.
     try {
       final state = await call('get_state');
-      final caught = caughtStateError(
+      caught = caughtStateError(
         state.content.whereType<TextContent>().map((c) => c.text).join('\n'),
       );
       if (caught != null) {
@@ -446,6 +450,16 @@ Future<bool> _runFlow(
     failures.insert(0, 'errors after step ${flow.steps.length}');
   }
   final where = failedStep == null ? flow.name : flow.location(failedStep);
+  if (failures.isNotEmpty && server._vmService != null) {
+    failures.last += await server._why(
+      flow: flow,
+      step: failedStep,
+      kind: kind,
+      error: error,
+      caught: caught,
+      unmocked: run.missed.existsSync(),
+    );
+  }
   final reported = batch.report(flow, failedStep, cause, failures, emit);
   try {
     if (reportName != null &&

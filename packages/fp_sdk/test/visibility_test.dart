@@ -29,6 +29,37 @@ void main() {
     return jsonDecode(r.result!) as Map;
   }
 
+  testWidgets('failure evidence contains visible labels and no input values', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Text('New price', key: ValueKey('price')),
+              Offstage(child: Text('Old price')),
+              TextField(obscureText: true),
+              CircularProgressIndicator(),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), 'private');
+    final r = await call('getSummary', {'failure': 'true'});
+    final screen = jsonDecode(r.result!);
+    expect(screen['loading'], isTrue);
+    expect(
+      screen['visible'],
+      contains(
+        allOf(containsPair('key', 'price'), containsPair('text', 'New price')),
+      ),
+    );
+    expect(r.result, isNot(contains('Old price')));
+    expect(r.result, isNot(contains('private')));
+  });
+
   testWidgets('recording approval covers every actual field, even by focus', (
     t,
   ) async {

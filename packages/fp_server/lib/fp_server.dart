@@ -90,6 +90,7 @@ export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 
 part 'src/agent_session.dart';
 part 'src/constants.dart';
+part 'src/failure_diagnosis.dart';
 part 'src/flows.dart';
 part 'src/flow_guard.dart';
 part 'src/explore.dart';

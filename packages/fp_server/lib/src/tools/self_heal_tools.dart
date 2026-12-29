@@ -250,6 +250,9 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
             ? 'hot restart'
             : 'hot reload';
         if (split.since.isNotEmpty) {
+          final errors = errorsVerdict(since: split.since, before: const []);
+          final why = await _why(error: (errors['errors'] as List).first);
+          if (!sameConnection()) return changed(uncertain);
           final errText = split.since
               .map(
                 (err) =>
@@ -271,7 +274,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
               TextContent(
                 text:
                     'Applied $modeLabel on route "$route" — '
-                    '${isOverflow ? 'LAYOUT OVERFLOW DETECTED' : 'ERRORS DETECTED'}:\n\n$errText',
+                    '${isOverflow ? 'LAYOUT OVERFLOW DETECTED' : 'ERRORS DETECTED'}:$why\n\n$errText',
               ),
             ],
             structuredContent: {
