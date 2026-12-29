@@ -11,9 +11,24 @@ List<(int, int)>? dartBodies(String source) {
   }
 }
 
+/// The string literals in [source] that its app can show, with '#' for each
+/// interpolation. Skips comments, and literals with escapes like \n. Empty if
+/// a delimiter is broken.
+Set<String> dartStrings(String source) {
+  final scanner = _Scanner(source);
+  try {
+    scanner.scan('');
+    return scanner.strings;
+  } on FormatException {
+    return const {};
+  }
+}
+
 enum _Scope { library, members, nested }
 
 const _identifier = r'[a-zA-Z_$][a-zA-Z0-9_$]*';
+final _variable = RegExp(r'\$[a-zA-Z_][a-zA-Z0-9_]*');
+final _escape = RegExp('[a-z]');
 final _word = RegExp('^$_identifier\$');
 final _token = RegExp(
   r'''\s+|//[^\r\n]*|/\*|r?("{3}|'{3}|["'])|=>|'''
@@ -24,6 +39,7 @@ class _Scanner {
   _Scanner(this.source);
   final String source;
   final spans = <(int, int)>[];
+  final strings = <String>{};
   int offset = 0;
 
   bool take(String text) {
@@ -49,22 +65,35 @@ class _Scanner {
   void string(String opening, int depth) {
     final raw = opening.startsWith('r');
     final quote = raw ? opening.substring(1) : opening;
-    var interpolated = false;
+    var interpolated = false, plain = true;
+    final text = StringBuffer();
     while (offset < source.length) {
-      if (take(quote)) return;
+      if (take(quote)) {
+        if (plain) strings.add(text.toString());
+        return;
+      }
       if (!raw && take(r'${')) {
         interpolated = true;
+        text.write('#');
         scan('}', depth: depth + 1);
       } else if (interpolated && source[offset] == '}') {
         // A missing opening brace can make interpolation end too early.
         throw const FormatException();
       } else {
-        if (!raw) take(r'\');
+        if (!raw && take(r'\')) {
+          plain &= offset < source.length && !_escape.hasMatch(source[offset]);
+        } else if (!raw && source[offset] == r'$') {
+          if (_variable.matchAsPrefix(source, offset) case final name?) {
+            offset = name.end;
+            text.write('#');
+            continue;
+          }
+        }
         if (offset == source.length ||
             (quote.length == 1 && '\r\n'.contains(source[offset]))) {
           break;
         }
-        offset++;
+        text.write(source[offset++]);
       }
     }
     throw const FormatException();

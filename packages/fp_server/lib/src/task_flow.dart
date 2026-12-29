@@ -1,10 +1,7 @@
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:analyzer/dart/ast/ast.dart';
-import 'package:analyzer/dart/ast/visitor.dart';
-
 import 'action_chain.dart';
+import 'dart_bodies.dart';
 import 'redaction.dart';
 
 /// Keep only replayable tool inputs in memory. Never mine app output, logs,
@@ -95,23 +92,11 @@ class TaskFlow {
 class TaskCopy {
   TaskCopy(this.lib);
   final Directory lib;
-  late final _labels = _readLabels();
-
-  Set<String> _readLabels() {
-    final copy = _CopyVisitor();
+  late final _labels = <String>{
     for (final file
-        in lib
-            .listSync(recursive: true, followLinks: false)
-            .whereType<File>()) {
-      if (!file.path.endsWith('.dart')) continue;
-      final parsed = parseString(
-        content: file.readAsStringSync(),
-        throwIfDiagnostics: false,
-      );
-      if (parsed.errors.isEmpty) parsed.unit.accept(copy);
-    }
-    return copy.labels;
-  }
+        in lib.listSync(recursive: true, followLinks: false).whereType<File>())
+      if (file.path.endsWith('.dart')) ...dartStrings(file.readAsStringSync()),
+  };
 
   static final _count = RegExp(r'\b\d{1,3}\b');
   static final _selector = RegExp(r"^\w+\['([^']+)'\]$");
@@ -130,22 +115,4 @@ class TaskCopy {
         final value = step.arguments[k];
         return value == null || value is String && permits(value);
       });
-}
-
-/// A quoted example in a comment is not a label. Let Dart distinguish
-/// literal strings from comments, escapes and interpolation expressions.
-class _CopyVisitor extends RecursiveAstVisitor<void> {
-  final labels = <String>{};
-
-  @override
-  void visitSimpleStringLiteral(SimpleStringLiteral node) {
-    labels.add(node.value);
-  }
-
-  @override
-  void visitStringInterpolation(StringInterpolation node) {
-    labels.add(
-      node.elements.map((e) => e is InterpolationString ? e.value : '#').join(),
-    );
-  }
 }

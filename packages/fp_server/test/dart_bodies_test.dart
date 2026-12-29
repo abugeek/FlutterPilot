@@ -50,4 +50,22 @@ extension E on C { int ignored() => 3; }
       expect(dartBodies(source + broken), isNull, reason: broken);
     }
   });
+
+  test('strings a screen can show, never comments', () {
+    const source = r"""
+// 'comment'
+/* "block /* 'nested' */ " */
+final a = 'Total $count for ${names['key'] ?? "nobody"}';
+final b = r'raw $x', c = 'Don\'t', d = 'two\nlines', e = 'Costs \$5';
+""";
+    expect(dartStrings(source), {
+      'Total # for #',
+      'key',
+      'nobody',
+      r'raw $x',
+      "Don't",
+      r'Costs $5',
+    });
+    expect(dartStrings("f('open"), isEmpty);
+  });
 }
