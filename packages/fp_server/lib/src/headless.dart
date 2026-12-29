@@ -357,7 +357,9 @@ class HeadlessShell {
         build.shell.path,
         '--run-forever',
         '--non-interactive',
-        '--enable-dart-profiling',
+        // Disposable replays need source reports, not CPU samples.
+        if (!environment.containsKey('FLUTTERPILOT_FLOW'))
+          '--enable-dart-profiling',
         '--packages=${build.packageConfig.path}',
         '--flutter-assets-dir=$assets',
         kernel,

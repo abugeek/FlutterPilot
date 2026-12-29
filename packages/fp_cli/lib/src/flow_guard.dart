@@ -45,13 +45,15 @@ class FlowGuard {
 
   Future<bool> run(
     ({String executable, List<String> args, String? workingDirectory}) server,
-    void Function(String) emit,
-  ) async {
+    void Function(String) emit, {
+    bool all = false,
+  }) async {
     dir.createSync(recursive: true);
     final lock = _file('client').openSync(mode: FileMode.append);
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final events = _file(id);
     final request = _file('request');
+    final payload = all ? '$id all' : id;
     try {
       lock.lockSync();
       final stop = _file('stop');
@@ -59,7 +61,7 @@ class FlowGuard {
         await this.stop();
         stop.deleteSync();
       }
-      _file('tmp').writeAsStringSync(id);
+      _file('tmp').writeAsStringSync(payload);
       _file('tmp').renameSync(request.path);
       final clock = Stopwatch()..start();
       var seen = 0;
@@ -99,7 +101,7 @@ class FlowGuard {
       }
       throw TimeoutException('No flow verdict. Run fp check again.');
     } finally {
-      if (request.existsSync() && request.readAsStringSync() == id) {
+      if (request.existsSync() && request.readAsStringSync() == payload) {
         request.deleteSync();
       }
       if (events.existsSync()) events.deleteSync();

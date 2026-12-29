@@ -217,13 +217,14 @@ class _FlowRun {
   final HeadlessBuild build;
   final Directory snapshot;
   final _GuardShell? warm;
+  File? reference;
   late final data = warm?.data ?? snapshot.parent.createTempSync('flow-');
   late final shell =
       warm ??
       HeadlessShell(
         build,
         snapshot.path,
-        path_pkg.join(snapshot.path, 'kernel_blob.bin'),
+        reference?.path ?? path_pkg.join(snapshot.path, 'kernel_blob.bin'),
         _flowEnvironment(build.root, data),
       );
   late final server = FlutterPilotServer(
@@ -259,6 +260,12 @@ class _FlowRun {
           await warm!
               .park(server._vmService!)
               .timeout(const Duration(seconds: 5));
+        } on TimeoutException {
+          // The replay already finished. If parking under load is slow,
+          // require a full process exit instead, just like a retiring worker.
+          warm!.discard = true;
+          await shell.stop();
+          warm!.mark('retired after restart timeout');
         } catch (_) {
           await shell.stop();
           rethrow;
@@ -302,6 +309,7 @@ Future<bool> _runFlow(
   void Function(String) emit,
   _GuardShell? warm,
   FlowFailures batch, {
+  FlowImpact? impact,
   void Function(String)? onUnmocked,
 }) async {
   final run = _FlowRun(build, snapshot, warm);
@@ -320,6 +328,7 @@ Future<bool> _runFlow(
         .start(flow.seed, flow.windowSize)
         .timeout(const Duration(seconds: 60));
     final chain = await call('execute_action_chain', {'steps': flow.steps});
+    warm?.mark('chain');
     final verdict = chain.structuredContent;
     if (chain.isError == true ||
         verdict?['passed'] != true ||
@@ -346,10 +355,7 @@ Future<bool> _runFlow(
     // There is no next tool call on a disposable VM to report late
     // failures. Cover the SDK's quiet window even for read-only chains.
     if (completed) {
-      await Future.wait([
-        Future<void>.delayed(const Duration(milliseconds: 300)),
-        if (warm != null) warm.guard.remember(flow, server),
-      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
   } catch (e) {
     failures.add(_brief(e));
@@ -426,6 +432,18 @@ Future<bool> _runFlow(
   } catch (e) {
     failures.add('Screenshot unavailable: ${_brief(e)}');
   }
+  FlowCoverage? coverage;
+  if (warm != null && failures.isEmpty) {
+    warm.mark('errors');
+    try {
+      coverage = await warm
+          .coverage(server._vmService!)
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Without a complete VM report this flow must run again.
+    }
+    warm.mark('coverage');
+  }
   try {
     final missed = await run.close(passed: failures.isEmpty);
     if (missed != null) {
@@ -437,6 +455,7 @@ Future<bool> _runFlow(
   } catch (e) {
     failures.add('Cleanup: ${_brief(e)}');
   }
+  if (failures.isEmpty) impact?.record(flow.name, coverage);
   final ready = run.ready;
   if (warm?.trace case final trace?) emit(trace);
   final status = reported > 0
@@ -465,6 +484,7 @@ Future<int> _runFlows(
   List<String> paths,
   void Function(String) emit, [
   _Guard? guard,
+  bool all = false,
 ]) async {
   if (workers < 1) throw const FormatException('Use a positive worker count.');
   root = root.absolute;
@@ -515,15 +535,36 @@ Future<int> _runFlows(
   final parent = File(headlessEntrypointFile(root)).parent
     ..createSync(recursive: true);
   final batch = FlowFailures();
+  final invalid = files.length - flows.length;
+  final impact = paths.isEmpty ? FlowImpact(inputs) : null;
+  var skipped = 0;
   if (guard != null) {
     await guard.prepare(candidate, inputs, emit);
-    final order = {for (final flow in flows) flow: guard.priority(flow)};
+    if (!all && guard.validated) {
+      flows.removeWhere(
+        (flow) =>
+            !guard.failed.contains(flow.name) && impact!.unaffected(flow.name),
+      );
+      skipped = files.length - flows.length - invalid;
+    }
+    final order = {
+      for (final flow in flows) flow: guard.priority(flow, impact!),
+    };
     flows.sort((a, b) {
       final priority = order[a]!.compareTo(order[b]!);
       return priority != 0 ? priority : a.name.compareTo(b.name);
     });
+    // A shared first wait says nothing about the impact of an edit on
+    // subsequent steps. Reserve blocking for retries of known failures.
+    if (!all &&
+        impact!.changed.isEmpty &&
+        flows.every((f) => guard.failed.contains(f.name))) {
+      batch.schedule(flows);
+    }
     guard.failed.clear();
-    batch.schedule(flows);
+  }
+  for (final flow in flows) {
+    impact?.record(flow.name, null);
   }
   final build = guard?.build ?? candidate;
   final snapshot = guard?.snapshot ?? parent.createTempSync('flows-');
@@ -550,7 +591,9 @@ Future<int> _runFlows(
           );
           continue;
         }
-        final warm = guard?.shell(slot);
+        final warm =
+            guard?.shell(slot) ??
+            (impact == null ? null : _GuardShell.once(build, snapshot));
         final ok = await _runFlow(
           build,
           snapshot,
@@ -560,6 +603,7 @@ Future<int> _runFlows(
           emit,
           warm,
           batch,
+          impact: impact,
         );
         if (ok) {
           passed++;
@@ -568,28 +612,45 @@ Future<int> _runFlows(
         }
         if (warm != null && (warm.retire || !ok)) {
           await warm.stop();
-          guard!.slots[slot] = null;
+          guard?.slots[slot] = null;
         }
       }
     }
 
     final count = min(workers, flows.length);
-    emit(
-      'Build + snapshot ${timer.elapsedMilliseconds}ms, $count worker(s), layout ${flows.map((f) => f.windowSize).toSet().join(", ")}',
-    );
+    if (count > 0) {
+      emit(
+        'Build + snapshot ${timer.elapsedMilliseconds}ms, $count worker(s), layout ${flows.map((f) => f.windowSize).toSet().join(", ")}',
+      );
+    }
     await Future.wait(List.generate(count, worker));
     final after = GuardInputs(root, headlessPackageConfig(root));
-    if (after.rebuild(inputs) ||
+    if (after.cacheable != inputs.cacheable ||
+        after.rebuild(inputs) ||
         after.changed(inputs).isNotEmpty ||
         after.fixturesChanged(inputs)) {
       throw StateError('Inputs changed during check. Run fp check again.');
     }
+    if (impact != null && !build.cancelled && after.cacheable) {
+      impact.save();
+      if (passed > 0 && passed + skipped == files.length) {
+        impact.rememberBuild(
+          File(path_pkg.join(snapshot.path, 'kernel_blob.bin')),
+        );
+      }
+    }
+    if (guard != null) {
+      emit(
+        '${next - batch.blocked} run, $skipped unaffected. Run all with fp check --all.',
+      );
+    }
+    if (skipped == files.length && !build.cancelled) return 0;
     emit(
-      '$passed/${files.length} passed in ${timer.elapsedMilliseconds}ms'
+      '$passed/${files.length - skipped} passed in ${timer.elapsedMilliseconds}ms'
       '${batch.blocked == 0 ? "" : ", ${batch.blocked} blocked (fp flows runs each)"}'
       '${build.cancelled ? " (cancelled)" : ""}',
     );
-    return !build.cancelled && passed == files.length ? 0 : 1;
+    return !build.cancelled && passed + skipped == files.length ? 0 : 1;
   } finally {
     if (guard == null) {
       await build.close();

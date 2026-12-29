@@ -37,6 +37,7 @@ import 'src/golden_test_source.dart';
 import 'src/hang_diagnosis.dart';
 import 'src/headless.dart';
 import 'src/guard_compiler.dart';
+import 'src/flow_impact.dart';
 import 'src/source_span.dart';
 import 'src/design_reference.dart';
 import 'src/failure_guard.dart';
@@ -1503,6 +1504,15 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     activeContext.lifecycle = null;
     activeContext.zeroCodeErrors.clear();
     final checkedService = _vmService!;
+    // A guard owns a debug shell on a known platform. Its app cannot
+    // register the SDK until launch_app opens the gate. Avoid polling it
+    // here and fetching the library list again for platform discovery.
+    if (_flow is _GuardShell) {
+      activeContext.operatingSystem = headless;
+      activeContext.buildMode = BuildMode.debug;
+      await _setupEventStreaming(activeContext);
+      return;
+    }
     _sdkExtensionsReady = _waitForSdkExtensions(checkedService).then((
       found,
     ) async {
@@ -1713,6 +1723,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         // A restart from the terminal or the IDE ends the isolate calls go to;
         // the next one looks up its successor.
         if (event.kind == EventKind.kIsolateExit) {
+          if (_flow case final _GuardShell shell) shell.lostIsolate = true;
           final gone = event.isolate?.id;
           if (gone != null && gone == context.cachedMainIsolateId) {
             context.resetMainIsolate();
@@ -1735,10 +1746,16 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (event.kind == EventKind.kServiceExtensionAdded &&
             (event.extensionRPC?.startsWith('ext.flutterpilot.') ?? false)) {
           context.hasSdk = true;
+          if (_flow case final _GuardShell shell) {
+            if (event.isolate?.id == shell.mainId && !shell.sdk.isCompleted) {
+              shell.sdk.complete();
+            }
+          }
           if (identical(context, _activeContext)) _scheduleToolVisibility();
         }
       });
       await service.streamListen(EventStreams.kIsolate);
+      if (_flow case final _GuardShell shell) shell.listening = true;
     } catch (e) {
       _log.fine('Could not subscribe to Isolate stream: $e');
     }
@@ -1782,7 +1799,12 @@ class FlutterPilotServer extends _FlutterPilotServerBase
                 'timestamp': timestamp,
                 'data': data,
               }, deviceId: context.deviceId);
-              if (severity != 'warning') context.lateErrors.add(exception);
+              if (severity != 'warning') {
+                context.lateErrors.add(exception);
+                if (_flow case final _GuardShell shell) {
+                  shell.startupError = true;
+                }
+              }
               // Subscribers get the new error list and summary pushed (task 27).
               _notifyErrorsChanged();
 

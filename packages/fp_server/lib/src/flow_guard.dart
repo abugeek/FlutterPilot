@@ -52,22 +52,85 @@ class _GuardShell extends HeadlessShell {
     super.assets,
     super.kernel,
     super.environment,
-    this.data,
-    this.guard,
-  );
+    this.data, {
+    this.fresh = false,
+  });
+
+  /// fp flows uses the same gate to observe startup isolates, but always
+  /// exits the process. The seed file lives until the shell stops.
+  factory _GuardShell.once(HeadlessBuild build, Directory snapshot) {
+    final data = snapshot.parent.createTempSync('flow-');
+    final environment = _flowEnvironment(build.root, data);
+    return _GuardShell(
+      build,
+      snapshot.path,
+      path_pkg.join(snapshot.path, 'kernel_blob.bin'),
+      {...environment, 'FLUTTERPILOT_OWNER': environment['FLUTTERPILOT_FLOW']!},
+      data,
+      fresh: true,
+    );
+  }
+
+  final bool fresh;
 
   final Directory data;
-  final _Guard guard;
+
   String? _address;
   bool edited = false;
+  bool listening = false;
+  bool lostIsolate = false;
+  bool startupError = false;
+  String? mainId;
+  String? parked;
+  late Completer<void> sdk;
+
+  /// Listen from before app.main. A short-lived background isolate could
+  /// otherwise have executed the very file we are about to skip.
+  Future<FlowCoverage?> coverage(VmService vm) async {
+    if (!listening || lostIsolate) return null;
+    final prefix = 'package:${headlessAppName(build.root)}/';
+    final coverage = FlowCoverage();
+    final ids = (await vm.getVM()).isolates!.map((i) => i.id!).toSet();
+    if (!ids.contains(mainId)) return null;
+    final reports = await Future.wait([
+      for (final id in ids)
+        vm.getSourceReport(
+          id,
+          ['Coverage'],
+          libraryFilters: [
+            prefix,
+            Directory(path_pkg.join(build.root.path, 'lib')).uri.toString(),
+          ],
+        ),
+    ]);
+    for (final report in reports) {
+      coverage.include(report, prefix);
+    }
+    final after = (await vm.getVM()).isolates!;
+    if (lostIsolate ||
+        after.length != ids.length ||
+        after.any((i) => !ids.contains(i.id))) {
+      return null;
+    }
+    return coverage;
+  }
+
+  void mark(String stage) {
+    if (_traceGuard) trace = '$trace, $stage ${timer.elapsedMilliseconds}';
+  }
+
   int uses = 0;
   String? trace;
   // Retire periodically even in a continuously busy project: native heap
   // and open FFI handles are outside the lifetime of a Dart isolate.
-  bool get retire => uses >= 12;
+  bool discard = false;
+  bool get retire => fresh || discard || uses >= 12;
 
   @override
   Future<String?> start({IOSink? log}) async {
+    sdk = Completer<void>();
+    listening = lostIsolate = startupError = false;
+    trace = null;
     uses++;
     return _address ??= await super.start(log: log);
   }
@@ -88,12 +151,17 @@ class _GuardShell extends HeadlessShell {
   }
 
   Future<void> begin(VmService vm) async {
-    final id = edited ? await park(vm) : await _gate(vm);
-    edited = false;
+    // The previous close already waited for this exact isolate at the gate.
+    // The VM rejects the extension call if it has since gone away.
+    final id = edited ? await park(vm) : parked ?? await _gate(vm);
+    parked = null;
+    edited = lostIsolate = false;
+    mainId = id;
     final result = await vm.callServiceExtension('ext.fp.begin', isolateId: id);
     if (_traceGuard) {
       trace =
           'pid ${process.pid}, use $uses, $id, start RSS ${result.json?["rss"]}';
+      mark('begin');
     }
   }
 
@@ -121,7 +189,7 @@ class _GuardShell extends HeadlessShell {
         'assetDirectory': Directory(assets).uri.toString(),
       },
     );
-    return _gate(vm, previous: previous);
+    return parked = await _gate(vm, previous: previous);
   }
 }
 
@@ -146,37 +214,13 @@ class _Guard {
   final slots = <_GuardShell?>[];
   final failed = <String>{};
   int batches = 0;
+  bool validated = false;
   String editedSource = '';
-  final _screens = <String, Set<String>>{};
-  Set<String> _edited = {};
 
-  int priority(HeadlessFlow flow) {
+  int priority(HeadlessFlow flow, FlowImpact impact) {
     final base = flow.priority(failed, editedSource);
     if (base < 2) return base;
-    return _screens[flow.name]?.any(_edited.contains) == true ? 1 : 2;
-  }
-
-  // Sample actual widget creation sites during the late-error window.
-  // A deleted label no longer appears as a literal in the edited file.
-  Future<void> remember(HeadlessFlow flow, FlutterPilotServer server) async {
-    try {
-      final files = inputs!.dart.keys
-          .where((f) => path_pkg.isWithin(root.path, f))
-          .map(
-            (f) =>
-                path_pkg.split(path_pkg.relative(f, from: root.path)).join('/'),
-          )
-          .toSet();
-      final result = await server._callExtensionRaw(
-        'ext.flutterpilot.notOnScreen',
-        {'files': jsonEncode(files.toList())},
-      );
-      if (result.data?['files'] case final List missing) {
-        _screens[flow.name] = files..removeAll(missing);
-      }
-    } catch (_) {
-      // Hints never affect a verdict.
-    }
+    return impact.hits[flow.name]?.any(impact.changed.contains) == true ? 1 : 2;
   }
 
   Future<void> close() async {
@@ -202,7 +246,7 @@ class _Guard {
     void Function(String) emit,
   ) async {
     editedSource = '';
-    _edited = {};
+    validated = true;
     if (inputs == null ||
         !next.cacheable ||
         !inputs!.cacheable ||
@@ -234,6 +278,9 @@ class _Guard {
         _primeError = e;
       });
       final changed = cache.changes;
+      // A different toolchain or build environment can invalidate the
+      // snapshot without changing an app file. Re-establish all passes.
+      validated = changed != null;
       if (changed != null && changed.isNotEmpty) await _compile(changed);
       emit(
         changed == null
@@ -244,13 +291,6 @@ class _Guard {
       final changed = next.changed(inputs!);
       if (changed.isNotEmpty) {
         await _compile(changed);
-        _edited = changed
-            .map(
-              (f) => path_pkg
-                  .split(path_pkg.relative(f, from: root.path))
-                  .join('/'),
-            )
-            .toSet();
         editedSource = changed
             .take(10)
             .map(File.new)
@@ -285,7 +325,6 @@ class _Guard {
       compiler.kernel.path,
       {..._flowEnvironment(root, data), 'FLUTTERPILOT_OWNER': owner.path},
       data,
-      this,
     );
   }
 }
@@ -333,7 +372,9 @@ Future<void> serveFlowGuard(Directory project) async {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         continue;
       }
-      final id = request.readAsStringSync();
+      final payload = request.readAsStringSync();
+      final all = payload.endsWith(' all');
+      final id = all ? payload.substring(0, payload.length - 4) : payload;
       request.deleteSync();
       if (!RegExp(r'^[0-9]+$').hasMatch(id)) continue;
       final events = File('${dir.path}/guard.$id');
@@ -349,6 +390,7 @@ Future<void> serveFlowGuard(Directory project) async {
           [],
           send,
           guard,
+          all,
         ).timeout(const Duration(seconds: 100));
       } catch (e) {
         await guard.close();

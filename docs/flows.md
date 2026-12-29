@@ -52,14 +52,32 @@ sweep, use `fp smoke`.
 Run `fp check` to check saved flows, even with no app open. It also
 hot reloads the live app if available. Without saved flows the check
 requires a live app. Exit 1 means a failure or incomplete check.
+The first check runs every saved flow. After an edit, a line such as
+`3 run, 6 unaffected` distinguishes replays from previously passing cases.
+Run `fp check --all` to force every replay and disable shared-start blocking.
+`fp flows` still uses fresh processes for every case.
+
+The guard compiles changed code before selection. A pass can be reused
+only for edits confined to typed function or method bodies which the Dart
+VM reported as uncompiled in **every** observed isolate. The comparison
+retains other code, including signatures, overrides, constructors,
+initializers, defaults and constants. A missing report, a short-lived
+isolate, a failing check or an unsupported probe leaves the case eligible
+for replay. Changes to fixtures, dependencies, assets and configuration
+invalidate all cases. Coverage and source fingerprints live under
+`.dart_tool/flutterpilot/`. Keep source, package resolution and external
+inputs fixed during a run. Timing, clocks and data outside the fixture
+can vary independently of edits. Use `--all` for that kind of test.
+
 A live reload needs a structured `clean` verdict. An unverified reload or
 one from a server that omits the verdict counts as incomplete.
 
 `fp check --install` adds a Stop hook for Claude Code or Codex. Trust it
 in Codex with `/hooks`. Changed Dart files under the app's or local packages'
-`lib/`, saved flows and scenarios trigger it. It stays silent on unchanged turns and success. On failure
+`lib/`, saved flows, scenarios, launch configuration, package specifications
+and declared assets trigger it. It stays silent on unchanged turns and success. On failure
 it exits 2 and sends the first failure as soon as it arrives, up to three
-continuations. Run `fp check` manually after editing only assets.
+continuations.
 With the Riverpod plugin a failure also names an error the app caught and
 kept in its state, with the line that threw it.
 
@@ -76,11 +94,12 @@ recompiles the changes before launching. Other changes require assembly.
 Keep packages resolved and the checkout fixed during a run.
 
 Previous failures run first. Other hints include literals in edited code
-and files that created widgets on the last screen. The first error includes
+and files the last successful replay executed. The first error includes
 its cause when available. Repeats point to the first flow. Screenshots go
 under `flutterpilot/reports/`. A compile failure prevents replay.
 
-When two checks hit the same Dart error at the same initial `wait_for`,
+When retrying known failures without a Dart edit, if two checks hit the
+same Dart error at the same initial `wait_for`,
 `fp check` can mark remaining cases with that exact wait, fixed clock,
 mocks and size **BLOCKED**. Those cases did not run. The command exits 1.
 Use `fp flows` to execute each file independently in a fresh process.
@@ -100,6 +119,24 @@ The same HTTP guard and isolation limits described below apply from
 startup. The explorer can press any visible button, including Submit.
 Use only apps whose requests go through that guard. Never point other
 clients, background isolates or native code at real services.
+
+For a quick search after a Dart edit, use `fp explore --changed` (40 seconds
+after building, adjustable with `--seconds`). Use the same `--scenario` as
+the flows. It tries compatible saved paths whose coverage includes edited
+files and prioritizes controls created there. Unsupported actions and
+unmatched fixtures can limit that search. The report lists attempts.
+Use synthetic inputs as for regular exploration.
+
+A successful full check, a successful check with replays, or a regular
+exploration build keeps one reference kernel under `.dart_tool/flutterpilot/`.
+Changed exploration compares reproduced errors and overflows by driving
+the same path twice against that earlier kernel with the same mocks.
+It reports two clean reference runs, an earlier failure, or unknown origin.
+An earlier failure counts even if its line or message changed. An absent
+or incompatible baseline, changed assets, blocked HTTP or an incomplete
+comparison cannot establish a regression. The comparison describes the
+observed runs only. Confirmed findings still create regression cases
+and exit 1, including previously observed issues.
 
 For a first set of passing regression checks, run `fp explore --save-flows`.
 Use synthetic data. The explorer tries short paths of up to five taps

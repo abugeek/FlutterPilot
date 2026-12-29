@@ -7,6 +7,7 @@ Future<int> runExplore(
   required int seed,
   String? scenario,
   bool saveFlows = false,
+  bool changed = false,
 }) async {
   root = root.absolute;
   if (workers < 1 || workers > 3 || seconds < 1) {
@@ -28,10 +29,51 @@ Future<int> runExplore(
     stdout.writeln(
       'Headless only. SDK HTTP mocked, unmatched requests blocked; raw sockets and other isolates are outside this guard.',
     );
+    final inputs = GuardInputs(root, headlessPackageConfig(root));
+    final impact = FlowImpact(inputs);
+    final reference = changed ? impact.reference(snapshot) : null;
+    if (changed && impact.changed.isEmpty) {
+      // No guard history in a fresh checkout. Git is a priority hint only.
+      try {
+        final diff = await Process.run('git', [
+          'diff',
+          '--name-only',
+          '--relative',
+          'HEAD',
+          '--',
+          'lib',
+        ], workingDirectory: root.path);
+        if (diff.exitCode == 0) {
+          impact.changed.addAll(
+            const LineSplitter().convert(diff.stdout as String),
+          );
+        }
+      } on ProcessException {
+        // Not a Git checkout or Git unavailable. Use creation sites only.
+      }
+    }
     if (await build.assemble(stdout, snapshot: snapshot) != 0) return 2;
     stdout.writeln(
       'Build ${timer.elapsedMilliseconds}ms. $workers workers, seed $seed, ${seconds}s.',
     );
+    final after = GuardInputs(root, headlessPackageConfig(root));
+    if (after.rebuild(inputs) ||
+        after.changed(inputs).isNotEmpty ||
+        after.fixturesChanged(inputs)) {
+      throw StateError(
+        'Inputs changed during the build. Run fp explore again.',
+      );
+    }
+    if (changed) {
+      stdout.writeln('Edited files: ${impact.changed.take(8).join(", ")}');
+      if (reference == null) {
+        stdout.writeln(
+          'No comparable earlier build. Findings have unknown origin. Run fp check --all or fp explore before editing for a baseline.',
+        );
+      }
+    } else {
+      impact.rememberBuild(File('${snapshot.path}/kernel_blob.bin'));
+    }
     return await _search(
       build,
       snapshot,
@@ -41,6 +83,8 @@ Future<int> runExplore(
       seed,
       seconds,
       saveFlows,
+      changed ? impact : null,
+      reference,
     );
   } finally {
     await build.close();
@@ -50,12 +94,16 @@ Future<int> runExplore(
 
 /// Each path starts over. Workers share neither an app nor a back stack.
 class _Frontier {
-  _Frontier(int seed) : random = Random(seed);
+  _Frontier(int seed, this.edits) : random = Random(seed);
+  final Set<String> edits;
+
   final Random random;
   final states = <String>{}, routes = <String>{}, tried = <String>{};
   final controls = <String, String>{};
-  final queues = List.generate(4, (_) => Queue<(_Path, String?)>());
+  final queues = List.generate(5, (_) => Queue<(_Path, String?)>());
   final queued = <String>{};
+  // A saved path can finish before its parent screen is catalogued.
+  final seeded = <String, String?>{};
   int get pending => queues.fold(0, (n, q) => n + q.length);
   (_Path, String?) take() =>
       queues.firstWhere((q) => q.isNotEmpty).removeFirst();
@@ -76,8 +124,12 @@ class _Frontier {
           path.any((s) => jsonEncode(s) == jsonEncode(steps.first))) {
         return;
       }
-      if (next.length <= 7 && queued.add(jsonEncode(next))) {
-        actions.add((priority, next, id));
+      if (next.length > 7) return;
+      final key = jsonEncode(next);
+      if (id != null && seeded.containsKey(key)) seeded[key] = id;
+      if (queued.add(key)) {
+        final direct = id != null && edits.any((file) => id.contains('$file:'));
+        actions.add((direct && priority <= 1 ? 0 : priority + 1, next, id));
       }
     }
 
@@ -234,6 +286,8 @@ Future<int> _search(
   int seed,
   int seconds,
   bool saveFlows,
+  FlowImpact? impact,
+  File? reference,
 ) async {
   final timer = Stopwatch()..start();
   Duration left() => Duration(seconds: seconds) - timer.elapsed;
@@ -241,7 +295,8 @@ Future<int> _search(
   // On a busy machine the search left no time to replay a single journey
   // three times. Saving gets half as long again, until there are five.
   Duration verifyLeft() => left() + Duration(seconds: seconds ~/ 2);
-  final frontier = _Frontier(seed);
+  final frontier = _Frontier(seed, impact?.changed ?? const {});
+  final comparisons = <String, String>{};
   final journeys = saveFlows ? _Journeys() : null;
   final shapes = <String>{};
   final probeSeed = {...init, 'exploreTemplate': true};
@@ -282,17 +337,55 @@ Future<int> _search(
     return r;
   }
 
-  final checks = Queue<(String, _Path)>();
+  final checks = Queue<Future<void> Function()>();
+
+  // Share the same worker limit and deadline. Keep the full path for
+  // comparison: a reduced path can exercise different pre-edit code.
+  void compare(String id, _Path path) {
+    var clean = 0;
+    for (var i = 0; i < 2; i++) {
+      checks.add(() async {
+        final old = await _Probe(
+          _FlowRun(build, snapshot)..reference = reference,
+          probeSeed,
+          path,
+        ).run(left());
+        runs++;
+        final outcome = old.unmocked
+            ? 'blocked'
+            : old.error ??
+                  (old.screen == null
+                      ? 'incomplete'
+                      : old.issues.isEmpty
+                      ? 'clean'
+                      : old.issues.keys.join(', '));
+        attempts.add('Reference ${_describe(path)}: $outcome');
+        if (old.error != null || old.unmocked || old.screen == null) return;
+        if (old.issues.isNotEmpty) {
+          // A source line shift or a different message can be the old defect.
+          comparisons[id] = 'Earlier build also failed on this path';
+        } else if (++clean == 2) {
+          comparisons[id] =
+              'Observed only after edits on this path (2 clean reference replays)';
+        }
+      });
+    }
+  }
+
   Future<void> confirm(String id, _Path path) async {
     // Exhaustive for short cases. A seven-step path has 127 proper
     // subsequences: on longer paths try dropping one step at a time.
-    for (final subset in reductionCandidates(path)) {
-      if (!available()) return;
-      final key = jsonEncode(subset);
-      final issues = explored[key] ??= (await run(subset)).issues.keys.toSet();
-      if (issues.contains(id)) {
-        path = subset;
-        break;
+    if (impact == null) {
+      for (final subset in reductionCandidates(path)) {
+        if (!available()) return;
+        final key = jsonEncode(subset);
+        final issues = explored[key] ??= (await run(
+          subset,
+        )).issues.keys.toSet();
+        if (issues.contains(id)) {
+          path = subset;
+          break;
+        }
       }
     }
     for (var i = 0; i < 2; i++) {
@@ -309,27 +402,46 @@ Future<int> _search(
   Future<void> visit(_Path path, String? control) async {
     final r = await run(path);
     explored[jsonEncode(path)] = r.issues.keys.toSet();
-    if (r.error != null || r.unmocked) return;
+    if (r.error != null || r.unmocked) {
+      frontier.seeded.remove(jsonEncode(path));
+      return;
+    }
     journeys?.consider(path, r);
     if (control != null) frontier.tried.add(control);
     if (r.screen case final screen?) frontier.expand(screen, path);
     for (final id in r.issues.keys) {
-      if (attempted.add(id)) checks.add((id, path));
+      if (!attempted.add(id)) continue;
+      checks.add(() => confirm(id, path));
+      final issue = r.issues[id]!;
+      if (reference != null &&
+          (issue.kind == _Kind.exception || issue.kind == _Kind.overflow)) {
+        compare(id, path);
+      }
     }
   }
 
   frontier.queues.first.add(([], null));
+  if (impact != null) {
+    for (final path in _affectedPaths(build.root, impact, init)) {
+      final key = jsonEncode(path);
+      if (frontier.queued.add(key)) {
+        frontier.seeded[key] = null;
+        frontier.queues.first.add((path, null));
+      }
+    }
+    stdout.writeln('Prioritized ${frontier.queued.length} saved paths.');
+  }
   await drainSearch(workers, () {
     if (available() && checks.isNotEmpty) {
-      final (id, path) = checks.removeFirst();
-      return () => confirm(id, path);
+      return checks.removeFirst();
     }
     // Share both worker slots and the deadline with failure discovery.
     if (journeys != null &&
         !build.cancelled &&
         verifyLeft().inSeconds >= 4 &&
         (available() || journeys.saved.length < 5) &&
-        (frontier.queues.first.isEmpty || left().inSeconds <= seconds ~/ 3)) {
+        (frontier.queues.take(2).every((q) => q.isEmpty) ||
+            left().inSeconds <= seconds ~/ 3)) {
       final steps = journeys.take();
       if (steps != null) {
         return () async {
@@ -361,6 +473,11 @@ Future<int> _search(
     'flutterpilot/reports/${path_pkg.basename(snapshot.path)}/report.txt',
   );
   final report = reportFile.parent..createSync(recursive: true);
+  for (final path in frontier.seeded.entries) {
+    if (explored.containsKey(path.key) && path.value != null) {
+      frontier.tried.add(path.value!);
+    }
+  }
   final missed = [
     for (final e in frontier.controls.entries)
       if (!frontier.tried.contains(e.key)) e.value,
@@ -416,6 +533,11 @@ Future<int> _search(
     );
     summary
       ..writeln('${i + 1}. ${f.issue} (${f.ms}ms)')
+      ..write(
+        impact == null
+            ? ''
+            : '   ${comparisons[f.issue.id] ?? "Origin unknown, comparison incomplete"}.\n',
+      )
       ..writeln('   ${_describe(f.steps)}')
       ..writeln(
         '   ${path_pkg.relative(shot.path, from: root.path)} · fp flows ${path_pkg.relative(file.path, from: root.path)}',
@@ -439,4 +561,38 @@ Future<int> _search(
           attempted.isNotEmpty
       ? 2
       : 0;
+}
+
+/// Use matching flows only for navigation. Never dispatch arbitrary steps,
+/// copy a fixture into another scenario or replay a partial transaction.
+Iterable<_Path> _affectedPaths(
+  Directory root,
+  FlowImpact impact,
+  Map init,
+) sync* {
+  for (final file in impact.inputs.scenarios.keys) {
+    if (path_pkg.basename(path_pkg.dirname(file)) != 'flows') continue;
+    final hits = impact.hits[path_pkg.basename(file)];
+    if (hits == null || !hits.any(impact.changed.contains)) continue;
+    try {
+      final flow = HeadlessFlow.read(root, File(file));
+      if (jsonEncode(Map.of(flow.seed)..remove('clock')) != jsonEncode(init)) {
+        continue;
+      }
+      final path = <_Step>[];
+      for (final raw in flow.steps) {
+        final step = chainStep(raw)!;
+        if (step.tool == 'assert_widget' ||
+            step.tool == 'wait_for' ||
+            step.tool == 'assert_recovered') {
+          continue;
+        }
+        _extension(step);
+        path.add(_step(step.tool, step.arguments));
+      }
+      if (path.isNotEmpty && path.length <= 7) yield path;
+    } catch (_) {
+      // Unsupported actions do not become exploration seeds.
+    }
+  }
 }
