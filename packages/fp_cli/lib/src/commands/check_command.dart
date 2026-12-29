@@ -118,6 +118,10 @@ class CheckCommand extends Command<void> {
     final check = ChangeCheck(project);
     final edit = check.lastEdit();
     final (:ran, :problem) = await _check(project);
+    if (_unfinished) {
+      exitCode = 1;
+      return;
+    }
     if (ran && problem == null) check.done(edit);
     if (!ran) stdout.writeln('Not checked: $problem');
     if (problem != null) exitCode = 1;
@@ -133,13 +137,25 @@ class CheckCommand extends Command<void> {
     final before = input['stop_hook_active'] == true ? check.blocks : 0;
     if (before >= ChangeCheck.maxBlocks) return check.done(edit);
     final (:ran, :problem) = await _check(project);
+    if (_unfinished) {
+      // Tell the person and let the agent finish: it has nothing to fix.
+      // The edit stays unchecked, so the next turn tries again.
+      stdout.writeln(
+        jsonEncode({
+          'systemMessage':
+              'FlutterPilot check ran out of time. No failure was found, but '
+              'the change is not verified. Run fp flows.',
+        }),
+      );
+      return;
+    }
     if (!ran) return check.done(edit);
     check.done(edit, blocks: problem == null ? 0 : before + 1);
     if (problem == null) return;
     stderr.writeln(
       'FlutterPilot check failed. '
-      'Fix this before you finish. If your changes are not the cause, say so '
-      'and finish.',
+      'Check the failed step against the request. Accept only intentional changes. '
+      'Fix regressions and run fp check. If unrelated, explain and finish.',
     );
     exitCode = 2;
   }
@@ -166,17 +182,20 @@ class CheckCommand extends Command<void> {
   static ({bool ran, String? problem}) _notRun(String why) =>
       (ran: false, problem: why);
 
+  /// Out of time with no failure found: neither a pass nor a problem.
+  bool _unfinished = false;
+
   /// `ran` is false when there is no app to ask; `problem` then says why.
   Future<({bool ran, String? problem})> _check(String project) async {
     final hook = argResults!['hook'] as bool;
     final guard = FlowGuard(project);
     final flows = guard.hasFlows;
+    final problems = <String>[];
     try {
       final server = await SmokeCommand.serverCommand(
         project,
         executable: argResults!['server'] as String?,
       );
-      final problems = <String>[];
       void report(String line) {
         if (!hook) {
           stdout.writeln(line);
@@ -186,6 +205,7 @@ class CheckCommand extends Command<void> {
           stderr.writeln(line);
         }
         if (line.startsWith('FAIL ')) problems.add(line);
+        if (line.startsWith('UNFINISHED ')) _unfinished = true;
       }
 
       final results = await Future.wait([
@@ -209,7 +229,11 @@ class CheckCommand extends Command<void> {
       } else {
         return reload;
       }
-      if (flows && results.last.problem != null && problems.isEmpty) {
+      if (problems.isNotEmpty) _unfinished = false;
+      if (flows &&
+          results.last.problem != null &&
+          problems.isEmpty &&
+          !_unfinished) {
         report('FAIL Flow checks incomplete.');
       }
       return (
@@ -219,6 +243,7 @@ class CheckCommand extends Command<void> {
     } catch (e) {
       final message = 'Check incomplete: $e';
       stderr.writeln(message);
+      if (e is TimeoutException && problems.isEmpty) _unfinished = true;
       return (ran: true, problem: message);
     }
   }

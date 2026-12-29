@@ -15,6 +15,11 @@ class HeadlessFlow {
   final String _path;
   final String _source;
 
+  String changeId(int step, String text) {
+    final hash = sha256.convert(utf8.encode(jsonEncode([_source, step, text])));
+    return '${path_pkg.basenameWithoutExtension(name)}:$step:${hash.toString().substring(0, 16)}';
+  }
+
   String location(int step) {
     final tools = RegExp(r'"tool"\s*:').allMatches(_source).toList();
     if (tools.length != steps.length || step < 1 || step > steps.length) {
@@ -305,7 +310,7 @@ Future<bool> _runFlow(
   Directory snapshot,
   HeadlessFlow flow,
   int index,
-  String reportName,
+  String? reportName,
   void Function(String) emit,
   _GuardShell? warm,
   FlowFailures batch, {
@@ -314,7 +319,7 @@ Future<bool> _runFlow(
 }) async {
   final run = _FlowRun(build, snapshot, warm);
   if (chainStep(flow.steps.last)?.tool == 'assert_recovered') {
-    return _replayProbe(run, flow, index, reportName, emit);
+    return _replayProbe(run, flow, index, reportName!, emit);
   }
   final call = run.call;
   final server = run.server;
@@ -349,6 +354,27 @@ Future<bool> _runFlow(
       failures.add(
         '${step == null ? "chain" : "step $step ${tool ?? ""}"}: ${_brief(reason)}${expected == null ? "" : " Expected ${_brief(expected)}."}',
       );
+      if (reportName != null &&
+          tool == 'assert_widget' &&
+          step is int &&
+          expected is String) {
+        try {
+          final screen = await server._callExtensionRaw(
+            'ext.flutterpilot.crawlScreen',
+            {'explore': 'true'},
+          );
+          final tip = flowChangeHint(build.root, flow, step, screen.data);
+          if (tip != null) failures.add(tip);
+        } catch (_) {
+          // Optional evidence must not mask the original failure.
+        }
+      }
+    }
+    if (reportName == null &&
+        failures.isEmpty &&
+        flow.steps.any((s) => chainStep(s)?.tool == 'enter_text') &&
+        verdict?['recordableText'] != true) {
+      failures.add('Replay did not approve every input field.');
     }
     completed = failures.isEmpty;
     if (completed) batch.reached(flow);
@@ -422,7 +448,8 @@ Future<bool> _runFlow(
   final where = failedStep == null ? flow.name : flow.location(failedStep);
   final reported = batch.report(flow, failedStep, cause, failures, emit);
   try {
-    if ((failures.isNotEmpty || run.missed.existsSync()) &&
+    if (reportName != null &&
+        (failures.isNotEmpty || run.missed.existsSync()) &&
         server._vmService != null) {
       final shot = await call('capture_screenshot');
       final image = shot.content.whereType<ImageContent>().first;
@@ -482,15 +509,18 @@ Future<int> _runFlows(
   Directory root,
   int workers,
   List<String> paths,
-  void Function(String) emit, [
+  void Function(String) emit, {
   _Guard? guard,
   bool all = false,
-]) async {
+  List<HeadlessFlow>? trials,
+}) async {
   if (workers < 1) throw const FormatException('Use a positive worker count.');
   root = root.absolute;
   final timer = Stopwatch()..start();
   final dir = Directory('${root.path}/flutterpilot/flows');
-  final files = paths.isNotEmpty
+  final files = trials != null
+      ? <File>[]
+      : paths.isNotEmpty
       ? paths.map(File.new).toList()
       : (dir
             .listSync(followLinks: false)
@@ -505,10 +535,13 @@ Future<int> _runFlows(
             })
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path)));
-  if (files.isEmpty) throw const FormatException('No flows found.');
+  if (trials == null && files.isEmpty) {
+    throw const FormatException('No flows found.');
+  }
   // Include the fixtures and launch command we actually read in this run.
   final inputs = GuardInputs(root, headlessPackageConfig(root));
-  final flows = <HeadlessFlow>[];
+  final flows = <HeadlessFlow>[...?trials];
+  final total = trials?.length ?? files.length;
   for (final file in files) {
     try {
       flows.add(HeadlessFlow.read(root, file));
@@ -517,7 +550,7 @@ Future<int> _runFlows(
     }
   }
   if (flows.isEmpty) {
-    emit('0/${files.length} passed');
+    emit('0/$total passed');
     return 1;
   }
   final command = launchCommandFor(root, device: headless).command;
@@ -535,8 +568,8 @@ Future<int> _runFlows(
   final parent = File(headlessEntrypointFile(root)).parent
     ..createSync(recursive: true);
   final batch = FlowFailures();
-  final invalid = files.length - flows.length;
-  final impact = paths.isEmpty ? FlowImpact(inputs) : null;
+  final invalid = total - flows.length;
+  final impact = paths.isEmpty && trials == null ? FlowImpact(inputs) : null;
   var skipped = 0;
   if (guard != null) {
     await guard.prepare(candidate, inputs, emit);
@@ -545,7 +578,7 @@ Future<int> _runFlows(
         (flow) =>
             !guard.failed.contains(flow.name) && impact!.unaffected(flow.name),
       );
-      skipped = files.length - flows.length - invalid;
+      skipped = total - flows.length - invalid;
     }
     final order = {
       for (final flow in flows) flow: guard.priority(flow, impact!),
@@ -573,7 +606,7 @@ Future<int> _runFlows(
     if (guard == null) {
       final cache = FlowCache(inputs);
       final code = await build.assemble(
-        stdout,
+        trials == null ? stdout : stderr,
         snapshot: snapshot,
         cache: cache,
       );
@@ -599,7 +632,7 @@ Future<int> _runFlows(
           snapshot,
           flow,
           index + 1,
-          reportName,
+          trials == null ? reportName : null,
           emit,
           warm,
           batch,
@@ -609,6 +642,7 @@ Future<int> _runFlows(
           passed++;
         } else {
           guard?.failed.add(flow.name);
+          if (trials != null) next = flows.length;
         }
         if (warm != null && (warm.retire || !ok)) {
           await warm.stop();
@@ -633,7 +667,7 @@ Future<int> _runFlows(
     }
     if (impact != null && !build.cancelled && after.cacheable) {
       impact.save();
-      if (passed > 0 && passed + skipped == files.length) {
+      if (passed > 0 && passed + skipped == total) {
         impact.rememberBuild(
           File(path_pkg.join(snapshot.path, 'kernel_blob.bin')),
         );
@@ -644,17 +678,179 @@ Future<int> _runFlows(
         '${next - batch.blocked} run, $skipped unaffected. Run all with fp check --all.',
       );
     }
-    if (skipped == files.length && !build.cancelled) return 0;
+    if (skipped == total && !build.cancelled) return 0;
     emit(
-      '$passed/${files.length - skipped} passed in ${timer.elapsedMilliseconds}ms'
+      '$passed/${total - skipped} passed in ${timer.elapsedMilliseconds}ms'
       '${batch.blocked == 0 ? "" : ", ${batch.blocked} blocked (fp flows runs each)"}'
       '${build.cancelled ? " (cancelled)" : ""}',
     );
-    return !build.cancelled && passed + skipped == files.length ? 0 : 1;
+    return !build.cancelled && passed + skipped == total ? 0 : 1;
   } finally {
     if (guard == null) {
       await build.close();
       snapshot.deleteSync(recursive: true);
     }
   }
+}
+
+/// Confirm in-memory cases on disk code. No provisional flow, failure
+/// screenshot or stdout (MCP transport), and no live writer pin on the
+/// private VMs. A failed replay must never cause a retry on the live app.
+Future<String?> _saveTaskFlows(
+  Map<File, HeadlessFlow> cases,
+  StringBuffer message,
+  bool Function() current,
+  ToolProgress progress,
+) async {
+  final root = cases.keys.first.parent.parent.parent;
+  final failures = <String>[];
+  var stage = 'Building for fresh replay';
+  final heartbeat = progress.requested
+      ? Timer.periodic(progress.heartbeat, (_) => progress.tick(stage))
+      : null;
+  try {
+    await progress.tick(stage);
+    final result = await runZoned(
+      () => _runFlows(root, 2, const [], (line) {
+        if (line.startsWith('Build +')) {
+          stage = 'Checking flows in fresh apps';
+        }
+        if (line.startsWith('FAIL ')) failures.add(line);
+      }, trials: [...cases.values, ...cases.values]),
+      zoneValues: {_SessionCall: null},
+    );
+    if (result != 0) {
+      return 'Nothing saved. Fresh replay failed: ${failures.firstOrNull ?? "Build or replay incomplete."} Include setup from startup.';
+    }
+    if (progress.cancelled || !current()) {
+      return 'Cancelled or app changed. Nothing saved.';
+    }
+    for (final MapEntry(key: file, value: flow) in cases.entries) {
+      newProjectFile(
+        root.path,
+        file.path,
+      ).createSync(recursive: true, exclusive: true);
+      file.writeAsStringSync('${flow._source}\n');
+      message.write('\nSaved ${flow._path} after 2 fresh replays.');
+    }
+    return null;
+  } catch (e) {
+    return 'Cannot finish saving. ${_brief(e)}';
+  } finally {
+    heartbeat?.cancel();
+  }
+}
+
+final _changeName = RegExp(r'^[a-z0-9_][a-z0-9_-]*$');
+final _changeText = RegExp(r'^[\p{L}\p{M}0-9 .,!:()-]+$', unicode: true);
+
+/// Offer an observed alternative, never a verdict that it is correct.
+/// No form values, hidden screens, guesses between ties or shell syntax.
+String? flowChangeHint(
+  Directory root,
+  HeadlessFlow flow,
+  int step,
+  Map? screen,
+) {
+  final name = path_pkg.basenameWithoutExtension(flow.name);
+  if (!_changeName.hasMatch(name) ||
+      !path_pkg.equals(flow._path, 'flutterpilot/flows/$name.json') ||
+      screen?['loading'] != false) {
+    return null;
+  }
+  final args = chainStep(flow.steps[step - 1])?.arguments;
+  final old = args?['text'];
+  if (old is! String ||
+      args?['exact'] != true ||
+      args!.keys.any((k) => k != 'exact' && k != 'text') ||
+      !TaskFlow.publicLabel(old)) {
+    return null;
+  }
+  final labels =
+      (screen?['labels'] as List?)?.whereType<String>().toSet() ?? {};
+  if (labels.contains(old)) return null;
+  final copy = TaskCopy(Directory('${root.path}/lib'));
+  final words = old.toLowerCase().split(' ').where((w) => w.length > 2).toSet();
+  final observed = labels
+      .where(
+        (s) =>
+            labels.length == 1 ||
+            s.toLowerCase().split(' ').any(words.contains),
+      )
+      .singleOrNull;
+  if (observed == null ||
+      !_changeText.hasMatch(observed) ||
+      !copy.permits(observed)) {
+    return null;
+  }
+  return 'Step $step expected "$old", saw "$observed" on screen. Only if intended: '
+      "fp flows --accept ${flow.changeId(step, observed)} '$observed'";
+}
+
+/// A user-requested replacement, bound to the exact file and proposed text.
+/// Recheck after replay so an edit made in the meantime is never accepted.
+Future<int> acceptFlowChange(
+  Directory root,
+  String id,
+  String text, {
+  int workers = 2,
+}) async {
+  final parts = id.split(':');
+  if (parts.length != 3 ||
+      !_changeName.hasMatch(parts.first) ||
+      !_changeText.hasMatch(text)) {
+    throw const FormatException('Use the command from the failed check.');
+  }
+  final file = File('${root.path}/flutterpilot/flows/${parts.first}.json');
+  void regular() {
+    for (final entry in [file, file.parent, file.parent.parent]) {
+      if (FileSystemEntity.isLinkSync(entry.path)) {
+        throw const FormatException('Cannot update linked flows.');
+      }
+    }
+  }
+
+  regular();
+  final old = HeadlessFlow.read(root, file);
+  final step = int.tryParse(parts[1]) ?? 0;
+  if (step < 1 ||
+      step > old.steps.length ||
+      old.changeId(step, text) != id ||
+      !TaskCopy(Directory('${root.path}/lib')).permits(text)) {
+    throw const FormatException('Stale or invalid change. Run fp check again.');
+  }
+  final raw = jsonDecode(old._source);
+  final steps = raw is List ? raw : raw['steps'] as List;
+  final target = steps[step - 1];
+  if (target['tool'] != 'assert_widget' ||
+      target['arguments']['exact'] != true ||
+      target['arguments']['text'] is! String) {
+    throw const FormatException('Expected an exact text assertion.');
+  }
+  target['arguments']['text'] = text;
+  final source = '${const JsonEncoder.withIndent('  ').convert(raw)}\n';
+  final flow = HeadlessFlow.parse(root, file, source);
+  if (await _runFlows(
+        root,
+        workers,
+        [],
+        stdout.writeln,
+        trials: [flow, flow],
+      ) !=
+      0) {
+    return 1;
+  }
+  final temp = File('${file.path}.$pid.tmp')..createSync(exclusive: true);
+  try {
+    temp.writeAsStringSync(source);
+    regular();
+    if (file.readAsStringSync() != old._source) {
+      throw StateError('Flow changed during replay.');
+    }
+    temp.renameSync(file.path);
+  } finally {
+    if (temp.existsSync()) temp.deleteSync();
+  }
+  stdout.writeln('Accepted step $step in ${old._path}.');
+  return 0;
 }

@@ -134,6 +134,30 @@ done
         expect(said, isNot(contains('Could not initialize')));
         expect(await hook.exitCode, 0);
       }
+
+      // Out of time is neither a pass nor something for the agent to fix.
+      File(
+        '${root.path}/flutterpilot/flows/a.json',
+      ).createSync(recursive: true);
+      final guard = '${root.path}/.dart_tool/flutterpilot';
+      server.writeAsStringSync(
+        server.readAsStringSync().replaceFirst('while read', '''
+case "\$*" in *--flow-guard*)
+  printf '%s\\n' '"UNFINISHED Still running"' 1 >> "$guard/guard.\$(cat "$guard/guard.request")"
+  exit;;
+esac
+while read'''),
+      );
+      Future<ProcessResult> check(List<String> args) => Process.run(
+        Platform.resolvedExecutable,
+        [cli, 'check', ...args, '-p', root.path, '--server', server.path],
+      );
+      for (var i = 0; i < 2; i++) {
+        final hook = await check(['--hook']);
+        expect(hook.exitCode, 0, reason: '${hook.stderr}');
+        expect(hook.stdout, contains('not verified'), reason: 'run $i');
+      }
+      expect((await check([])).exitCode, 1);
     },
     testOn: '!windows',
     timeout: const Timeout(Duration(minutes: 2)),

@@ -6,13 +6,13 @@ library;
 /// demand keep this in context instead): how to start and what not to
 /// repeat. What a single tool does belongs in its description.
 const serverInstructions = '''
-FlutterPilot drives a running Flutter app in debug or profile mode.
-- Start with get_app_summary for route, controls, errors and capabilities. Use launch_app if needed ("headless": no window). Without fp_sdk, inspection only.
+Start with get_app_summary. If idle with fp_sdk, call launch_app(device: "headless"). Without fp_sdk, inspect only.
+- Before editing, drive a nearby transaction that must keep working. End with assert_widget. Edit, hot_reload, then check the new result in execute_action_chain ending with assert_widget. Add saveFlow: "checkout", includePrevious: true to this last chain to replay and save both for fp check. Use public labels and synthetic input ("sample" or 1–3 digits). Run fp check.
 - Find a widget by its key, a selector ("ElevatedButton['Log in']") or its visible text.
 - When the steps are known, send them in one call: fill_form, execute_action_chain, tap_widget(waitFor: ...).
-- Actions return route, widget changes, controls and errors. Read them before rechecking. Verify outcomes with assert_widget or wait_for.
-- For UI work, match the brief and app theme. Inspect a related screen with audit_screen_health(designQuality: true, preview: true). Add screenshot: true to tap_widget, navigate_to, execute_action_chain or hot_reload. For a design audit too use review: true on chains or reloads. Check narrow widths and large type.
-- Keep the app running. After Dart edits use hot_reload, then check errors; after the last one, look at the changed screen before you say it is done. hot_reload(restart: true) resets state and reruns main(). Use launch_app(relaunch: true) for pubspec.yaml, assets or native changes.''';
+- Actions report route, changes, controls and errors. Read before rechecking.
+- For UI work, inspect a related screen with audit_screen_health(designQuality: true, preview: true). Use screenshot: true on taps or review: true on chains or reloads. Check narrow widths and large type.
+- Keep the app running. Use hot_reload(restart: true) for main() or static changes. Relaunch for pubspec.yaml, assets or native changes.''';
 
 /// The body of the `flutterpilot_guide` prompt, from guidance/guide.md.
 const guidePrompt = '''
@@ -39,7 +39,7 @@ Use `diff: true` to skip repeats.
 - `enter_text(key, text)` sets a field. Pass "" to clear or `press_key("enter")` to submit.
 - `press_key(key)` handles Tab, Escape, arrows and shortcuts. Back dismisses the Android keyboard first and never quits at root.
 - `fill_form(fields, submitWith)` sets fields and checkboxes
-- `execute_action_chain(steps)` takes `[{tool, arguments}]`. Add `saveFlow: "search"` with `assert_widget` to save a passing chain for `fp check`. Use test data.
+- `execute_action_chain(steps)` takes `[{tool, arguments}]`. Assert a nearby journey before editing. After `hot_reload`, assert the new result with `saveFlow: "search", includePrevious: true`. Synthetic data only.
 - `gesture_widget(key, gesture)` - swipe (direction, distance), drag (fromKey, toKey), pinch (scale), focus, slide (value); `scroll_into_view`, `toggle_checkbox` (also a checkbox inside a tappable row)
 - `navigate_to(route)` — jump to a route (action push/replace with go_router; deepLink:true)
 Read route, diff and controls before rechecking.

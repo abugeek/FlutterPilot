@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:logging/logging.dart' as logging;
 import 'package:mcp_dart/mcp_dart.dart';
@@ -71,6 +72,7 @@ import 'src/sql_hints.dart';
 import 'src/start_command.dart';
 import 'src/structured_results.dart';
 import 'src/test_writer.dart';
+import 'src/task_flow.dart';
 import 'src/tool_annotations.dart';
 import 'src/truncation.dart';
 import 'src/tool_profiles.dart';
@@ -363,6 +365,8 @@ abstract class _FlutterPilotServerBase {
   /// Between generate_test(start) and generate_test(name): mocks are
   /// recorded too.
   bool _recordingTest = false;
+  TaskFlow _taskFlow = TaskFlow();
+  _DevicePin? _taskDevice;
 
   /// Adds a step only the server sees (a mocked response) to the recording.
   Future<void> _noteTestStep(Map<String, dynamic> step) async {
@@ -2304,7 +2308,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
                   'on a new port). If it restarted, call register_device(id: '
                   '"$deviceId", uri: <new URI>); list_connected_devices shows '
                   'the others.'
-            : 'No running Flutter app found. ${VmDiscoveryService.howToStart}',
+            : 'No running Flutter app found. ${nextLaunch(_discoveryRoots)}',
         ErrorCategory.connectionLost,
       );
     }

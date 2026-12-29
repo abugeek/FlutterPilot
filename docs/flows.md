@@ -194,11 +194,53 @@ confirmed findings in the coverage reported.
 
 ## Record while driving
 
-Add `saveFlow: "search"` to `execute_action_chain` with an `assert_widget`.
-The server saves the successful in-app chain to a new file. Include
-`scenario: "local"` if replay needs an existing mocks-only scenario at startup.
-This selects the scenario for replay only. Run `fp check` to verify that the
-steps work from startup. For a generated Dart integration test use
+Use a trusted test app with synthetic data. Before editing, exercise one
+nearby transaction that should stay the same. Finish with an explicit
+`assert_widget`. For example, add an item, pay, then assert the receipt.
+Edit the code and call `hot_reload`. Check the new behavior in one call.
+
+```json
+{
+  "name": "execute_action_chain",
+  "arguments": {
+    "saveFlow": "wrap",
+    "includePrevious": true,
+    "steps": [
+      {"tool":"tap_widget","arguments":{"key":"Wrap order"}},
+      {"tool":"assert_widget","arguments":{"text":"Wrapped 2 pears","exact":true}}
+    ]
+  }
+}
+```
+
+With a checked journey before the reload, this saves `wrap-before.json`
+and `wrap.json`. A normal reload preserves state, so the second flow includes
+the entire first journey. After a restart, supply the setup again. If you
+already drove and asserted both outcomes, use `steps: []` with the two options
+above. Omit `includePrevious` to save just one self-contained chain.
+Use a new name each time. Select an existing mocks-only scenario with
+`scenario: "local"` for replay only.
+
+Each candidate must pass twice in fresh headless apps on the current disk
+code, with the isolation limits below. No replay runs on your live device.
+Run `fp check` to include older flows. Passing proves only the assertions you
+supplied. Never assert an existing bug as desired behavior.
+
+History stays in this MCP session’s memory for up to 80 simple steps. Use
+stable keys and public labels from Dart strings in `lib/` or small counts.
+For `enter_text`, use 1–3 digits, `sample`, `demo` or `test` in an SDK-approved
+field. Dynamic labels, localized strings and compound actions can be refused.
+After a failed or unsupported action, restart and drive the journey again.
+Switching devices or successfully saving clears the history.
+
+If an exact text assertion fails, look for the step, old text and a possible
+replacement on screen. For a single matching public label the failure offers
+`fp flows --accept` with the exact arguments. Review the change against the
+request first. Only that command updates the assertion, after two fresh
+passes and a check that the original file is unchanged. For ambiguous
+screens, fields or compound assertions, review the file manually.
+
+For a generated Dart integration test use
 `generate_test(start: true)` before driving and `generate_test(name: "search")`
 afterwards. For a simple chain, `exportAsTest: true` writes a **new** Dart
 file inside the app. Set `testFilePath` to override the default under

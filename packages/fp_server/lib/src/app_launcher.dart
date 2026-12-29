@@ -423,6 +423,35 @@ bool _isFlutterApp(Directory dir) {
   }
 }
 
+/// Read-only. Discovery can miss a build in progress, and launch.json
+/// can execute a script. Never start an app as a side effect of a read.
+String nextLaunch(List<Directory> roots) {
+  final apps = flutterAppsUnder(roots);
+  if (apps.length != 1) return VmDiscoveryService.howToStart;
+  final root = apps.single;
+  try {
+    if (runningLaunchLogs(root).isNotEmpty) {
+      return 'A launch is in progress or still running. Retry get_app_summary after the first frame.';
+    }
+    final custom = hasLaunchConfig(root);
+    if (custom && !launchConfigTakesDevice(root)) {
+      return 'Call launch_app() to use $launchConfigFile on its configured device. Headless needs a \${device} placeholder and fp_sdk.';
+    }
+    // Check resolution and SDK support without writing a wrapper.
+    headlessEntrypoint(root, 'lib/main.dart');
+    return 'Next: launch_app(device: "headless")${custom ? " using $launchConfigFile" : ""}, then get_app_summary(). '
+        'If already starting, wait for the first frame instead.';
+  } on FormatException catch (e) {
+    if (e.message.contains('fp init')) {
+      return 'Without fp_sdk, use flutter run then get_app_summary() for inspection only. '
+          'For headless, taps and checks, run fp init in the app first.';
+    }
+    return e.message;
+  } on FileSystemException {
+    return VmDiscoveryService.howToStart;
+  }
+}
+
 final _vmServiceUri = RegExp(
   r'(?:Dart VM Service|Debug service)[^\n]*?((?:http|ws)://(?:127\.0\.0\.1|localhost|\[::1\]):\d+/[^\s]*)',
 );

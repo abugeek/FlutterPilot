@@ -1514,10 +1514,12 @@ extension _WidgetExtensions on FlutterPilot {
       final trace = _ActionTrace.start(parameters, 'diff');
       final routeBefore = NavigationTracker.currentRoute;
       final treeBefore = PilotWidgetInspector.captureWidgetTree();
+      var recordable = false;
       final entered = await _enterTextInto(
         parameters['focused_element'] == 'true' ? null : target,
         text,
         trace: trace,
+        onRecordable: (safe) => recordable = safe,
       );
       if (entered.status != 'ok') {
         return ServiceExtensionResponse.error(
@@ -1532,7 +1534,12 @@ extension _WidgetExtensions on FlutterPilot {
         watchQuiet: false,
       );
       return ServiceExtensionResponse.result(
-        json.encode({'status': 'success', 'text': _echoText(text), ...after}),
+        json.encode({
+          'status': 'success',
+          'text': _echoText(text),
+          'recordableText': recordable,
+          ...after,
+        }),
       );
     });
 

@@ -29,6 +29,7 @@ class _SessionCall {
   final tentative = <String>{};
   bool requiresPin = false;
   bool unknown = false;
+  bool recordableText = false;
   bool sent = false;
   bool closed = false;
   bool get cancelled => closed || extra.signal.aborted;
@@ -304,6 +305,19 @@ extension _AgentSession on _FlutterPilotServerBase {
       final ticket = v != null && writing && !verifies
           ? checkpoint?.begin(v)
           : null;
+      // Observe outer calls only. A chain already contains its nested steps.
+      final track =
+          writing ||
+          switching ||
+          name == 'assert_widget' ||
+          name == 'wait_for' ||
+          name == 'run_on_devices';
+      if (switching || _taskDevice?.matches(_activeContext) == false) {
+        _taskFlow = TaskFlow();
+        _taskDevice = null;
+      }
+      final device = _activeContext;
+      if (track && device != null) _taskDevice ??= _DevicePin(device);
       CallToolResult result;
       try {
         result = await runZoned(
@@ -311,6 +325,7 @@ extension _AgentSession on _FlutterPilotServerBase {
           zoneValues: {_SessionCall: call},
         );
       } catch (_) {
+        if (track) _taskFlow.drop('Unknown result from $name.');
         if (ticket != null) {
           checkpoint!.complete(v!, ticket, 'unknown');
           return _sessionError(
@@ -318,6 +333,43 @@ extension _AgentSession on _FlutterPilotServerBase {
           );
         }
         rethrow;
+      }
+      // A name collision or other preflight refusal can be corrected
+      // without driving the transaction again. No live step ran.
+      final refusedSave =
+          name == 'execute_action_chain' &&
+          args['saveFlow'] != null &&
+          !call.sent &&
+          result.structuredContent?['status'] == 'refused';
+      if (track && !switching && !refusedSave) {
+        if (call.unknown ||
+            call.cancelled ||
+            result.isError ||
+            _taskDevice?.matches(_activeContext) != true) {
+          _taskFlow.drop('Failed or uncertain $name.');
+        } else if (name == 'hot_reload') {
+          _taskFlow.reload(restart: args['restart'].toString() == 'true');
+        } else if (name == 'execute_action_chain' && args['saveFlow'] != null) {
+          _taskFlow = TaskFlow();
+        } else if (name == 'execute_action_chain' && args['rows'] == null) {
+          final verdict = result.structuredContent;
+          final raw = args['steps'];
+          if (raw is List &&
+              verdict?['passed'] == true &&
+              verdict?['completedSteps'] == raw.length &&
+              verdict?['totalSteps'] == raw.length &&
+              raw.every((s) => chainStep(s) != null)) {
+            _taskFlow.add([
+              for (final s in raw) chainStep(s)!,
+            ], approved: verdict?['recordableText'] == true);
+          } else {
+            _taskFlow.drop('Incomplete chain.');
+          }
+        } else {
+          _taskFlow.add([
+            (tool: name, arguments: args),
+          ], approved: call.recordableText);
+        }
       }
       if (v != null &&
           checkpoint != null &&

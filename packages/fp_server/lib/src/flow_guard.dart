@@ -389,13 +389,16 @@ Future<void> serveFlowGuard(Directory project) async {
           3,
           [],
           send,
-          guard,
-          all,
+          guard: guard,
+          all: all,
         ).timeout(const Duration(seconds: 100));
       } catch (e) {
         await guard.close();
+        // Running out of time says nothing about the code.
         send(
-          'FAIL ${Redaction.text(e.toString()).split("\n").take(12).join("\n")}',
+          e is TimeoutException
+              ? 'UNFINISHED Flows still running after 100 s. Run fp flows, which has no limit.'
+              : 'FAIL ${Redaction.text(e.toString()).split("\n").take(12).join("\n")}',
         );
         result = 1;
         if (e is TimeoutException) closing = true;

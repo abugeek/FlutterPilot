@@ -674,6 +674,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         });
         if (res.isError) return res.toCallToolResult();
 
+        _SessionCall.current?.recordableText =
+            res.data?['recordableText'] == true;
         final shouldSubmit = p['submit'] == true;
         _ExtensionResult activeRes = res;
         if (shouldSubmit) {
@@ -3095,7 +3097,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             description: 'Repeat field edits + checks with {{column}} text.',
           ),
           'saveFlow': JsonSchema.string(
-            description: 'Name for fp check. Include assert_widget.',
+            description: 'Save after fresh replays. End with assert_widget.',
+          ),
+          'includePrevious': JsonSchema.boolean(
+            description: 'Include prior synthetic steps for saveFlow.',
           ),
           'scenario': JsonSchema.string(description: 'Mocks for saveFlow.'),
           'exportAsTest': JsonSchema.boolean(),
@@ -3118,6 +3123,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           ),
         );
         final save = p['saveFlow'] as String?;
+        final previous = p['includePrevious'] == true;
+        if (previous && save == null) {
+          return error('includePrevious needs saveFlow.');
+        }
         if (p['scenario'] != null && save == null) {
           return error('scenario needs saveFlow.');
         }
@@ -3147,6 +3156,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         }
         // Every step is validated before any runs (task 02): a malformed step
         // N means nothing was tapped or typed, on every path.
+        final finish = previous && requested == 0;
         final preflight = preflightChain(
           p['steps'],
           allowedTools: _chainStepTools,
@@ -3154,20 +3164,23 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           profileRefusal: stepProfileRefusal,
           gate: (tool, args) => _toolArgGates[tool]!(args),
         );
-        if (!preflight.ok) {
+        if (!finish && !preflight.ok) {
           return error(preflight.problem!, failedStep: preflight.problemStep);
         }
-        final steps = preflight.steps;
+        final steps = finish ? <ChainStep>[] : preflight.steps;
 
         final inApp = [for (final step in steps) ?inAppChainAction(step)];
         final typing = steps.any((s) => s.tool == 'enter_text');
         final export = p['exportAsTest'] == true;
+        final candidates = <File, HeadlessFlow>{};
         File? output;
         String? source;
         String? relative;
         if (save != null || export) {
           try {
-            if (save != null && !RegExp(r'^[a-z0-9_-]+$').hasMatch(save)) {
+            if (save != null &&
+                (!RegExp(r'^[a-z0-9_-]+$').hasMatch(save) ||
+                    !TaskFlow.publicLabel(save))) {
               return error('Use a lower_case flow name.');
             }
             if (((save != null || typing) && steps.length != inApp.length) ||
@@ -3181,16 +3194,41 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             final entry = id == null ? null : await _appEntrypoint(vm!, id);
             if (entry == null) return error('Cannot locate the running app.');
             if (save != null) {
-              relative = 'flutterpilot/flows/$save.json';
-              output = newProjectFile(entry.root, relative);
-              source = const JsonEncoder.withIndent('  ').convert({
-                'scenario': ?p['scenario'],
-                'steps': [
-                  for (final s in steps)
-                    {'tool': s.tool, 'arguments': s.arguments},
-                ],
-              });
-              HeadlessFlow.parse(Directory(entry.root), output, source);
+              if (p['scenario'] case final String scenario
+                  when !TaskFlow.publicLabel(scenario)) {
+                return error('Use a public scenario name.');
+              }
+              if (!steps.every(TaskFlow.safe)) {
+                return error(
+                  'Use public labels and synthetic input (1–3 digits, sample, demo or test).',
+                );
+              }
+              final history = previous ? _taskFlow : TaskFlow();
+              final copy = TaskCopy(Directory('${entry.root}/lib'));
+              for (final MapEntry(key: name, value: path)
+                  in history.plans(save, steps).entries) {
+                if (!path.every(copy.allows)) {
+                  return error(
+                    'Nothing saved. Use keys and labels from lib/ or small synthetic counts.',
+                  );
+                }
+                final file = newProjectFile(
+                  entry.root,
+                  'flutterpilot/flows/$name.json',
+                );
+                final json = const JsonEncoder.withIndent('  ').convert({
+                  'scenario': ?p['scenario'],
+                  'steps': [
+                    for (final s in path)
+                      {'tool': s.tool, 'arguments': s.arguments},
+                  ],
+                });
+                candidates[file] = HeadlessFlow.parse(
+                  Directory(entry.root),
+                  file,
+                  json,
+                );
+              }
             } else {
               final name = sanitizeTestName(
                 p['testName'] ?? 'action_chain_journey',
@@ -3226,18 +3264,27 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
         }
 
-        String? writeOutput(StringBuffer message, {required bool approved}) {
-          if (output == null) return null;
+        Future<String?> writeOutput(
+          StringBuffer message, {
+          required bool approved,
+        }) async {
+          if (output == null && candidates.isEmpty) return null;
           if (!approved) {
             return 'Nothing saved. Incomplete chain or SDK did not approve all text fields.';
           }
+          if (candidates.isNotEmpty) {
+            return _saveTaskFlows(
+              candidates,
+              message,
+              () => _taskDevice?.matches(_activeContext) != false,
+              ToolProgress(e),
+            );
+          }
           try {
-            output.createSync(recursive: true, exclusive: true);
+            output!.createSync(recursive: true, exclusive: true);
             output.writeAsStringSync('$source\n');
             message.write(
-              export
-                  ? '\nExported journey to $relative. Not run. Key selectors use find.byKey.'
-                  : '\nSaved $relative. Run fp check to verify from startup.',
+              '\nExported journey to $relative. Not run. Key selectors use find.byKey.',
             );
             return null;
           } on FileSystemException {
@@ -3245,6 +3292,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
         }
 
+        if (finish) {
+          final message = StringBuffer();
+          final refusal = await writeOutput(message, approved: true);
+          if (refusal != null) return error('$message\n$refusal'.trim());
+          return withVerdict(
+            CallToolResult(content: [TextContent(text: message.toString())]),
+            actionChainVerdict(passed: true, completedSteps: 0, totalSteps: 0),
+          );
+        }
         if (inApp.length == steps.length) {
           final res = await _callExtensionRaw(
             'ext.flutterpilot.executeActionChain',
@@ -3315,7 +3371,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           buffer.write(_formatActionFeedback('Chain finished', const {}, res));
           final approved = !typing || res.data?['recordableText'] == true;
           final refused = failure == null
-              ? writeOutput(
+              ? await writeOutput(
                   buffer,
                   approved:
                       approved &&
@@ -3491,7 +3547,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final buffer = StringBuffer(chainDesc);
         final refused = failed
             ? null
-            : writeOutput(
+            : await writeOutput(
                 buffer,
                 approved: !typing && completed == steps.length,
               );
