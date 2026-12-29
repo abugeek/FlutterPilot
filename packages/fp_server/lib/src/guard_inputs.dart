@@ -76,7 +76,12 @@ class GuardInputs {
                 'integration_test',
                 'coverage',
               }.contains(name)) {
-            scan(entry, library: library || (top && name == 'lib'), top: false);
+            // A workspace root holds its members. Their lib is Dart source,
+            // not a general file whose every edit needs a full rebuild.
+            final source =
+                name == 'lib' &&
+                (top || File(p.join(dir.path, 'pubspec.yaml')).existsSync());
+            scan(entry, library: library || source, top: false);
           }
         } else if (entry is Link) {
           // An alias inside lib or assets can change without a new link.

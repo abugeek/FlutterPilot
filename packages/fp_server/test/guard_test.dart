@@ -58,6 +58,26 @@ void main() {
     },
   );
 
+  test('a Dart edit in a workspace member needs no full rebuild', () {
+    final config = write(
+      '.dart_tool/package_config.json',
+      '{"packages":[{"name":"all","rootUri":"../"},'
+          '{"name":"shop","rootUri":"../apps/shop"}]}',
+    );
+    write('apps/shop/pubspec.yaml', 'name: shop');
+    final main = write('apps/shop/lib/main.dart', 'a');
+    // Not a package: its files could be anything's input.
+    final other = write('data/lib/gen.dart', 'a');
+    GuardInputs read() =>
+        GuardInputs(Directory('${root.path}/apps/shop'), config);
+    final base = read();
+    main.writeAsStringSync('b');
+    expect(read().rebuild(base), isFalse);
+    expect(read().changed(base), [p.normalize(main.path)]);
+    other.writeAsStringSync('b');
+    expect(read().rebuild(base), isTrue);
+  });
+
   test('the configured target can be inside a normally skipped folder', () {
     final config = write('.dart_tool/package_config.json', '{"packages":[]}');
     final target = write('test/dev.dart', 'East');
