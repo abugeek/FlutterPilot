@@ -21,6 +21,8 @@ python3 self_test.py
 python3 prove.py
 python3 self_test.py --flutter
 python3 prove.py --suite hard
+python3 self_test.py --screen
+python3 run.py --config /path/to/config.json --suite screen --arms none --repeat 1 --jobs 1
 python3 self_test.py --flows
 python3 run.py --config /path/to/config.json --suite hard --arms none,new,flows --repeat 3 --jobs 1
 python3 run.py --config /path/to/config.json --arms old,new --tasks all --repeat 3 --jobs 1
@@ -29,12 +31,12 @@ python3 run.py --config /path/to/config.json --arms old,new --tasks all --repeat
 Add `none` to the arm list for a baseline without SDK, plugins, guide,
 FlutterPilot MCP or Stop check. All arms have the code-only Dart MCP.
 Use comma-separated task IDs from `tasks.json` (default `--suite small`)
-or `hard/tasks.json` (`--suite hard`) for subsets. Trial order
+`hard/tasks.json` or `screen/tasks.json` for subsets. Trial order
 rotates by task and repeat. Use one job for timing and up to three for
 throughput. Reuse the same command and output directory to resume or
 increase repeats. Change `--out` for changed inputs. Keep raw logs, final
 messages and local paths private. The default output under
-`benchmark-results/` is `agent` for small and `agent-hard` for hard.
+`benchmark-results/` is `agent` for small, `agent-hard` for hard and `agent-screen` for screen.
 
 ## Hard suite
 
@@ -56,9 +58,39 @@ followed by the guard result. A wrong edit can pass the goal and fail the
 guard. The proof batches the in-memory apps in one test shell. Each trial
 still runs goal and guard independently on a disposable copy.
 
+## Screen suite
+
+Eight requests on the hard apps with a system dark theme. Every arm gets the
+same product support paragraph in the app's AGENTS.md, including the phone
+range, text scaling, themes and keyboard use. Prompts omit the stress case.
+Freeze prompts, apps and support policy before running agents. Use the
+manifest digest to identify the harness and review any judge changes.
+
+| App | Feature goals | Already correct |
+| --- | --- | --- |
+| Festival | credits, rename, pin | venuecheck |
+| Repairs | urgent, reset, dock | partscheck |
+
+The goal tests exercise the rendered feature, including compact layouts,
+dialog and footer interactions, a simulated keyboard inset or contrast in
+both themes. The separate guard replays the hard app's existing journey.
+`self_test.py --screen` runs protocol checks and the mutation proof from
+`prove.py --suite screen`. For each feature, the wrong edit must also pass the same
+journey at 440×1050, 1×, light, without an inset. Controls use deliberately
+broken behavior as negative cases.
+
+These are targeted Flutter host tests using the SDK's cached Roboto fonts.
+They sample specific conditions. The contrast check uses Flutter's pixel
+histogram with a conservative 3:1 floor. Mixed backgrounds, different copy,
+unusual layouts and custom painting may need manual review. A simulated
+inset does not exercise a platform keyboard. An agent can solve these tasks
+with source inspection or tailored widget tests alone. Only paired trials
+can estimate the effect of tool availability on this workload. A baseline
+pilot serves to check the judges.
+
 ## Saved journeys
 
-Add `flows` to either suite. Set `arms.flows` to its checkout, or leave it
+Add `flows` to any suite. Set `arms.flows` to its checkout, or leave it
 unset to use `arms.new`. Before any agents run, the staged CLI runs
 `fp explore --save-flows` with that stage's server on a fresh copy of each
 selected starting build, one at a time. Each bug start (including small's

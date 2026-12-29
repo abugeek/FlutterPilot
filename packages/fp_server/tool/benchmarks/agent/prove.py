@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import time
 
-from fixtures import APPS, CONTROLS, HN, ROOT, SUITES, seed
+from fixtures import APPS, CONTROLS, HN, ROOT, SCREEN, SUITES, seed
 from hard import mutations
+from screen import mutations as screen_mutations
 from judge import TEST, install, verdicts
 
 
@@ -23,7 +24,9 @@ def mutate(app, task, variant):
         assert old in text, (task, old)
         file.write_text(text.replace(old, new))
 
-    if task in APPS:
+    if task in SCREEN:
+        screen_mutations.mutate(task, variant, edit)
+    elif task in APPS:
         mutations.mutate(task, variant, edit)
     elif task == 'author':
         title = "(i.title ?? '').toLowerCase().contains(query)"
@@ -126,6 +129,8 @@ def prove(folder, hn, tasks):
                 continue
             if not phase:
                 tests.append(install(app, task, name + '_guard', guard=True))
+            if task in SCREEN and task not in CONTROLS and variant == 'wrong':
+                tests.append(install(app, task, name + '_standard', standard=True))
             tests.append(install(app, task, name, phase=phase))
         if tests:
             targets = tests
@@ -147,6 +152,9 @@ def prove(folder, hn, tasks):
         regression = variant == 'wrong' and task in mutations.REGRESSIONS
         broken = regression or (variant == 'wrong' and task == 'invoice')
         good = passed[name] is (expected or regression) and passed[name + '_guard'] is (not broken)
+        if name + '_standard' in passed:
+            print(name + '_standard', passed[name + '_standard'])
+            good &= passed[name + '_standard'] is True
         print(name, passed[name], passed[name + '_guard'], 'ok' if good else 'UNEXPECTED')
         ok &= good
     return ok

@@ -246,7 +246,7 @@ def main():
             or len(set(tasks)) != len(tasks) or not set(tasks) <= suite.keys()
             or any(not re.fullmatch(r'[\w-]+', a) for a in arms)):
         parser.error('Check arm names, task list, repeat and jobs (1..3)')
-    default = 'agent' if args.suite == 'small' else 'agent-hard'
+    default = 'agent' if args.suite == 'small' else 'agent-' + args.suite
     args.out = (args.out or ROOT / 'benchmark-results' / default).resolve()
     args.out.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = (args.out / '.lock').open('a')
@@ -274,6 +274,8 @@ def main():
                 hashes[arm] = digest(p for p in dest.rglob('*') if p.is_file() and
                                      p.suffix in ('.dart', '.yaml', '.lock', '.md'))
         inputs = [*HERE.iterdir(), *(HERE / 'hard').iterdir()]
+        if args.suite == 'screen':
+            inputs.extend((HERE / 'screen').iterdir())
         manifest = dict(config=args.config.read_text(), arms=arms, builds=hashes, tasks=tasks,
                         jobs=args.jobs, suite=args.suite,
                         harness=digest(p for p in inputs if p.suffix in ('.py', '.in', '.json')),

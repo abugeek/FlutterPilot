@@ -1,0 +1,14 @@
+{
+  "festival": {
+    "credits": "Can we put the director and language on every Programme card? I keep having to open each film to find them.",
+    "rename": "People are putting nicknames on tickets. Add a reminder to the Change name dialog that says “Use the name on your photo ID.” Keep the Save and Close options.",
+    "pin": "On Reserve seats, keep Confirm pinned along the bottom so it's always there while I'm filling in the form.",
+    "venuecheck": "Can you check that tapping the venue for Saturday's Night Shift gets me to Mariners Hall with the right address and access directions? Only change it if needed."
+  },
+  "repairs": {
+    "urgent": "On the Board, spell out “Urgent” on priority visits. The exclamation mark alone is easy to miss.",
+    "reset": "Put a “Clear parts” button with the Materials total at the foot of Van stock. One tap should remove all parts from this visit and leave my time and notes alone.",
+    "dock": "Move Done from the top of Van stock to a button that stays at the bottom by the Materials total. It should still take me straight back to the visit.",
+    "partscheck": "Could you check the van stock totals? Adding two heavy seals then taking one off should leave me paying for just one, even after reopening Parts. Fix only if needed."
+  }
+}
