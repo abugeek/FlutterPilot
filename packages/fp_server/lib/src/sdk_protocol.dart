@@ -73,6 +73,44 @@ String? validateSdkArguments(
     return 'enter_text replaces the entire field. Pass the complete value or use press_key for individual edits.';
   }
   final labels = args['anyOf'];
+  final waiting = tool == 'wait_for';
+  final target = waiting ? widgetTarget(args) : args['waitFor'];
+  if (target is String && target.trim().isEmpty) {
+    return 'Use a nonempty ${waiting ? 'key' : 'waitFor'} label.';
+  }
+  if (tool == 'scroll_into_view' &&
+      args['fraction'] != null &&
+      (args['tap'] == true || target != null || labels != null)) {
+    return 'Use fraction alone. Put the tap or wait in a separate step.';
+  }
+  // The SDK picks anyOf over selector, and failureKey alone has no
+  // success path. Refuse before an action (including an earlier step).
+  if (target != null && labels != null) {
+    return 'Use either ${waiting ? 'key' : 'waitFor'} or anyOf. For both, use separate wait_for steps.';
+  }
+  if (args['failureKey'] != null && target == null && labels == null) {
+    return 'failureKey needs ${waiting ? 'key' : 'waitFor'} or anyOf to succeed.';
+  }
+  if (waiting) {
+    final widget = target != null || labels != null;
+    final conditions = [
+      if (widget) 'widget',
+      if (args['route'] != null) 'route',
+      if (args['state'] != null) 'state',
+      if (args['animations'] == true) 'animations',
+      if (args['frames'] != null) 'frames',
+    ];
+    if (conditions.isEmpty) {
+      return 'Say what to wait for: key, anyOf, route, animations: true, state or frames.';
+    }
+    if (conditions.length > 1) {
+      return 'Use separate wait_for steps in execute_action_chain for ${conditions.join(' and ')}.';
+    }
+    if (!widget && args['gone'] == true) return 'gone needs key or anyOf.';
+    if (args['expectedValue'] != null && args['state'] == null) {
+      return 'expectedValue needs state.';
+    }
+  }
   if (labels is List) {
     if (labels.isEmpty || labels.any((v) => v is! String || v.trim().isEmpty)) {
       return 'Pass a nonempty list of labels to anyOf.';
@@ -93,14 +131,14 @@ String? validateSdkArguments(
       }
       if (legacy) return needsUpdate;
     }
+    if (_targets.any(
+      (name) => args[name] != null && args[name].toString() != key,
+    )) {
+      return 'Use one widget key per ${waiting ? 'wait' : 'assertion'}.';
+    }
     if (tool == 'assert_widget') {
       // The in-app path and standalone handler choose checks in different
       // orders. Refuse a mixture before either can discard an expectation.
-      if (_targets.any(
-        (name) => args[name] != null && args[name].toString() != key,
-      )) {
-        return 'Use one widget key per assertion.';
-      }
       if (args['asserts'] is List &&
           (args.length != 1 || (args['asserts'] as List).isEmpty)) {
         return 'Use a nonempty asserts list on its own.';

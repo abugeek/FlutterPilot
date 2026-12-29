@@ -1065,9 +1065,10 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'get_interactive_elements',
-      description: 'On-screen controls with labels, keys, state and bounds.',
+      description: 'Visible controls, keys, state and bounds.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'types': JsonSchema.array(
             items: JsonSchema.string(),
             description: 'Widget types, e.g. ListTile.',
@@ -1080,13 +1081,10 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           'since': JsonSchema.string(
             description: 'Use start or a cursor for keyed deltas.',
           ),
-          'diff': JsonSchema.boolean(
-            description:
-                'Return just unchanged and count for an identical repeat.',
-          ),
+          'diff': JsonSchema.boolean(description: 'Summarize repeats.'),
         },
       ),
-      callback: (p, e) async {
+      callback: _withReview((p, e) async {
         final context = _activeContext;
         final res = await _callExtensionRaw(
           'ext.flutterpilot.getInteractiveElements',
@@ -1133,7 +1131,7 @@ mixin _ScreenshotToolsMixin on _FlutterPilotServerBase {
           diff: p['diff'] == true,
         );
         return CallToolResult(content: [TextContent(text: text)]);
-      },
+      }),
     );
 
     _tool(

@@ -411,11 +411,11 @@ abstract class _FlutterPilotServerBase {
       extra,
     );
     if (!review && !screenshot) return result;
-    // A full review already includes an image. Only a chain that actually
-    // ran can request a failure frame. Never photograph a refused plan.
+    // Never photograph a refused plan or an unavailable app. A failed
+    // step or an evaluated wait can show what appeared instead.
     if (result.isError) {
       final summary = result.structuredContent;
-      if (summary?['failedStep'] == null ||
+      if ((summary?['failedStep'] == null && summary?['met'] != false) ||
           summary?['status'] == 'refused' ||
           summary?['status'] == 'unavailable') {
         return result;
@@ -529,6 +529,22 @@ abstract class _FlutterPilotServerBase {
       bool schemaOnly = false,
     }) {
       args = withGuessedNames(args, properties);
+      // Resolve aliases before type checks and before a chain picks its
+      // in-app path. A missed selector on focus would dismiss the field.
+      if (name == 'gesture_widget' || name == 'wait_for') {
+        final aliases = name == 'gesture_widget'
+            ? const {'target': 'key', 'selector': 'key'}
+            : const {'expected': 'expectedValue', 'expect': 'expectedValue'};
+        for (final MapEntry(key: alias, value: key) in aliases.entries) {
+          if (args[alias] == null) continue;
+          if (args[key] != null && args[key] != args[alias]) {
+            return (args: args, problem: 'Use one of $key and $alias.');
+          }
+          args = Map.of(args)
+            ..[key] = args[alias]
+            ..remove(alias);
+        }
+      }
       final unknown = [
         for (final given in args.keys)
           if (!known.contains(given)) given,
@@ -551,6 +567,10 @@ abstract class _FlutterPilotServerBase {
       // Schema coercion is testable without a device. The second pass is
       // context-dependent and required for direct and nested dispatch.
       if (schemaOnly || checked.problem != null) return checked;
+      if (name == 'gesture_widget') {
+        final problem = gestureRequestError(checked.args);
+        if (problem != null) return (args: checked.args, problem: problem);
+      }
       final err = validateSdkArguments(
         name,
         checked.args,
@@ -565,9 +585,20 @@ abstract class _FlutterPilotServerBase {
     ) async {
       final (args: coerced, problem: problem) = gate(args);
       if (problem != null) {
-        return CallToolResult(
+        final result = CallToolResult(
           isError: true,
           content: [TextContent(text: problem)],
+        );
+        if (name != 'wait_for') return result;
+        return withVerdict(
+          result,
+          waitForVerdict(
+            condition: 'none',
+            met: false,
+            waitedMs: 0,
+            timeoutMs: 0,
+            status: 'refused',
+          ),
         );
       }
       return callback(withFormerNames(coerced), extra);
@@ -772,7 +803,7 @@ abstract class _FlutterPilotServerBase {
         log(result, text);
         final notes = [
           ?_activeContext?.lateErrors.after(name, text),
-          ?_batchNudge.after(name, isError: result.isError == true),
+          ?_batchNudge.after(name, isError: result.isError, args: args),
         ];
         if (notes.isNotEmpty) {
           result = keepingStructured(

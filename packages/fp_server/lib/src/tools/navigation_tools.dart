@@ -125,9 +125,6 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
             ? rawAnyOf.map((s) => s.toString()).join(',')
             : rawAnyOf?.toString();
         final timeoutMs = (p['timeoutMs'] as num?)?.toInt() ?? 5000;
-        final timeoutSec = (timeoutMs / 1000).toStringAsFixed(
-          timeoutMs % 1000 == 0 ? 0 : 1,
-        );
         final waitRequired =
             (waitFor != null && waitFor.isNotEmpty) ||
             failureKey != null ||
@@ -158,10 +155,12 @@ mixin _NavigationToolsMixin on _FlutterPilotServerBase {
                 'timeoutMs': '$timeoutMs',
               });
           missing = found.isError;
-          final targetDesc = waitFor ?? anyOfStr ?? 'target';
+          final matched = found.data?['selector'] ?? waitFor;
           waited = missing
-              ? ' But "$targetDesc" did not appear within $timeoutSec s${found.errorMessage != null ? ': ${found.errorMessage}' : '.'}'
-              : ' "$targetDesc" is on screen.';
+              ? ' Wait failed: ${found.errorMessage}'
+              : matched != null
+              ? ' "$matched" is on screen.'
+              : ' Matched one of anyOf.';
         }
         final routeLabel = rawRoute != route
             ? '$route (from "$rawRoute")'

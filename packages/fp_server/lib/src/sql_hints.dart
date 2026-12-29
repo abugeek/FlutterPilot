@@ -34,7 +34,28 @@ List<String> tablesIn(String sql, {int max = 4}) {
   return found;
 }
 
-/// [names] with the ones that look like [missing] first (one contains the
+/// SQLite accepts a different case in FROM. Keep the database's spelling
+/// and only interpolate simple names into the subsequent PRAGMA.
+Iterable<String> knownSqlTables(String sql, List<String> tables) sync* {
+  final known = {
+    for (final name in tables)
+      if (RegExp(r'^\w+$').hasMatch(name)) name.toLowerCase(): name,
+  };
+  for (final name in tablesIn(sql)) {
+    if (known[name.toLowerCase()] case final table?) yield table;
+  }
+}
+
+/// A table name filter that matched nothing doesn't mean an empty database.
+String schemaCount(int total, int shown, String? query) {
+  if (shown == 0 && query != null && query.isNotEmpty) {
+    return '0 of $total tables shown. query filters names. '
+        'Use exec_sql_query(sql: "...") to run SQL.';
+  }
+  return '$total tables${total > shown ? ' ($shown shown)' : ''}:';
+}
+
+/// [names] with the ones that look like the missing one first (one contains the
 /// other, or they share a word between underscores).
 List<String> closestFirst(String missing, List<String> names) {
   final wanted = missing.toLowerCase();
