@@ -153,6 +153,28 @@ class Checkout extends Base {
     expect(read().reference(snapshot), isNull);
   });
 
+  test('interrupted forced replay cannot resurrect an earlier pass', () {
+    read()
+      ..record('retry', coverage())
+      ..record('other', coverage())
+      ..save();
+    read().begin(['retry']);
+    // Simulate losing the worker before recording results or saving again.
+    expect(read().unaffected('retry'), isFalse);
+    expect(read().unaffected('other'), isTrue);
+  });
+
+  test('a single asset includes variants even in skipped directories', () {
+    write('pubspec.yaml', 'flutter:\n  assets: [test/logo.png]');
+    write('test/logo.png', 'base');
+    final variant = write('test/2.0x/logo.png', 'old');
+    read()
+      ..record('home', coverage())
+      ..save();
+    variant.writeAsStringSync('new');
+    expect(read().unaffected('home'), isFalse);
+  });
+
   test('even unused Dart code can be a bundled asset', () {
     write(
       'pubspec.yaml',

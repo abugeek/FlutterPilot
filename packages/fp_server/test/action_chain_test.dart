@@ -11,6 +11,16 @@ void main() {
     expect(type({'mark': 5}), isNull);
     expect(type({'submit': true}), isNull);
   });
+  test('toggle accepts the same aliases as other widget actions', () {
+    expect(
+      inAppChainAction((
+        tool: 'toggle_checkbox',
+        arguments: {'selector': 'Switch'},
+      ))?['target'],
+      'Switch',
+    );
+  });
+
   test('scroll options need the standalone handler', () {
     for (final opts in [
       {'tap': true},

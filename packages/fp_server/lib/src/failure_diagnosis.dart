@@ -163,6 +163,24 @@ String failureDiagnosis({
       Redaction.isSecret(key ?? '') ||
       (key != null && expected != null && kind != 'valueMismatch');
   final wanted = expected ?? key;
+  // Bind the literal to its argument. A line can contain both a Text
+  // and a ValueKey, and only the latter may have changed.
+  bool replaced(_Edit e) {
+    if (!_literalIn(e.old, wanted) || _literalIn(e.code, wanted)) return false;
+    final prefix = RegExp(
+      expected == null
+          ? r'\b(?:(?:Text|Key|ValueKey)\s*\(|(?:label|title|tooltip|hintText)\s*:)\s*'
+          : r'\b(?:Text\s*\(|(?:label|title|tooltip|hintText)\s*:)\s*',
+    );
+    return prefix
+        .allMatches(e.old)
+        .any(
+          (m) =>
+              e.old.startsWith("'$wanted'", m.end) ||
+              e.old.startsWith('"$wanted"', m.end),
+        );
+  }
+
   final visible = (screen['visible'] as List? ?? []).whereType<Map>();
   final route = screen['route'];
   final loading = kind == 'loading' || screen['loading'] == true;
@@ -226,7 +244,7 @@ String failureDiagnosis({
       wanted != null &&
       wanted.length <= 120) {
     for (final e in edits) {
-      if (label || !_literalIn(e.old, wanted) || _literalIn(e.code, wanted)) {
+      if (label || !replaced(e)) {
         continue;
       }
       final replacement = visible
@@ -274,13 +292,7 @@ String failureDiagnosis({
       rank(80, 'inside the overflowing widget');
     } else if (location != null || caught != null || unmocked || later) {
       continue;
-    } else if (!label &&
-        !private &&
-        _literalIn(e.old, wanted) &&
-        !_literalIn(e.code, wanted) &&
-        RegExp(
-          r'\b(Text|Key|ValueKey|label|title|tooltip|hintText)\b',
-        ).hasMatch(e.old)) {
+    } else if (!label && !private && replaced(e)) {
       rank(
         90,
         expected == null

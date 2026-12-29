@@ -191,8 +191,7 @@ Map<String, String>? inAppChainAction(ChainStep step) {
       };
     case 'toggle_checkbox':
       if (hasWaitOpts) return null;
-      final toggleTarget = (arguments['key'] ?? arguments['target'])
-          ?.toString();
+      final toggleTarget = field;
       if (toggleTarget == null || toggleTarget.isEmpty) return null;
       return {
         'action': 'toggle_checkbox',

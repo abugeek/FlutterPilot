@@ -1,5 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+
 import 'action_chain.dart';
 import 'redaction.dart';
 
@@ -91,16 +95,24 @@ class TaskFlow {
 class TaskCopy {
   TaskCopy(this.lib);
   final Directory lib;
-  late final _labels = <String>{
-    for (final file
-        in lib.listSync(recursive: true, followLinks: false).whereType<File>())
-      if (file.path.endsWith('.dart'))
-        for (final match in _literal.allMatches(file.readAsStringSync()))
-          match[2]!.replaceAll(_interpolation, '#'),
-  };
+  late final _labels = _readLabels();
 
-  static final _literal = RegExp(r'''(["'])([^"'\r\n]{1,160})\1''');
-  static final _interpolation = RegExp(r'\$(?:\{[^}]+\}|\w+)');
+  Set<String> _readLabels() {
+    final copy = _CopyVisitor();
+    for (final file
+        in lib
+            .listSync(recursive: true, followLinks: false)
+            .whereType<File>()) {
+      if (!file.path.endsWith('.dart')) continue;
+      final parsed = parseString(
+        content: file.readAsStringSync(),
+        throwIfDiagnostics: false,
+      );
+      if (parsed.errors.isEmpty) parsed.unit.accept(copy);
+    }
+    return copy.labels;
+  }
+
   static final _count = RegExp(r'\b\d{1,3}\b');
   static final _selector = RegExp(r"^\w+\['([^']+)'\]$");
 
@@ -118,4 +130,22 @@ class TaskCopy {
         final value = step.arguments[k];
         return value == null || value is String && permits(value);
       });
+}
+
+/// A quoted example in a comment is not a label. Let Dart distinguish
+/// literal strings from comments, escapes and interpolation expressions.
+class _CopyVisitor extends RecursiveAstVisitor<void> {
+  final labels = <String>{};
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    labels.add(node.value);
+  }
+
+  @override
+  void visitStringInterpolation(StringInterpolation node) {
+    labels.add(
+      node.elements.map((e) => e is InterpolationString ? e.value : '#').join(),
+    );
+  }
 }

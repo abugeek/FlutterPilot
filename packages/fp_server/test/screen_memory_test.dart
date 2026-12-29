@@ -16,7 +16,7 @@ void main() {
     final memory = ScreenMemory()..tappable(screen, 6, at: t0);
     expect(
       memory.tappable(screen, 6, at: t0),
-      'Tappable now (6): same as after the previous call.',
+      'Tappable now (6): same labels as last listed.',
     );
   });
 
@@ -28,9 +28,17 @@ void main() {
         6,
         at: t0,
       ),
-      'Tappable now (6): as after the previous call, plus "Undo", '
+      'Tappable now (6): labels as last listed, plus "Undo", '
       'without "Call Sam".',
     );
+  });
+
+  test('consecutive deltas refer to the last list the caller saw', () {
+    final memory = ScreenMemory()..tappable(screen, 6, at: t0);
+    final first = [...screen, 'Undo'];
+    memory.tappable(first, 7, at: t0);
+    final next = memory.tappable([...first, 'Redo'], 8, at: t0);
+    expect(next, contains('plus "Undo", "Redo"'));
   });
 
   test('reordered and partial lists do not promise the same controls', () {

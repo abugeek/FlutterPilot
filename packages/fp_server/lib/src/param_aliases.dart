@@ -52,7 +52,8 @@ Map<String, dynamic> withGuessedNames(
   for (final MapEntry(key: given, :value) in args.entries) {
     final name = meant(given);
     // Sent under both names: which one counts is not ours to pick.
-    named[args.containsKey(name) ? given : name] = value;
+    named[args.containsKey(name) || named.containsKey(name) ? given : name] =
+        value;
   }
   return named;
 }

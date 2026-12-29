@@ -98,6 +98,19 @@ void main() {
     },
   );
 
+  test('comments and text between literals are not public app labels', () {
+    final lib = Directory.systemTemp.createTempSync();
+    addTearDown(() => lib.deleteSync(recursive: true));
+    File('${lib.path}/main.dart').writeAsStringSync(
+      """// Local example: 'Private Name'
+const choices = ['A', 'B'];
+""",
+    );
+    final copy = TaskCopy(lib);
+    expect(copy.permits('Private Name'), isFalse);
+    expect(copy.permits('A'), isTrue);
+  });
+
   test(
     'offers a source-backed exact label only and rejects stale acceptance',
     () async {
@@ -107,7 +120,7 @@ void main() {
         ..createSync(recursive: true);
       final lib = Directory('${root.path}/lib')..createSync();
       File('${lib.path}/main.dart').writeAsStringSync(
-        r"""Text('Paid ${units * 8}'); Text('Paid today'); Text('Balance');""",
+        r"""void build() { Text('Paid ${units * 8}'); Text('Paid today'); Text('Balance'); Text('Not paid 16'); Text('Paid -16'); }""",
       );
       final copy = TaskCopy(lib);
       expect(copy.permits("TextButton['Balance']"), isTrue);
@@ -129,6 +142,14 @@ void main() {
         ),
       );
       expect(hint(['Paid 16', 'Paid today']), isNull);
+      expect(hint(['Balance']), isNull);
+      expect(hint(['Not paid 16']), isNull);
+      expect(hint(['Paid -16']), isNull);
+      await expectLater(
+        acceptFlowChange(root, flow.changeId(1, 'Balance'), 'Balance'),
+        throwsFormatException,
+      );
+      expect(hint(['Paid 16', 'Pay'], loading: false), isNotNull);
       expect(hint(['Paid 16'], loading: true), isNull);
       expect(hint(['Paid by someone']), isNull);
       expect(hint(['Paid 14', 'Paid 16']), isNull);

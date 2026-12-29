@@ -64,7 +64,9 @@ String _screenNow(Map<String, dynamic>? data, {ScreenMemory? memory}) {
     buffer.write('\n$note');
   }
   final elements = post?['visibleInteractiveElements'] as List?;
-  if (elements != null && elements.isNotEmpty) {
+  if (elements == null || elements.isEmpty) {
+    memory?.reset();
+  } else {
     final count = (post!['interactiveElementsCount'] as num?)?.toInt();
     final shown = [for (final e in elements) '$e'];
     buffer.write(
@@ -1024,12 +1026,12 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         },
       ),
       callback: (p, e) async {
+        final key = widgetTarget(p);
         if (p['fraction'] != null) {
-          final res =
-              await _callExtensionRaw('ext.flutterpilot.scrollToFraction', {
-                'fraction': p['fraction'].toString(),
-                if (p['key'] != null) 'key': p['key'].toString(),
-              });
+          final res = await _callExtensionRaw(
+            'ext.flutterpilot.scrollToFraction',
+            {'fraction': p['fraction'].toString(), 'key': ?key},
+          );
           if (res.isError) return res.toCallToolResult();
           final d = res.data ?? const {};
           return CallToolResult(
@@ -1062,8 +1064,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         );
         if (res.isError) return res.toCallToolResult();
         if (p['tap'] == true) {
-          final target =
-              p['key'] ?? p['target'] ?? p['identifier'] ?? p['text'] ?? '';
+          final target = key ?? '';
           final tapRes = await _callExtensionRaw('ext.flutterpilot.tapWidget', {
             'key': target.toString(),
           });
@@ -1124,7 +1125,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         },
       ),
       callback: (p, e) async {
-        final key = (p['key'] ?? p['target']).toString();
+        final key = widgetTarget(p);
         final res = await _callExtensionRaw('ext.flutterpilot.toggleCheckbox', {
           'key': key,
           if (p.containsKey('value')) 'value': (p['value'] == true).toString(),
@@ -3198,6 +3199,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           return error(preflight.problem!, failedStep: preflight.problemStep);
         }
         final steps = finish ? <ChainStep>[] : preflight.steps;
+        _SessionCall.current?.steps = steps;
 
         final inApp = [for (final step in steps) ?inAppChainAction(step)];
         final typing = steps.any((s) => s.tool == 'enter_text');
@@ -3571,7 +3573,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           }
           // describeChain only shows the first line of intermediate calls.
           // The agent never saw their tappable lists, so the next response
-          // cannot refer to one as "same as after the previous call".
+          // cannot refer to one as "last listed".
           if (index + 1 < steps.length) _activeContext?.screenMemory.reset();
           completed++;
           index++;

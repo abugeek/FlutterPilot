@@ -39,6 +39,10 @@ class ScreenMemory {
     final last = _last;
     final quoted = shown.map((e) => '"$e"').join(', ');
     String full() {
+      // A delta is not a new list. Keep later deltas relative to the
+      // last list the caller actually saw.
+      _last = shown;
+      _lastCount = count;
       _short = 0;
       _fullAt = now;
       final rest = count - shown.length;
@@ -64,7 +68,7 @@ class ScreenMemory {
         _short++;
         line = count > shown.length
             ? 'Tappable now ($count): ${shown.length} shown labels unchanged.'
-            : 'Tappable now ($count): same as after the previous call.';
+            : 'Tappable now ($count): same labels as last listed.';
       } else if (shown.length > 5 &&
           shown.length == count &&
           last.length == _lastCount &&
@@ -74,7 +78,7 @@ class ScreenMemory {
           added.length + removed.length <= 4) {
         _short++;
         line =
-            'Tappable now ($count): as after the previous call'
+            'Tappable now ($count): labels as last listed'
             '${added.isEmpty ? '' : ', plus ${added.map((e) => '"$e"').join(', ')}'}'
             '${removed.isEmpty ? '' : ', without ${removed.map((e) => '"$e"').join(', ')}'}'
             '.';
@@ -82,8 +86,6 @@ class ScreenMemory {
         line = full();
       }
     }
-    _last = shown;
-    _lastCount = count;
     return line;
   }
 }

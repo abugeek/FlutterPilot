@@ -359,6 +359,7 @@ Future<bool> _runFlow(
       );
       if (reportName != null &&
           tool == 'assert_widget' &&
+          kind == 'textNotVisible' &&
           step is int &&
           expected is String) {
         try {
@@ -610,9 +611,7 @@ Future<int> _runFlows(
     }
     guard.failed.clear();
   }
-  for (final flow in flows) {
-    impact?.record(flow.name, null);
-  }
+  impact?.begin(flows.map((f) => f.name));
   final build = guard?.build ?? candidate;
   final snapshot = guard?.snapshot ?? parent.createTempSync('flows-');
   final reportName = 'flows-${DateTime.now().microsecondsSinceEpoch}';
@@ -758,6 +757,15 @@ Future<String?> _saveTaskFlows(
 final _changeName = RegExp(r'^[a-z0-9_][a-z0-9_-]*$');
 final _changeText = RegExp(r'^[\p{L}\p{M}0-9 .,!:()-]+$', unicode: true);
 
+// An unrelated heading or a negated result can also pass two clean
+// replays. Leave rewording to manual review, even on a one-label screen.
+bool _sameWording(String old, String text) {
+  String shape(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'\b[0-9]{1,3}\b'), '#');
+  return RegExp(r'\p{L}', unicode: true).hasMatch(old) &&
+      shape(old) == shape(text);
+}
+
 /// Offer an observed alternative, never a verdict that it is correct.
 /// No form values, hidden screens, guesses between ties or shell syntax.
 String? flowChangeHint(
@@ -794,6 +802,7 @@ String? flowChangeHint(
       .singleOrNull;
   if (observed == null ||
       !_changeText.hasMatch(observed) ||
+      !_sameWording(old, observed) ||
       !copy.permits(observed)) {
     return null;
   }
@@ -836,9 +845,12 @@ Future<int> acceptFlowChange(
   final raw = jsonDecode(old._source);
   final steps = raw is List ? raw : raw['steps'] as List;
   final target = steps[step - 1];
+  final args = chainStep(target)?.arguments;
   if (target['tool'] != 'assert_widget' ||
-      target['arguments']['exact'] != true ||
-      target['arguments']['text'] is! String) {
+      args?['exact'] != true ||
+      args!.length != 2 ||
+      args['text'] is! String ||
+      !_sameWording(args['text'], text)) {
     throw const FormatException('Expected an exact text assertion.');
   }
   target['arguments']['text'] = text;

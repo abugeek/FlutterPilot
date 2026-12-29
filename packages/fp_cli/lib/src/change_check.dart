@@ -81,7 +81,7 @@ class ChangeCheck {
             if (assetFolders.add(file.parent.path) &&
                 file.parent.existsSync()) {
               for (final entry in file.parent.listSync(followLinks: false)) {
-                if (RegExp(r'^\d*\.?\d+x$').hasMatch(p.basename(entry.path))) {
+                if (RegExp(r'\d+(\.\d*)?x$').hasMatch(p.basename(entry.path))) {
                   scan(entry.path);
                 }
               }
@@ -92,7 +92,34 @@ class ChangeCheck {
       for (final name in ['flows', 'scenarios']) {
         scan(p.join(project, 'flutterpilot', name), '.json');
       }
-      add(File(p.join(project, 'flutterpilot', 'launch.json')));
+      final launch = File(p.join(project, 'flutterpilot', 'launch.json'));
+      if (launch.existsSync()) {
+        add(launch);
+        // A target such as test/dev.dart can import siblings and parts.
+        // Cover both -t path and --target=path outside the usual lib scan.
+        try {
+          if (jsonDecode(launch.readAsStringSync()) case {
+            'command': final List args,
+          }) {
+            for (final arg in args.whereType<String>()) {
+              if (!arg.endsWith('.dart')) continue;
+              final path = p.normalize(
+                p.join(project, arg.replaceFirst(RegExp(r'^--target='), '')),
+              );
+              if (!p.isWithin(project, path)) continue;
+              final parts = p.split(p.relative(path, from: project));
+              if (parts.first == 'lib') continue;
+              if (parts.length == 1) {
+                if (File(path).existsSync()) add(File(path));
+              } else {
+                scan(p.join(project, parts.first), '.dart');
+              }
+            }
+          }
+        } on FormatException {
+          // The launch itself reports a malformed command.
+        }
+      }
     } catch (_) {
       // A concurrent deletion or malformed input is not a clean turn.
       return 'unknown-${DateTime.now().microsecondsSinceEpoch}';
