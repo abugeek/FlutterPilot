@@ -4,8 +4,9 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
-String _hash(File f) {
+String guardDigest(File f) {
   // A large kernel need not enter the guard's Dart heap. macOS ships a
   // native SHA-256. Other platforms and unavailable tools use package:crypto.
   if (Platform.isMacOS && f.lengthSync() >= 4 * 1024 * 1024) {
@@ -47,7 +48,7 @@ class GuardInputs {
           : source
           ? dart
           : files;
-      inputs[path] = _hash(f);
+      inputs[path] = guardDigest(f);
     }
 
     void scan(Directory dir, {bool library = false, bool top = true}) {
@@ -87,6 +88,53 @@ class GuardInputs {
       }
     }
 
+    void package(Directory dir) {
+      scan(dir);
+      // An asset can be in a normally ignored folder, or even be the
+      // source of an unused function bundled for display by the app.
+      final spec = File(p.join(dir.path, 'pubspec.yaml'));
+      if (!spec.existsSync()) return;
+      try {
+        final flutter = loadYaml(spec.readAsStringSync())?['flutter'];
+        if (flutter is! Map) return;
+        for (final asset in [
+          ...?flutter['assets'] as List?,
+          ...?flutter['shaders'] as List?,
+          for (final family in flutter['fonts'] as List? ?? [])
+            ...family['fonts'] as List,
+        ]) {
+          final name = asset is Map ? asset['path'] ?? asset['asset'] : asset;
+          if (name is! String) {
+            cacheable = false;
+            continue;
+          }
+          final path = p.normalize(p.join(dir.path, name));
+          if (!p.isWithin(dir.path, path) || Link(path).existsSync()) {
+            cacheable = false;
+            continue;
+          }
+          void include(File file) {
+            if (!files.containsKey(file.path) && file.existsSync()) add(file);
+          }
+
+          final folder = Directory(path);
+          if (folder.existsSync()) {
+            for (final entry in folder.listSync(
+              recursive: true,
+              followLinks: false,
+            )) {
+              if (entry is Link) cacheable = false;
+              if (entry is File) include(entry);
+            }
+          } else {
+            include(File(path));
+          }
+        }
+      } catch (_) {
+        cacheable = false;
+      }
+    }
+
     add(config);
     for (final name in [
       '.dart_tool/package_graph.json',
@@ -101,24 +149,26 @@ class GuardInputs {
         if (resolution[name] case final String uri)
           Directory.fromUri(Uri.parse(uri)).path,
     ];
-    for (final package in resolution['packages'] as List) {
-      final uri = package['rootUri'] as String;
+    for (final dependency in resolution['packages'] as List) {
+      final uri = dependency['rootUri'] as String;
       final dir = Directory.fromUri(config.uri.resolve(uri));
       if (p.equals(dir.path, root.absolute.path) ||
           external.any((base) => p.isWithin(base, dir.path)) ||
           (external.isEmpty && !uri.startsWith('../'))) {
         continue;
       }
-      scan(dir);
+      package(dir);
     }
-    scan(root);
+    package(root);
     final launch = File(p.join(root.path, 'flutterpilot', 'launch.json'));
     if (launch.existsSync()) add(launch);
     for (final name in ['scenarios', 'flows']) {
       final dir = Directory(p.join(root.path, 'flutterpilot', name));
       if (dir.existsSync()) {
-        for (final file in dir.listSync(followLinks: false).whereType<File>()) {
-          if (file.path.endsWith('.json')) add(file, fixture: true);
+        for (final file in dir.listSync(followLinks: false)) {
+          if (!file.path.endsWith('.json')) continue;
+          if (file is Link) cacheable = false;
+          if (file is File) add(file, fixture: true);
         }
       }
     }
@@ -199,7 +249,7 @@ class FlowCache {
     final digests = SplayTreeMap<String, String>.of(inputs.files);
     for (final file in deps) {
       if (!inputs.dart.containsKey(file)) {
-        digests.putIfAbsent(file, () => _hash(File(file)));
+        digests.putIfAbsent(file, () => guardDigest(File(file)));
       }
     }
     return sha256

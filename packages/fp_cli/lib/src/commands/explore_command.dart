@@ -26,6 +26,12 @@ class ExploreCommand extends Command<void> {
         defaultsTo: '3',
         help: 'Concurrent shells (1–3).',
       )
+      ..addFlag(
+        'changed',
+        negatable: false,
+        help:
+            'Try paths affected by edits first and compare failures with the previous build (40s).',
+      )
       ..addOption(
         'seconds',
         defaultsTo: '120',
@@ -62,7 +68,10 @@ class ExploreCommand extends Command<void> {
   Future<void> run() async {
     final args = argResults!;
     final workers = int.tryParse(args['workers'] as String) ?? 0;
-    final seconds = int.tryParse(args['seconds'] as String) ?? 0;
+    final changed = args['changed'] as bool;
+    final seconds = changed && !args.wasParsed('seconds')
+        ? 40
+        : int.tryParse(args['seconds'] as String) ?? 0;
     final seed = int.tryParse(args['seed'] as String);
     if (args.rest.isNotEmpty ||
         workers < 1 ||
@@ -79,6 +88,7 @@ class ExploreCommand extends Command<void> {
       [
         '--flow-workers=$workers',
         '--explore-seconds=$seconds',
+        if (changed) '--explore-changed',
         '--explore-seed=$seed',
         if (args['save-flows'] as bool) '--explore-save-flows',
         if (args['scenario'] case final String name) '--explore-scenario=$name',

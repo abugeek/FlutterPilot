@@ -480,9 +480,15 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
     VmService vm, {
     required bool sdk,
     String? previousIsolate,
+    _GuardShell? guard,
   }) async {
     final deadline = DateTime.now().add(_restartWait);
     while (DateTime.now().isBefore(deadline)) {
+      // A replay already failed if the SDK reported an exception in main.
+      // Return to get_errors even when runApp was never reached.
+      if (guard?.startupError == true) {
+        throw StateError('App threw during startup.');
+      }
       try {
         for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
           if (ref.id == previousIsolate) continue;

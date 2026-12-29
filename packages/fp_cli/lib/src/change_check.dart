@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 /// What `fp check` remembers of a project between runs: the edits it has
 /// checked, so a turn without new ones costs a folder scan and no more.
@@ -25,55 +26,113 @@ class ChangeCheck {
     }
   }
 
-  /// Fingerprint names, sizes and modification times of the Dart files of the
-  /// app and its local packages, its flows and scenarios, without starting a server or reading sources.
+  /// Content matters even on a checkout that restores old timestamps.
   String lastEdit() {
-    final files = <String>[];
-    // Flows and their mocks decide the verdict as much as the code does: an
-    // agent that edits only those after a failure must be checked again.
-    for (final (folder, type) in [
-      for (final root in [project, ..._localPackages()])
-        (p.join(root, 'lib'), '.dart'),
-      (p.join(project, 'flutterpilot', 'flows'), '.json'),
-      (p.join(project, 'flutterpilot', 'scenarios'), '.json'),
-    ]) {
-      final dir = Directory(folder);
-      if (!dir.existsSync()) continue;
-      try {
-        for (final f in dir.listSync(recursive: true, followLinks: false)) {
-          if (!f.path.endsWith(type)) continue;
-          if (f is Link && type == '.json') files.add('link:${f.path}');
-          if (f is! File) continue;
-          final stat = f.statSync();
-          files.add(
-            '${f.path}:${stat.modified.microsecondsSinceEpoch}:${stat.size}',
-          );
-        }
-      } on FileSystemException {
-        // A file deleted during the scan: what was read still counts.
+    final files = <String, String>{};
+    final assetFolders = <String>{};
+    void add(File file) {
+      if (file.existsSync()) {
+        files[file.path] =
+            '${file.lastModifiedSync().microsecondsSinceEpoch}:${sha256.convert(file.readAsBytesSync())}';
       }
     }
-    // The newest mtime alone misses deletions and checkouts of older files.
-    return sha256.convert(utf8.encode(jsonEncode(files..sort()))).toString();
+
+    void scan(String folder, [String suffix = '']) {
+      final dir = Directory(folder);
+      if (!dir.existsSync()) return;
+      for (final f in dir.listSync(recursive: true, followLinks: false)) {
+        if (f is Link) {
+          // No reliable stamp for a linked tree. Ask the guard.
+          files[f.path] = DateTime.now().microsecondsSinceEpoch.toString();
+        } else if (f is File && f.path.endsWith(suffix)) {
+          add(f);
+        }
+      }
+    }
+
+    try {
+      final config = _packageConfig();
+      add(config);
+      add(File(p.join(project, '.dart_tool', 'package_graph.json')));
+      add(File(p.join(project, '.flutter-plugins-dependencies')));
+      for (final root in [project, ..._localPackages(config)]) {
+        scan(p.join(root, 'lib'), '.dart');
+        final spec = File(p.join(root, 'pubspec.yaml'));
+        add(spec);
+        add(File(p.join(root, 'pubspec.lock')));
+        if (!spec.existsSync()) continue;
+        final flutter = loadYaml(spec.readAsStringSync())?['flutter'];
+        if (flutter is! Map) continue;
+        for (final asset in [
+          ...?flutter['assets'] as List?,
+          ...?flutter['shaders'] as List?,
+          for (final family in flutter['fonts'] as List? ?? [])
+            ...family['fonts'] as List,
+        ]) {
+          final name = asset is Map ? asset['path'] ?? asset['asset'] : asset;
+          if (name is! String) throw const FormatException('Unknown asset');
+          final path = p.join(root, name);
+          if (Directory(path).existsSync()) {
+            scan(path);
+          } else {
+            final file = File(path);
+            add(file);
+            // A single image entry implicitly includes resolution variants.
+            if (assetFolders.add(file.parent.path) &&
+                file.parent.existsSync()) {
+              for (final entry in file.parent.listSync(followLinks: false)) {
+                if (RegExp(r'^\d*\.?\d+x$').hasMatch(p.basename(entry.path))) {
+                  scan(entry.path);
+                }
+              }
+            }
+          }
+        }
+      }
+      for (final name in ['flows', 'scenarios']) {
+        scan(p.join(project, 'flutterpilot', name), '.json');
+      }
+      add(File(p.join(project, 'flutterpilot', 'launch.json')));
+    } catch (_) {
+      // A concurrent deletion or malformed input is not a clean turn.
+      return 'unknown-${DateTime.now().microsecondsSinceEpoch}';
+    }
+    return sha256
+        .convert(
+          utf8.encode(
+            jsonEncode([
+              for (final k in files.keys.toList()..sort()) [k, files[k]],
+            ]),
+          ),
+        )
+        .toString();
   }
 
-  /// pub writes a path relative to the app for folder packages, and a
-  /// `file:` one into its cache for the rest.
-  List<String> _localPackages() {
-    try {
-      final config = File(p.join(project, '.dart_tool', 'package_config.json'));
-      final packages =
-          (jsonDecode(config.readAsStringSync()) as Map)['packages'] as List;
-      return [
-        for (final package in packages.whereType<Map>())
-          if ('${package['rootUri']}'.startsWith('../') &&
-              package['rootUri'] != '../')
-            p.normalize(
-              config.uri.resolve('${package['rootUri']}').toFilePath(),
-            ),
-      ];
-    } catch (_) {
-      return const [];
+  File _packageConfig() {
+    for (var dir = Directory(project).absolute; ; dir = dir.parent) {
+      final config = File(
+        p.join(dir.path, '.dart_tool', 'package_config.json'),
+      );
+      if (config.existsSync() || dir.path == dir.parent.path) return config;
+    }
+  }
+
+  Iterable<String> _localPackages(File config) sync* {
+    if (!config.existsSync()) return;
+    final data = jsonDecode(config.readAsStringSync()) as Map;
+    final external = [
+      for (final key in ['pubCache', 'flutterRoot'])
+        if (data[key] case final String uri)
+          Directory.fromUri(Uri.parse(uri)).path,
+    ];
+    for (final package in data['packages'] as List) {
+      final uri = package['rootUri'] as String;
+      if (external.isEmpty && !uri.startsWith('../')) continue;
+      final path = p.normalize(config.uri.resolve(uri).toFilePath());
+      if (!p.equals(project, path) &&
+          !external.any((e) => p.isWithin(e, path))) {
+        yield path;
+      }
     }
   }
 

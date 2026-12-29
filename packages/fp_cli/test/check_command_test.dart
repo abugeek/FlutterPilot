@@ -29,6 +29,31 @@ void main() {
       skip: Platform.isWindows,
     );
 
+    test(
+      'same-size edits, launch arguments and declared assets trigger the hook',
+      () {
+        final check = ChangeCheck(root.path);
+        final at = DateTime(2026);
+        final source = write('lib/main.dart', at)..writeAsStringSync('old');
+        final spec = write('pubspec.yaml', at)
+          ..writeAsStringSync(
+            'name: a\nflutter:\n  assets: [images/, icon.png]',
+          );
+        final image = write('images/logo.png', at);
+        final variant = write('2.0x/icon.png', at);
+        final command = write('flutterpilot/launch.json', at);
+        for (final file in [source, image, variant, command, spec]) {
+          file.setLastModifiedSync(at);
+          check.done(check.lastEdit());
+          expect(check.isNew(check.lastEdit()), isFalse);
+          file
+            ..writeAsStringSync('new')
+            ..setLastModifiedSync(at);
+          expect(check.isNew(check.lastEdit()), isTrue);
+        }
+      },
+    );
+
     test('nothing until a Dart file changes, here or in a folder package', () {
       write('app/lib/main.dart', DateTime(2026, 1, 1));
       write('shared/lib/shared.dart', DateTime(2025, 1, 1));

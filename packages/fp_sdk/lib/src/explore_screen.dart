@@ -33,8 +33,25 @@ class ExploreScreen {
   }
 
   static Future<Map<String, dynamic>> resize(String size) async {
+    final initial = FlutterPilotBinding.flowSize;
     final target = prepare(size);
     final binding = RendererBinding.instance;
+    // The engine can report a frame while an async main is still opening
+    // its database. Do not ask renderViews.single before runApp.
+    final wait = Stopwatch()..start();
+    while (binding.renderViews.isEmpty &&
+        ErrorInspector.errors.isEmpty &&
+        wait.elapsed.inSeconds < 5) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    // prepare() ran before the first layout. FlutterPilotBinding already
+    // applied these constraints and MediaQuery in wrapWithDefaultView.
+    if (initial == target && binding.renderViews.singleOrNull?.size == target) {
+      return {'windowSize': size};
+    }
+    if (binding.renderViews.isEmpty) {
+      throw StateError('No render view after startup.');
+    }
     (binding as FlutterPilotBinding).resizeFlow();
     await AppSettingsOverride.instance.setWindowSize(
       target.width,

@@ -16,6 +16,7 @@ environment:
 
 # Add regular dependencies here.
 dependencies:
+  analyzer: ^14.4.0
   args: ^2.7.0
   crypto: ^3.0.6
   ffi: ^2.1.0
@@ -27,6 +28,7 @@ dependencies:
   meta: ^1.19.0
   path: ^1.9.0
   vm_service: ^15.4.0
+  yaml: ^3.1.3
 
 dev_dependencies:
   lints: ^6.0.0

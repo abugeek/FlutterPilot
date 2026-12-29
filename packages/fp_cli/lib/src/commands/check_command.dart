@@ -47,6 +47,11 @@ class CheckCommand extends Command<void> {
         negatable: false,
         help: 'Stop this project’s warm flow workers.',
       )
+      ..addFlag(
+        'all',
+        negatable: false,
+        help: 'Replay every saved flow, including unaffected cases.',
+      )
       ..addFlag('hook', negatable: false, hide: true)
       ..addOption('server', hide: true, help: 'The fp_server executable.');
   }
@@ -122,7 +127,7 @@ class CheckCommand extends Command<void> {
   Future<void> _hook(String project) async {
     final check = ChangeCheck(project);
     final edit = check.lastEdit();
-    if (!check.isNew(edit)) return;
+    if (!(argResults!['all'] as bool) && !check.isNew(edit)) return;
     final input = await _hookInput();
     // Set while Claude goes on because of this hook.
     final before = input['stop_hook_active'] == true ? check.blocks : 0;
@@ -187,7 +192,7 @@ class CheckCommand extends Command<void> {
         _reload(server),
         if (flows)
           guard
-              .run(server, report)
+              .run(server, report, all: argResults!['all'] as bool)
               .then(
                 (ok) => (ran: true, problem: ok ? null : 'Flow checks failed.'),
               ),

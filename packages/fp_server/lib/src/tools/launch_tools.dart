@@ -122,17 +122,44 @@ mixin _LaunchToolsMixin on _FlutterPilotServerBase {
         throw StateError('Cannot connect to the headless VM.');
       }
       final vm = _vmService!;
-      if ((await vm.getVM()).pid != flow.process.pid) {
+      final identity = await vm.getVM();
+      if (identity.pid != flow.process.pid) {
         throw StateError('Unexpected VM process.');
       }
-      if (flow is _GuardShell) await flow.begin(vm);
+      if (flow is _GuardShell) {
+        _activeContext?.identify(identity);
+        await flow.begin(vm);
+        _activeContext?.cachedMainIsolateId = flow.mainId;
+        if (flow.listening) {
+          await flow.sdk.future.timeout(
+            const Duration(seconds: 3),
+            onTimeout: () {},
+          );
+        }
+      }
       await _sdkExtensionsReady;
-      if (!await _SelfHealToolsMixin._waitForRestartedApp(vm, sdk: true)) {
+      if (flow is _GuardShell) flow.mark('sdk');
+      if (!await _SelfHealToolsMixin._waitForRestartedApp(
+        vm,
+        sdk: true,
+        guard: flow is _GuardShell ? flow : null,
+      )) {
         throw StateError('No first frame with fp_sdk.');
+      }
+      if (flow is _GuardShell) {
+        flow.mark('frame');
+        _activeContext?.hasSdk = true;
+        final protocol = await vm.callServiceExtension(
+          'ext.flutterpilot.protocol',
+          isolateId: flow.mainId,
+        );
+        _activeContext?.sdkProtocol = (protocol.json?['protocol'] as num?)
+            ?.toInt();
       }
       await _callExtensionRaw('ext.flutterpilot.waitForAnimation', {
         'timeoutMs': '500',
       });
+      if (flow is _GuardShell) flow.mark('settled');
       return _launchResult('Headless flow ready.');
     }
     final relaunch = params['relaunch'] == true;

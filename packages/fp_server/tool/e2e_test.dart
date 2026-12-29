@@ -189,7 +189,7 @@ Future<void> main() async {
             .readAsStringSync()
             .replaceFirst(
               "import ",
-              "import 'dart:io' show File, Platform;\nimport ",
+              "import 'dart:async' show Timer;\nimport 'dart:io' show File, Platform;\nimport ",
             )
             .replaceFirst('Future<void> main() async {', r"""
 class Dirty { static bool ran = false; static double? initialWidth; }
@@ -203,7 +203,16 @@ Future<void> main() async {
     throw StateError('A previous flow leaked state');
   }
   Dirty.ran = true;
-  marker.writeAsStringSync('dirty');
+  final stamp = DateTime.now().microsecondsSinceEpoch.toString();
+  final leak = File('${marker.path}.leak');
+  marker.writeAsStringSync(stamp);
+  Timer.periodic(const Duration(milliseconds: 50), (_) {
+    if (marker.existsSync() && marker.readAsStringSync() != stamp) {
+      leak.writeAsStringSync('leaked timer');
+    }
+  });
+  await Future<void>.delayed(const Duration(milliseconds: 150));
+  if (leak.existsSync()) throw StateError('A previous timer survived');
 """)
             .replaceFirst(
               "Text('Version A')",
@@ -278,7 +287,7 @@ Future<void> main() async {
       Future<String> worker(int use, {bool restored = false}) async {
         final output = await sh(
           'dart',
-          check,
+          [...check, if (restored) '--all'],
           cwd: app,
           environment: {'FP_GUARD_TRACE': '1'},
         );
@@ -303,6 +312,10 @@ Future<void> main() async {
           flow.readAsStringSync().replaceFirst('Alternate', 'Edited'),
         );
         if (await worker(2) != first) throw 'Shell was replaced between edits';
+        final same = await sh('dart', check, cwd: app);
+        if (!same.contains('0 run, 1 unaffected')) {
+          throw 'Missing per-flow coverage: $same';
+        }
         await sh('dart', [...check, '--stop'], cwd: app);
         // The cached bundle still says Alternate. The new guard must
         // invalidate the edited library before launching any shell.
