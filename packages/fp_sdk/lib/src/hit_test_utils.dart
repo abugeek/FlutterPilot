@@ -113,7 +113,12 @@ class HitTestUtils {
       node = parent;
     }
 
-    final size = view.physicalSize / view.devicePixelRatio;
+    // Flow shells resize the layout without resizing the engine surface.
+    // Clip in the same logical coordinates as the transforms below.
+    final root = chain.last;
+    final size = root is RenderView
+        ? root.size
+        : view.physicalSize / view.devicePixelRatio;
     var clipBounds = Rect.fromLTRB(
       0,
       0,

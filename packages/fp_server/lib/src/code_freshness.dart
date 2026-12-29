@@ -5,6 +5,7 @@ library;
 
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
 import 'package:vm_service/vm_service.dart';
 
 import 'headless.dart';
@@ -197,12 +198,27 @@ CodeFreshness codeFreshness(
   // The build itself writes files a moment before the app starts.
   final builtBy = appStarted.add(const Duration(seconds: 2));
   final relaunch = <String>[];
-  for (final name in relaunchFiles) {
+  // Pub writes the shared lockfile beside the workspace's .dart_tool.
+  // A standalone app nested in another project keeps its own lockfile.
+  final files = [...relaunchFiles];
+  if (File('$root/.dart_tool/pub/workspace_ref.json').existsSync()) {
+    try {
+      final workspace = headlessPackageConfig(Directory(root)).parent.parent;
+      if (!p.equals(workspace.path, p.absolute(root))) {
+        files.add(
+          p.relative(p.join(workspace.path, 'pubspec.lock'), from: root),
+        );
+      }
+    } on FormatException {
+      // No package config yet. Still report edits in the app.
+    }
+  }
+  for (final name in files) {
     try {
       final stat = FileStat.statSync('$root/$name');
       if (stat.type == FileSystemEntityType.file &&
           stat.modified.isAfter(builtBy)) {
-        relaunch.add(name);
+        relaunch.add(name.replaceAll(r'\', '/'));
       }
     } catch (_) {}
   }

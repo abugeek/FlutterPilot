@@ -68,7 +68,12 @@ String headlessData(Directory root, String device) =>
 /// do not share a database and none touches the developer's.
 Map<String, String> headlessEnvironment(Directory root, String device) {
   final data = headlessData(root, device);
-  for (final dir in ['Documents', 'Library/Application Support', 'tmp']) {
+  for (final dir in [
+    'Documents',
+    'Library/Application Support',
+    'Library/Caches', // path_provider's getTemporaryDirectory on macOS
+    'tmp',
+  ]) {
     Directory(p.join(data, dir)).createSync(recursive: true);
   }
   return {
@@ -598,12 +603,45 @@ String headlessAppName(Directory root) =>
 Map<String, Uri> _packages(Directory root) {
   final file = headlessPackageConfig(root);
   final json = jsonDecode(file.readAsStringSync()) as Map;
+  final reachable = _workspacePackages(root, file);
   return {
     for (final package in (json['packages'] as List).cast<Map>())
-      package['name'] as String: file.uri
-          .resolve(_folder('${package['rootUri']}'))
-          .resolve(_folder('${package['packageUri'] ?? 'lib/'}')),
+      if (reachable == null || reachable.contains(package['name']))
+        package['name'] as String: file.uri
+            .resolve(_folder('${package['rootUri']}'))
+            .resolve(_folder('${package['packageUri'] ?? 'lib/'}')),
   };
+}
+
+/// A workspace config also contains unrelated apps. Their plugins must not
+/// trigger imports or setup advice here. Include only this app's dev deps
+/// (e.g. sqflite_common_ffi) and ordinary transitive dependencies.
+Set<String>? _workspacePackages(Directory root, File config) {
+  final file = File.fromUri(config.uri.resolve('package_graph.json'));
+  if (!file.existsSync()) return null;
+  final graph = jsonDecode(file.readAsStringSync()) as Map;
+  if (graph['roots'] case [_, _, ...]) {
+    final app = headlessAppName(root);
+    final packages = {
+      for (final package in graph['packages'] as List)
+        package['name'] as String: package as Map,
+    };
+    final seen = <String>{};
+    final pending = [app];
+    while (pending.isNotEmpty) {
+      final name = pending.removeLast();
+      if (!seen.add(name)) continue;
+      final package = packages[name];
+      pending.addAll((package?['dependencies'] as List? ?? []).cast<String>());
+      if (name == app) {
+        pending.addAll(
+          (package?['devDependencies'] as List? ?? []).cast<String>(),
+        );
+      }
+    }
+    return seen;
+  }
+  return null;
 }
 
 /// The folder of the Flutter SDK the app was resolved with.

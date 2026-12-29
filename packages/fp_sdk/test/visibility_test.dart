@@ -29,6 +29,34 @@ void main() {
     return jsonDecode(r.result!) as Map;
   }
 
+  testWidgets('flow visibility follows the layout past the engine surface', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(800, 600);
+    addTearDown(t.view.reset);
+    await t.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Align(
+          alignment: Alignment.bottomCenter,
+          child: Text('Book trip'),
+        ),
+      ),
+    );
+    expect(t.getTopLeft(find.text('Book trip')).dy, greaterThan(600));
+    final result = await chain([
+      {
+        'action': 'assert_widget',
+        'target': 'Book trip',
+        'matchText': true,
+        'exact': true,
+      },
+    ]);
+    expect(result['failure'], isNull);
+  });
+
   testWidgets('failure evidence contains visible labels and no input values', (
     t,
   ) async {

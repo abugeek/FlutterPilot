@@ -162,6 +162,94 @@ dependencies:
         File(p.join(tempDir.path, 'lib', 'main.dart')).readAsStringSync();
     YamlMap deps() => (loadYaml(pubspec()) as YamlMap)['dependencies'];
 
+    test(
+      'async preferences do not prompt registration of an empty legacy cache',
+      () async {
+        File(p.join(tempDir.path, 'pubspec.yaml')).writeAsStringSync('''
+name: sample
+dependencies:
+  shared_preferences: ^2.5.0
+''');
+        final main = File(p.join(tempDir.path, 'lib', 'main.dart'))
+          ..writeAsStringSync('void main() { SharedPreferencesAsync(); }');
+        final note = await output(testInit());
+        expect(
+          note,
+          contains('verify SharedPreferencesAsync through the app UI'),
+        );
+        expect(note, isNot(contains('SharedPreferences.getInstance')));
+        expect(deps(), isNot(contains('fp_shared_preferences')));
+        final check = DoctorCommand.checkProject(
+          tempDir.path,
+        ).singleWhere((c) => c.title.contains('SharedPreferencesAsync'));
+        expect(check.warn, isTrue);
+        expect(check.fix, isNull);
+
+        main.writeAsStringSync(
+          'void legacy() { SharedPreferences.getInstance(); }',
+          mode: FileMode.append,
+        );
+        await output(testInit());
+        expect(deps(), contains('fp_shared_preferences'));
+      },
+    );
+
+    test('a non-app workspace root is refused before editing', () async {
+      final file = File(p.join(tempDir.path, 'pubspec.yaml'))
+        ..writeAsStringSync('name: samples\nworkspace: [shop]\n');
+      final before = file.readAsStringSync();
+      final message = await output(testInit());
+      expect(exitCode, 1);
+      exitCode = 0;
+      expect(message.trim().split('\n'), [
+        contains('run fp init in the app folder'),
+      ]);
+      expect(pubspec(), before);
+    });
+
+    test('workspace members share one matching checkout override', () async {
+      final root = tempDir;
+      File(p.join(root.path, 'pubspec.yaml')).writeAsStringSync('''
+name: samples
+environment:
+  sdk: ^3.11.0
+workspace: [shop, nested/cart]
+''');
+      final checkout = p.normalize(p.absolute('..', '..'));
+      final args = ['--local', checkout];
+      const members = ['shop', 'nested/cart'];
+      try {
+        for (final name in members) {
+          tempDir = Directory(p.join(root.path, name))
+            ..createSync(recursive: true);
+          File(p.join(tempDir.path, 'pubspec.yaml')).writeAsStringSync('''
+name: ${p.basename(tempDir.path)}
+environment:
+  sdk: ^3.11.0
+resolution: workspace
+dependencies:
+  flutter:
+    sdk: flutter
+  go_router: ^16.0.0
+''');
+        }
+        for (final name in members) {
+          tempDir = Directory(p.join(root.path, name));
+          await output(testInit(), args);
+          expect(deps(), contains('fp_gorouter'));
+          expect(pubspec().contains('dependency_overrides:'), name == 'shop');
+        }
+        final before = pubspec();
+        final refusal = await output(testInit(), ['--source', 'git']);
+        expect(exitCode, 1);
+        exitCode = 0;
+        expect(refusal, contains('workspace fp_sdk override'));
+        expect(pubspec(), before);
+      } finally {
+        tempDir = root;
+      }
+    });
+
     test('wires what it can and a second run changes nothing', () async {
       final first = await output(testInit());
       expect(first, contains('✅ Updated pubspec.yaml.'));
@@ -458,6 +546,12 @@ void main() {
       test('says what init added, not "already wired"', () {
         expect(step('MaterialApp(', added: true), contains('added'));
         expect(step('MaterialApp(', added: true), isNot(contains('already')));
+      });
+
+      test('does not claim a Cupertino observer went into MaterialApp', () {
+        final out = step('CupertinoApp(', added: true);
+        expect(out, contains('navigatorObservers'));
+        expect(out, isNot(contains('MaterialApp')));
       });
 
       test('an existing tracker is already wired', () {
