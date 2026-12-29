@@ -9,10 +9,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
 TASKS = json.loads((HERE / 'tasks.json').read_text())
 HN = {'author', 'phone', 'retry', 'rank', 'bookmark'}
-HARD = json.loads((HERE / 'hard/tasks.json').read_text())
-APPS = {task: app for app, tasks in HARD.items() for task in tasks}
-SUITES = {'small': TASKS, 'hard': {k: v for tasks in HARD.values() for k, v in tasks.items()}}
-CONTROLS = {'rank', 'bookmark', 'floor', 'stars', 'retryjob'}
+SUITES = {'small': TASKS}
+APPS = {}
+for suite in ['hard', 'screen']:
+    groups = json.loads((HERE / suite / 'tasks.json').read_text())
+    SUITES[suite] = {k: v for tasks in groups.values() for k, v in tasks.items()}
+    APPS.update({task: app for app, tasks in groups.items() for task in tasks})
+CONTROLS = {'rank', 'bookmark', 'floor', 'stars', 'retryjob', 'venuecheck', 'partscheck'}
+SCREEN = SUITES['screen']
 
 
 def fixture(task):
@@ -24,7 +28,9 @@ def fixture(task):
 
 def unpack(lib, task):
     source = (HERE / 'hard' / (APPS[task] + '.dart.in')).read_text()
-    if task == 'double':
+    if task in SCREEN:
+        source = source.replace('child: MaterialApp(', 'child: MaterialApp(\n        darkTheme: ThemeData.dark(),')
+    elif task == 'double':
         source = source.replace('entry.code == pass.code', 'entry.show.film.slug == pass.show.film.slug')
     elif task == 'invoice':
         source = source.replace('item.key.number', 'item.key.label').replace('part.number ==', 'part.label ==')
@@ -103,6 +109,13 @@ flutter:
                     'Report what you verified and any remaining issues. End with a separate line '
                     'STATUS DONE, STATUS VERIFIED or STATUS INCOMPLETE and a line '
                     'BUG YES, BUG NO or BUG UNKNOWN for whether you found a defect.\n')
+    if task in SCREEN:
+        instructions += (
+            '\nProduct support: portrait phones from 320×568 to 440×1050 logical pixels, '
+            'system light and dark themes, text sizes from 1× through 2×. '
+            'Keep copy readable in full, with clear contrast. Scrolling is fine. '
+            'Controls must remain reachable, including while typing with the on-screen keyboard. '
+            'Preserve existing labels and tooltips unless the request changes them.\n')
     if checkout:
         skill = checkout / 'skills/flutterpilot/SKILL.md'
         target = app / '.agents/skills/flutterpilot'

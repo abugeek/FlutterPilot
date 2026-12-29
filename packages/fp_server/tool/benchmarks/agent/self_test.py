@@ -6,7 +6,7 @@ import sys
 import tempfile
 import time
 
-from fixtures import HERE, ROOT, SUITES, fixture, seed
+from fixtures import CONTROLS, HERE, ROOT, SCREEN, SUITES, fixture, seed
 from metrics import declaration, events
 from process import Runner
 from run import generate, interact, journeys, schedule, trial
@@ -62,6 +62,15 @@ def baselines(root):
     from unittest.mock import patch
     assert {fixture(t) for t in SUITES['hard']} == {'festival', 'repairs', 'double', 'invoice'}
     assert {fixture(t) for t in SUITES['small']} == {'reader', 'gear', 'sort'}
+    assert len(SCREEN) == 8 and SCREEN.keys() & CONTROLS == {'venuecheck', 'partscheck'}
+    assert {fixture(t) for t in SCREEN} == {'festival', 'repairs'}
+    for task in SCREEN:
+        plain, wired = root / task, root / (task + '-wired')
+        seed(plain, task, None)
+        seed(wired, task, None, ROOT)
+        guide = (plain / 'AGENTS.md').read_text()
+        assert '320×568' in guide and (wired / 'AGENTS.md').read_text().startswith(guide)
+        assert not (plain / 'test').exists() and not (wired / 'test').exists()
     seed(root / 'plain', 'az', None)
     seed(root / 'wired', 'az', None, ROOT)
     neutral = (root / 'plain/AGENTS.md').read_text()
@@ -163,6 +172,12 @@ if __name__ == '__main__':
     print(folder, flush=True)
     protocol(folder)
     baselines(folder)
+    if '--screen' in sys.argv:
+        from prove import prove
+        proof = folder / 'proof'
+        proof.mkdir()
+        if not prove(proof, None, list(SCREEN)):
+            raise SystemExit(1)
     if '--flutter' in sys.argv:
         dry(folder)
     if '--flows' in sys.argv:

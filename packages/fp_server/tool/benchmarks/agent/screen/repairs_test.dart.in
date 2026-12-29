@@ -1,0 +1,71 @@
+    switch (task) {
+      case 'urgent':
+        await phone();
+        addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+        for (final mode in [Brightness.light, if (!standard) Brightness.dark]) {
+          t.platformDispatcher.platformBrightnessTestValue = mode;
+          await settle();
+          final label = find.textContaining(RegExp('urgent', caseSensitive: false), findRichText: true);
+          expect(label, findsOneWidget);
+          await reveal(label);
+          expect(Theme.of(t.element(label)).brightness, mode);
+          await expectLater(t, meetsGuideline(CustomMinimumContrastGuideline(
+            finder: label, minimumRatio: 3,
+          )));
+          await tap('West');
+          expect(label, findsNothing);
+          await tap('All');
+        }
+      case 'reset':
+        await tap('Mills');
+        await tap('More time');
+        await type('Repaired');
+        await tap('Parts');
+        await tap('Add SL-A');
+        await tap('Add SL-B');
+        await phone(scale: 2);
+        footer('Clear parts');
+        await readable(r'$12.00');
+        await tap('Clear parts');
+        await readable(r'$0.00');
+        await tap('Done');
+        await readable('45 min');
+        see('Repaired');
+        await tap('Parts');
+        await tap('Used here');
+        await readable('No parts to show');
+      case 'dock':
+        await tap('Mills');
+        await tap('Parts');
+        await phone();
+        footer('Done');
+        // The last stepper can sit behind a floating footer, even at max scroll.
+        await t.drag(find.byTooltip('Add SL-A'), const Offset(0, -1100));
+        await settle();
+        await tap('Add HS-E');
+        await tap('Add HS-E');
+        footer('Done');
+        footer(r'$28.50');
+        await tap('Done');
+        see('Mills');
+        await readable(r'$28.50');
+      case 'partscheck':
+        await tap('Mills');
+        await tap('Parts');
+        await tap('Add SL-B');
+        await tap('Add SL-B');
+        see(r'Materials $17.50');
+        await tap('Remove SL-B');
+        see(r'Materials $8.75');
+        await tap('Done');
+        see(r'$8.75');
+        await tap('Parts');
+        see(r'Materials $8.75');
+        await tap('Used here');
+        see('SL-B');
+        await tap('Remove SL-B');
+        see(r'$0.00');
+        see('No parts to show');
+      default:
+        fail(task);
+    }

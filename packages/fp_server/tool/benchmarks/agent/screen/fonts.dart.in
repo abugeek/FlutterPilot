@@ -1,0 +1,14 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
+
+// Flutter's square test glyphs give very different line breaks on a phone.
+Future<void> loadFonts() async {
+  // flutter_tester is in bin/cache/artifacts/engine/<platform>/.
+  final fonts = File(Platform.resolvedExecutable).parent.parent.parent;
+  final loader = FontLoader('Roboto');
+  for (final face in ['Regular', 'Medium', 'Bold']) {
+    final file = File('${fonts.path}/material_fonts/Roboto-$face.ttf');
+    loader.addFont(file.readAsBytes().then(ByteData.sublistView));
+  }
+  await loader.load();
+}

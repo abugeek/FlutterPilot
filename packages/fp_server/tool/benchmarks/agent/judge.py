@@ -2,14 +2,27 @@
 import json
 import shutil
 
-from fixtures import APPS, HERE, HN
+from fixtures import APPS, HERE, HN, SCREEN
 
 
-def install(app, task, name, guard=False, phase=0):
+def install(app, task, name, guard=False, phase=0, standard=False):
     if task in APPS:
         hard = HERE / 'hard'
         steps = (hard / (APPS[task] + '_test.dart.in')).read_text()
-        source = (hard / 'test.dart.in').read_text().replace('    // scenarios', steps)
+        source = (hard / 'test.dart.in').read_text()
+        if task in SCREEN:
+            # Share hard's app journeys and regression guards, replace its goal.
+            helpers, marker, _ = steps.partition('    switch (task)')
+            assert marker
+            screen = HERE / 'screen'
+            steps = helpers + (screen / 'checks.dart.in').read_text()
+            steps += (screen / (APPS[task] + '_test.dart.in')).read_text()
+            (app / 'test').mkdir(exist_ok=True)
+            shutil.copyfile(screen / 'fonts.dart.in', app / 'test/fonts.dart')
+            source = "import 'fonts.dart';\n" + source
+            source = source.replace('  testWidgets(', '  setUpAll(loadFonts);\n  testWidgets(')
+        source = source.replace('    // scenarios', steps)
+        source = source.replace("bool.fromEnvironment('STANDARD')", str(standard).lower())
         source = source.replace("bool.fromEnvironment('GUARD')", str(guard).lower())
     else:
         source = (HERE / ('reader.dart.in' if task in HN else 'gear_test.dart.in')).read_text()
