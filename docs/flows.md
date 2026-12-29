@@ -79,8 +79,31 @@ startup. The explorer can press any visible button, including Submit.
 Use only apps whose requests go through that guard. Never point other
 clients, background isolates or native code at real services.
 
+For a first set of passing regression checks, run `fp explore --save-flows`.
+Use synthetic data. The explorer tries short paths of up to five taps
+and checks up to three exact labels that appeared at the destination.
+It skips input fields, button captions, numbers and common transient text.
+It saves a `journey-*.json` only after the same actions and assertions
+pass in three more fresh apps. Existing files are never overwritten.
+Review the saved text for sensitive or changing content. A repeatable
+result can still be wrong for the product.
+
+If HTTP requests lack mocks, look beside `report.txt` for
+`mock-template.json`. It groups requests by method, path depth and whether
+there is a query. It omits actual URLs and payloads. Replace the placeholders
+with URL substrings, status codes and synthetic response bodies. Split
+entries if different URLs have the same shape. Save the result as
+`flutterpilot/scenarios/local.json` or merge its mocks into an existing
+scenario. Wire `DioPilotInterceptor` and rerun
+`fp explore --save-flows --scenario local`. Each saved flow refers to
+the scenario by name. Other HTTP clients still need app-side fakes.
+
+Run `fp flows flutterpilot/flows/journey-*.json` in a shell that expands
+wildcards to check only the passing journeys. The separate `explore-*.json`
+cases reproduce existing failures and can fail until you fix the app.
+
 The defaults are `--workers 3 --seconds 120 --seed 1`. The budget covers
-search and confirmation after building. Every attempt uses a new headless
+search, confirmation and any journey replays after building. Every attempt uses a new headless
 process and data directory. It lays out the render tree and MediaQuery at
 390×844, with landscape and large-text probes. The engine's raw FlutterView
 metrics remain those of the shell. The seed shuffles candidate actions.
@@ -89,8 +112,11 @@ and app data can change the paths tried before the cutoff.
 
 The report under `flutterpilot/reports/` lists observed controls and
 untried ones. It cannot count controls on screens it never saw. The search
-tries paths up to seven steps. For each source location and cause, it tries
-shorter subsequences in order of length and saves a case only after two
+tries paths up to seven steps, including filling fields together before
+tapping a button and swiping keyed drag handlers. For each source location
+and cause, it tries shorter subsequences in order of length for up to
+three steps. On longer paths it tries removing one step at a time.
+It saves a case only after two
 more independent reproductions. The screenshot for a hang precedes the
 action. A spinner lasting ten seconds or a forward button with no visible
 effect for two seconds is an observation, not proof of intent.
@@ -102,7 +128,8 @@ Missing targets, unmocked HTTP or another detected failure can still fail
 the flow. Keep reports local and review selectors before sharing a flow.
 
 Exit 1 means confirmed findings. Exit 2 indicates an inconclusive run
-such as missing mocks, incomplete attempts or an unconfirmed candidate. Exit 0 means no
+such as missing mocks, incomplete attempts, an unconfirmed candidate or
+zero verified journeys when `--save-flows` was requested. Exit 0 means no
 confirmed findings in the coverage reported.
 
 ## Record while driving

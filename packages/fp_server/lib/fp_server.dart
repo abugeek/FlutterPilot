@@ -90,6 +90,7 @@ part 'src/constants.dart';
 part 'src/flows.dart';
 part 'src/flow_guard.dart';
 part 'src/explore.dart';
+part 'src/explore_flows.dart';
 part 'src/explore_probe.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';

@@ -16,7 +16,7 @@ bool get httpOverridesActive => HttpOverrides.current is _SimulatedOverrides;
 
 /// Disposable headless flows require a mock even for requests whose
 /// errors are handled by the app. Dio mocks resolve before reaching here.
-void guardFlowHttp(void Function() start, Never Function(Uri) reject) {
+void guardFlowHttp(void Function() start, Never Function(String, Uri) reject) {
   HttpOverrides.runWithHttpOverrides(
     start,
     _SimulatedOverrides(HttpOverrides.current, reject),
@@ -25,7 +25,7 @@ void guardFlowHttp(void Function() start, Never Function(Uri) reject) {
 
 class _SimulatedOverrides extends HttpOverrides {
   _SimulatedOverrides(this._previous, [this._reject]);
-  final Never Function(Uri)? _reject;
+  final Never Function(String, Uri)? _reject;
 
   final HttpOverrides? _previous;
 
@@ -43,13 +43,17 @@ class _SimulatedOverrides extends HttpOverrides {
 
 class _SimulatedClient implements HttpClient {
   _SimulatedClient(this._inner, this._reject);
-  final Never Function(Uri)? _reject;
+  final Never Function(String, Uri)? _reject;
 
   final HttpClient _inner;
 
   /// Waits the simulated latency, or fails as a phone with no network does.
-  Future<T> _through<T>(Uri url, Future<T> Function() send) async {
-    _reject?.call(url);
+  Future<T> _through<T>(
+    String method,
+    Uri url,
+    Future<T> Function() send,
+  ) async {
+    _reject?.call(method, url);
     if (NetworkSimulation.offline) {
       throw const SocketException(
         '[FlutterPilot] Network simulated offline',
@@ -79,7 +83,7 @@ class _SimulatedClient implements HttpClient {
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) =>
-      _through(url, () => _inner.openUrl(method, url));
+      _through(method, url, () => _inner.openUrl(method, url));
 
   @override
   Future<HttpClientRequest> open(
@@ -88,6 +92,7 @@ class _SimulatedClient implements HttpClient {
     int port,
     String path,
   ) => _through(
+    method,
     _url(host, port, path),
     () => _inner.open(method, host, port, path),
   );

@@ -36,6 +36,13 @@ class ExploreCommand extends Command<void> {
         defaultsTo: '1',
         help: 'Integer controlling action order.',
       )
+      ..addFlag(
+        'save-flows',
+        negatable: false,
+        help:
+            'Save successful journeys after three fresh replays. '
+            'Use synthetic data and review the saved text before sharing.',
+      )
       ..addOption(
         'scenario',
         help: 'Mocks-only scenario in flutterpilot/scenarios/.',
@@ -72,6 +79,7 @@ class ExploreCommand extends Command<void> {
         '--flow-workers=$workers',
         '--explore-seconds=$seconds',
         '--explore-seed=$seed',
+        if (args['save-flows'] as bool) '--explore-save-flows',
         if (args['scenario'] case final String name) '--explore-scenario=$name',
       ],
     );

@@ -27,6 +27,13 @@ void _validateProbe(List steps) {
 
 (String, Map<String, dynamic>) _extension(ChainStep step) {
   final a = step.arguments;
+  if (step.tool == 'gesture_widget' &&
+      a.length == 3 &&
+      a['key'] is String &&
+      a['gesture'] == 'swipe' &&
+      const {'left', 'right', 'up', 'down'}.contains(a['direction'])) {
+    return ('swipeWidget', {'key': a['key'], 'direction': a['direction']});
+  }
   if (a.length != (step.tool == 'enter_text' ? 2 : 1)) {
     throw FormatException('Unexpected arguments for ${step.tool}.');
   }
@@ -83,7 +90,9 @@ class _Observation {
   final issues = <String, _Issue>{};
   String? error;
   String? image;
-  bool unmocked = false;
+  List<String> content = const [];
+  String? marker;
+  bool get unmocked => marker != null;
   void add(_Kind kind, String? at, String message) {
     if (at == null) {
       error ??= 'Cannot locate ${kind.name}: ${_brief(message)}';
@@ -156,11 +165,9 @@ class _Probe {
       result.error = _brief('$e'.split('HINT:').first);
     } finally {
       try {
-        result.unmocked =
-            await app.close(
-              passed: result.error == null && result.issues.isEmpty,
-            ) !=
-            null;
+        result.marker = await app.close(
+          passed: result.error == null && result.issues.isEmpty,
+        );
       } catch (e) {
         result.error = 'Cleanup: ${_brief(e)}';
       }
@@ -171,6 +178,7 @@ class _Probe {
   Future<void> _drive(String size) async {
     await app.start(seed, size);
     var screen = await _screen();
+    final seen = <String>{};
     Map? before;
     String? prior;
     String? button;
@@ -178,6 +186,7 @@ class _Probe {
       final step = chainStep(raw)!;
       final (method, args) = _extension(step);
       before = screen;
+      seen.addAll((screen['labels'] as List? ?? []).whereType<String>());
       final last = identical(raw, steps.last);
       // Only an explicit forward affordance promises navigation. Unchanged
       // Save, Share, Copy, etc. can have perfectly valid invisible effects.
@@ -305,6 +314,9 @@ class _Probe {
       }
     }
     result.screen = screen;
+    if (before != null && before['labels'] != null) {
+      result.content = journeyContent(seen, screen);
+    }
     for (final e in (screen['errors'] as List).whereType<Map>()) {
       final message = '${e["exception"]}'.split('\n').first;
       final overflow = message.contains('RenderFlex overflowed');
