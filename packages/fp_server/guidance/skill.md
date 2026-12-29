@@ -7,14 +7,14 @@ description: Drive, inspect and test a running Flutter app with FlutterPilot MCP
 
 Prove logic with a widget test and stop there. Use the app for layout, themes,
 plugins, async and flows across screens. Start with
-`get_app_summary`. If idle with fp_sdk, call `launch_app(device: "headless")`.
+`get_app_summary`. If idle, call `launch_app(device: "headless")`.
 After edits, `hot_reload`, then one `execute_action_chain` ending in `assert_widget`.
 If a nearby flow could break, drive it before editing. Then set `saveFlow: "search",
 includePrevious: true` last to keep both. Use app
 labels and input `sample` or 1–3 digits.
 
 ## When to Use
-- `fp explore [--scenario NAME]` finds failures in test apps. `--save-flows` keeps journeys after 3 fresh passes. Only SDK HTTP is guarded.
+- `fp explore [--scenario NAME]` finds failures in trusted test apps. `--save-flows` keeps journeys after 3 fresh passes. Only SDK HTTP is guarded.
 - `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
