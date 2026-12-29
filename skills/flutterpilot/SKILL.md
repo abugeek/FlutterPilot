@@ -7,11 +7,14 @@ description: Drive, inspect and test a running Flutter app with FlutterPilot MCP
 
 # FlutterPilot Agent Skill
 
-Start with `get_app_summary`. If idle with fp_sdk, call `launch_app(device: "headless")`.
-Before editing, drive a nearby transaction that must keep working. End with
-`assert_widget`. Edit, `hot_reload`, then check the new outcome in
-`execute_action_chain` ending with another assertion. Set `saveFlow: "search", includePrevious: true`
-to replay and keep both. Use public labels and synthetic input (`sample` or 1–3 digits). Run `fp check`.
+Match the check to the change. Prove logic with a widget test and stop there.
+Use the app for what a test misses: layout, themes, plugins, async and flows
+across screens. Start with `get_app_summary`. If idle with fp_sdk, call
+`launch_app(device: "headless")`. After edits, `hot_reload`, then run one
+`execute_action_chain` ending in `assert_widget`. If a nearby flow could break,
+drive it before editing and set `saveFlow: "search", includePrevious: true` on
+the last chain to replay and keep both. Use public labels and synthetic input
+(`sample` or 1–3 digits). `fp check` runs saved flows.
 
 ## When to Use
 - `fp explore [--scenario NAME]` finds failures in trusted test apps. `--save-flows` keeps journeys after 3 fresh passes. Only SDK HTTP is guarded.

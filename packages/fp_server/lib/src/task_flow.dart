@@ -99,6 +99,7 @@ class TaskCopy {
       if (file.path.endsWith('.dart')) ...dartStrings(file.readAsStringSync()),
   };
 
+  static final _timeOrPrice = RegExp(r'^[$€£]?\d{1,2}[:.]\d{2}$');
   static final _count = RegExp(r'\b\d{1,3}\b');
   static final _selector = RegExp(r"^\w+\['([^']+)'\]$");
 
@@ -106,13 +107,61 @@ class TaskCopy {
     if (!TaskFlow.publicLabel(value)) return false;
     final label = _selector.firstMatch(value)?[1] ?? value;
     return TaskFlow.synthetic.hasMatch(label) ||
+        _timeOrPrice.hasMatch(label) ||
         _labels.contains(label) ||
-        _labels.contains(label.replaceAll(_count, '#'));
+        _labels.contains(label.replaceAll(_count, '#')) ||
+        _composed(label);
   }
+
+  static final _word = RegExp(r'\p{L}{2}', unicode: true);
+  static final _rest = RegExp(
+    r'^(?:\d{1,3}\p{Ll}?(?![\p{L}\d])|[^\p{L}\d])*$',
+    unicode: true,
+  );
+  late final _parts = {
+    for (final label in _labels)
+      for (final part in label.split('#'))
+        if (_word.hasMatch(part)) part.trim(),
+  }.toList()..sort((a, b) => b.length.compareTo(a.length));
+
+  /// `'$day · $time'` shows "Saturday · 12:10", which is in no literal. Allow
+  /// a label made only of whole pieces of app copy and small numbers.
+  bool _composed(String label) {
+    var rest = label;
+    for (final part in _parts) {
+      if (!rest.contains(part)) continue;
+      rest = rest.replaceAll(
+        RegExp(
+          '(?<![\\p{L}\\d])${RegExp.escape(part)}(?![\\p{L}\\d])',
+          unicode: true,
+        ),
+        ' ',
+      );
+    }
+    return rest != label && _rest.hasMatch(rest);
+  }
+
+  /// The first label of [step] that may be from the account, not the app.
+  String? refused(ChainStep step) {
+    for (final k in _labelled) {
+      final value = step.arguments[k];
+      if (value is String && !permits(value)) return value;
+    }
+    return null;
+  }
+
+  static const _labelled = [
+    'key',
+    'target',
+    'selector',
+    'identifier',
+    'text',
+    'route',
+  ];
 
   bool allows(ChainStep step) =>
       step.tool == 'press_key' ||
-      ['key', 'target', 'selector', 'identifier', 'text', 'route'].every((k) {
+      _labelled.every((k) {
         final value = step.arguments[k];
         return value == null || value is String && permits(value);
       });

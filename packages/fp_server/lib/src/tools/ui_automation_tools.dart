@@ -3248,9 +3248,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               final copy = TaskCopy(Directory('${entry.root}/lib'));
               for (final MapEntry(key: name, value: path)
                   in history.plans(save, steps).entries) {
-                if (!path.every(copy.allows)) {
+                if (path.where((s) => !copy.allows(s)).firstOrNull
+                    case final bad?) {
                   return error(
-                    'Nothing saved. Use keys and labels from lib/ or small synthetic counts.',
+                    'Nothing ran or saved. ${bad.tool} uses "${copy.refused(bad)}", which is not text from lib/, so it may be account data. Use a key, or a label from lib/.',
                   );
                 }
                 final file = newProjectFile(

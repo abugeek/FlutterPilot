@@ -37,6 +37,39 @@ void main() {
     );
   }
 
+  test('labels built from app copy can be saved, other text cannot', () {
+    final lib = Directory.systemTemp.createTempSync();
+    addTearDown(() => lib.deleteSync(recursive: true));
+    File('${lib.path}/main.dart').writeAsStringSync(
+      r"""final day = 'Saturday', film = 'Moss', part = 'SL-A';
+      final a = '$day · $time', b = 'Materials ${money(x)}', c = 'Doors open $time', d = '${h}h $m min on site';""",
+    );
+    final copy = TaskCopy(lib);
+    for (final label in [
+      'Saturday · 12:10',
+      r'Materials $17.50',
+      'Doors open 23:45',
+      'SL-A × 2',
+      '1h 30 min on site',
+      '11:55',
+    ]) {
+      expect(copy.permits(label), isTrue, reason: label);
+    }
+    for (final label in [
+      'Saturday · Taylor',
+      'Mossley',
+      'Moss 555 123 1234',
+      '12/7/90',
+      'Materials Ann',
+    ]) {
+      expect(copy.permits(label), isFalse, reason: label);
+    }
+    expect(
+      copy.refused((tool: 'tap_widget', arguments: {'key': 'Taylor'})),
+      'Taylor',
+    );
+  });
+
   test('a tap that waits is saved as a tap and a wait', () {
     final task = TaskFlow()
       ..add([
