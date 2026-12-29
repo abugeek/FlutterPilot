@@ -49,31 +49,19 @@ mixin _StateManagementToolsMixin on _FlutterPilotServerBase {
   ) async {
     final miss = sqlMissIn(error);
     if (miss == null) return '';
-    Future<List<String>> names(String query) async {
-      final res = await _callExtensionRaw(extension, {
-        'sql': query,
-        'dbName': ?database,
-      });
-      return [
-        for (final row in res.data?['results'] as List? ?? const [])
-          if (row is Map && row['name'] != null) '${row['name']}',
-      ];
-    }
-
-    final tables = await names(
-      "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') "
-      "AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    );
+    final tables = await _sqlNames(extension, database, _sqlTablesQuery);
     if (miss.isTable) {
       return tables.isEmpty
           ? ''
           : 'HINT: ${schemaHint('tables here', miss.name, tables)}';
     }
     final lines = <String>[];
-    for (final table in tablesIn(sql)) {
-      // Only a name the database has (and so safe to put in a PRAGMA).
-      if (!tables.contains(table)) continue;
-      final columns = await names('PRAGMA table_info("$table")');
+    for (final table in knownSqlTables(sql, tables)) {
+      final columns = await _sqlNames(
+        extension,
+        database,
+        'PRAGMA table_info("$table")',
+      );
       if (columns.isNotEmpty) {
         lines.add(schemaHint('columns of $table', miss.name, columns));
       }
@@ -494,8 +482,7 @@ mixin _StateManagementToolsMixin on _FlutterPilotServerBase {
             content: [
               TextContent(
                 text: FlutterPilotServer._boundToolText(
-                  '$origin: ${lines.length} tables'
-                  '${rows.length > lines.length ? ' (${lines.length} shown)' : ''}:\n'
+                  '$origin: ${schemaCount(rows.length, lines.length, query)}\n'
                   '${lines.join('\n')}',
                 ),
               ),

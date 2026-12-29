@@ -24,12 +24,37 @@ class BatchNudge {
   static const again = 12;
 
   var _streak = 0;
+  String? _canIncludeShot;
+  int _separateShots = 0;
 
   /// Call for every tool call an agent makes, in order. Returns the tip to
   /// append to this call's response, or null.
-  String? after(String tool, {required bool isError}) {
+  String? after(String tool, {required bool isError, Map args = const {}}) {
+    // A crop, a labeled image or a change wait needs its own call.
+    // Offer the shortcut once, after two plain action → image pairs.
+    final previous = _canIncludeShot;
+    _canIncludeShot =
+        !isError &&
+            args['screenshot'] != true &&
+            args['review'] != true &&
+            const {
+              'execute_action_chain',
+              'tap_widget',
+              'navigate_to',
+              'get_interactive_elements',
+              'wait_for',
+            }.contains(tool)
+        ? tool
+        : null;
     if (!singleSteps.contains(tool)) {
       _streak = 0;
+      if (tool == 'capture_screenshot' &&
+          !isError &&
+          args.isEmpty &&
+          previous != null &&
+          ++_separateShots == 2) {
+        return 'Next time, $previous(..., screenshot: true) includes a screenshot.';
+      }
       return null;
     }
     // A failed step is the agent finding its way, not a known sequence.
@@ -39,9 +64,7 @@ class BatchNudge {
     }
     _streak++;
     if (_streak != first && (_streak - first) % again != 0) return null;
-    return 'TIP: $_streak single steps in a row. When the next steps are '
-        'already known, send them in one call: execute_action_chain(steps: '
-        '[{"tool": "tap_widget", "arguments": {...}}, {"tool": "wait_for", '
-        '...}]), fill_form for a form, or tap_widget(waitFor: ...).';
+    return '$_streak single steps in a row. Batch known steps with '
+        'execute_action_chain(steps: [...]), fill_form or tap_widget(waitFor: ...).';
   }
 }

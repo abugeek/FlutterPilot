@@ -4,7 +4,7 @@ Generated from the running server registration. Do not edit manually.
 
 Tool count: 67
 
-Size of the whole list as an agent receives it (names, descriptions, schemas): 41761 bytes. An app is shown only the tools that work for it.
+Size of the whole list as an agent receives it (names, descriptions, schemas): 41591 bytes. An app is shown only the tools that work for it.
 
 `native_*` tools are listed to agents only when the connected app runs on an iOS simulator and `idb` (or `xcrun`, for `native_screenshot`) is installed, or on Android and `adb` is found (PATH, ANDROID_HOME or the SDK folder).
 
@@ -163,12 +163,12 @@ Presses key on focused widget (enter, tab, escape, arrows, or "back" to pop).
 
 ## `gesture_widget`
 
-Gesture result, screen and route changes.
+Swipe needs key + direction. Returns screen changes.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `gesture` | string: swipe \| drag \| pinch \| focus \| slide | yes |  |
-| `key` | string | no | Key or selector. Omit for focus to unfocus. |
+| `key` | string | no | Omit on focus to unfocus. |
 | `direction` | string: up \| down \| left \| right | no |  |
 | `distance` | number | no | Logical px. |
 | `fromKey` | string | no |  |
@@ -185,7 +185,7 @@ Gesture result, screen and route changes.
 
 ## `scroll_into_view`
 
-Scrolls until widget is visible; tap:true taps it. fraction (0-1) instead jumps a list there the way a scrollbar thumb drag does and times the frames (key: the list or a widget in it; default: the largest list on screen).
+Scroll to a widget. fraction jumps and times frames in its list (default: largest visible list).
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
@@ -228,23 +228,24 @@ Fills multiple form fields and optionally submits.
 
 ## `wait_for`
 
-Waits for widget key, anyOf, route, animations, state, or frames.
+Wait for one condition. Returns the screen.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
+| `screenshot` | boolean | no |  |
 | `key` | string | no | Key, selector or text. |
-| `anyOf` | array | no | Wait until any listed key appears. |
-| `failureKey` | string | no | Fast-fail key that aborts wait if seen. |
+| `anyOf` | array | no | Any listed key. |
+| `failureKey` | string | no | Abort key/anyOf wait if seen. |
 | `gone` | boolean | no |  |
 | `visibility` | string | no | present, visible (default), actionable |
-| `route` | string | no | Target route. |
-| `animations` | boolean | no | Wait for animations. |
+| `route` | string | no |  |
+| `animations` | boolean | no |  |
 | `state` | string | no | Provider or bloc name. |
 | `expectedValue` | string | no | Expected state substring. |
 | `frames` | integer | no | Frames to pump (1–120). |
-| `timeoutMs` | integer | no | Timeout ms (default 5000). |
+| `timeoutMs` | integer | no | Default 3000, route/state 5000. |
 
 **Structured result** (`structuredContent`, a machine-readable twin of the text; no `outputSchema` is declared): `{met: bool, waitedMs: int, timedOut: bool, condition: "key"|"route"|"state"|"frames"|"animations"|"none", route?: string, status?: "ok"|"unavailable"|"refused"}`
 
@@ -272,12 +273,12 @@ Audit layout, accessibility and design.
 
 ## `execute_action_chain`
 
-Run steps until failure.
+Stops on failure. screenshot includes the last screen.
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
 | `screenshot` | boolean | no |  |
-| `steps` | array | yes | Ordered {tool, arguments} steps. |
+| `steps` | array | yes | e.g. [{"tool":"tap_widget","arguments":{"key":"Save"}}] |
 | `review` | boolean | no | Screenshot and design audit. |
 | `rows` | array | no | Repeat field edits + checks with {{column}} text. |
 | `saveFlow` | string | no | Save after fresh replays. End with assert_widget. |
@@ -460,18 +461,19 @@ _Read-only._
 
 ## `get_interactive_elements`
 
-On-screen controls with labels, keys, state and bounds.
+Visible controls, keys, state and bounds.
 
 _Read-only._
 
 | Parameter | Type | Required | Description |
 |---|---|---:|---|
+| `screenshot` | boolean | no |  |
 | `types` | array | no | Widget types, e.g. ListTile. |
 | `query` | string | no | Key, label or type substring. |
 | `collapse` | boolean | no | false shows all rows. |
 | `compact` | boolean | no | Omit bounds and source. |
 | `since` | string | no | Use start or a cursor for keyed deltas. |
-| `diff` | boolean | no | Return just unchanged and count for an identical repeat. |
+| `diff` | boolean | no | Summarize repeats. |
 
 ## `get_app_summary`
 

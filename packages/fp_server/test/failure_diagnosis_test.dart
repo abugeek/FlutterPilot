@@ -71,7 +71,7 @@ diff --git a/lib/shop.dart b/lib/shop.dart
       'package:other/shop.dart:21:7',
       'lib/shop.dart:22:7',
     ]) {
-      expect(why(location: frame), contains('No edited line'));
+      expect(why(location: frame), isNot(contains('Possible edit')));
     }
   });
 
@@ -83,7 +83,7 @@ diff --git a/lib/shop.dart b/lib/shop.dart
       expect(why(args: args, kind: 'notActionable'), isNot(contains('flaky')));
       final loading = why(view: {'loading': true});
       expect(loading, contains('loading'));
-      expect(loading, contains('by a stack or UI match'));
+      expect(loading, isNot(contains('Possible edit')));
       final http = why(unmocked: true, args: args, kind: 'notFound');
       expect(http, contains('Unmocked'));
       expect(http, isNot(contains('flaky')));

@@ -28,28 +28,31 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
         },
       ),
       callback: (p, e) async {
-        if (p['name'] == null) {
-          final res = await _callExtensionRaw(
-            'ext.flutterpilot.listCustomTools',
-            {},
-          );
-          if (res.isError) return res.toCallToolResult();
-          final tools = res.data?['tools'] as List? ?? const [];
-          return CallToolResult(
-            content: [
-              TextContent(
-                text: tools.isEmpty
-                    ? 'The app registers no custom tools.'
-                    : 'Custom tools: ${tools.join(', ')}',
-              ),
-            ],
-          );
+        // Only a missing registration can be resolved by listing names.
+        // Never invoke a custom handler a second time on error.
+        final result = p['name'] == null
+            ? null
+            : await _callExtensionRaw('ext.flutterpilot.callCustomTool', p);
+        if (result != null && result.errorMessage != 'Tool not found') {
+          return result.toCallToolResult();
         }
-        final res = await _callExtensionRaw(
-          'ext.flutterpilot.callCustomTool',
-          p,
+        final list = await _callExtensionRaw(
+          'ext.flutterpilot.listCustomTools',
+          {},
         );
-        return res.toCallToolResult();
+        if (list.isError) return (result ?? list).toCallToolResult();
+        final tools = list.data?['tools'] as List? ?? const [];
+        final names = tools.isEmpty
+            ? 'The app registers no custom tools.'
+            : 'Custom tools: ${tools.join(', ')}';
+        return CallToolResult(
+          isError: result != null,
+          content: [
+            TextContent(
+              text: result == null ? names : 'Tool not found. $names',
+            ),
+          ],
+        );
       },
     );
 

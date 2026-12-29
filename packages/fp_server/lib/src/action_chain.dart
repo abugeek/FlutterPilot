@@ -343,11 +343,19 @@ ChainPreflight preflightChain(
   final raw = rawSteps is List ? rawSteps : const [];
   final steps = <ChainStep>[];
   for (var i = 0; i < raw.length; i++) {
-    final shape = chainStep(raw[i]);
+    // Accept the short spelling on input only. No merging with arguments
+    // or inferring that stray fields were meant as tool parameters.
+    final item = raw[i];
+    final shape = chainStep(
+      item is Map && item.length == 2 && item['args'] is Map
+          ? {'tool': item['tool'], 'arguments': item['args']}
+          : item,
+    );
     if (shape == null) {
       return ChainPreflight.invalid(
         '$field[$i]: not a {"tool": ..., "arguments": {...}} step. '
-        'Tools: ${listedTools(allowedTools, isAvailable)}.',
+        'Put parameters inside arguments, e.g. '
+        '{"tool":"tap_widget","arguments":{"key":"Save"}}.',
         i + 1,
       );
     }

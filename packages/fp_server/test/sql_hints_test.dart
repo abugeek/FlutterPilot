@@ -2,6 +2,21 @@ import 'package:fp_server/src/sql_hints.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('filtered schema counts distinguish no matches and no tables', () {
+    expect(schemaCount(4, 2, null), '4 tables (2 shown):');
+    expect(schemaCount(0, 0, null), '0 tables:');
+    final hint = schemaCount(4, 0, 'select * from cart');
+    expect(hint, contains('0 of 4'));
+    expect(hint, contains('exec_sql_query(sql:'));
+  });
+
+  test('column hints accept case variants of registered tables only', () {
+    expect(knownSqlTables('select bad from CART join missing', ['Cart']), [
+      'Cart',
+    ]);
+    expect(knownSqlTables('select bad from cart', ['cart"']), isEmpty);
+  });
+
   test('reads what SQLite could not find', () {
     expect(
       sqlMissIn(

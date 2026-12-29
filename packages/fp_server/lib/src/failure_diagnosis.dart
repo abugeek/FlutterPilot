@@ -324,16 +324,9 @@ String failureDiagnosis({
     }
   }
   candidates.sort((a, b) => b.score.compareTo(a.score));
-  if (candidates.isEmpty) {
-    lines.add(
-      patch == null
-          ? 'Edited lines unavailable.'
-          : 'No edited line is connected to this by a stack or UI match in lib/.',
-    );
-  } else {
-    for (final c in candidates.take(3 - lines.length)) {
-      lines.add('Possible edit ${c.at} — ${c.why}.');
-    }
+  // No match proves nothing: in trials the edit was still the cause.
+  for (final c in candidates.take(3 - lines.length)) {
+    lines.add('Possible edit ${c.at} — ${c.why}.');
   }
   return lines.map((s) => '\n  $s').join();
 }

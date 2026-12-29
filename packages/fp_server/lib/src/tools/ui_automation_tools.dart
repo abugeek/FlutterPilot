@@ -355,7 +355,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
       _widgetDiffSummary(delta?['widgetDiff'] as Map<String, dynamic>?),
     );
     final keyboardUp = postState?['keyboard'] != null;
-    if (!keyboardUp) buffer.write(_quietNote(delta));
+    if (!keyboardUp && res.data?['failure'] == null) {
+      buffer.write(_quietNote(delta));
+    }
     buffer.write(_screenNow(res.data, memory: _activeContext?.screenMemory));
     // A permission alert is not part of the Flutter tree (and doesn't even
     // change the app's lifecycle on iOS): an action that "did nothing" may
@@ -403,7 +405,6 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'previousRoute': ?fromRoute,
         });
     if (waitRes.isError) {
-      final targetDesc = waitFor ?? anyOfStr ?? 'target';
       // The action's own answer is from before the wait.
       final now = _waitEnded.hasMatch(waitRes.errorMessage ?? '')
           ? await _screenAfter()
@@ -414,17 +415,20 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           TextContent(
             text:
                 '${_formatActionFeedback(verb, const {}, actionResult)}\n'
-                'But "$targetDesc" did not appear: ${waitRes.errorMessage}'
+                'Wait failed: ${waitRes.errorMessage}'
                 '${now.isEmpty ? '' : '\nAfter the wait:$now'}',
           ),
         ],
       );
     }
+    final matched = waitRes.data?['selector'] ?? waitFor;
     return CallToolResult(
       content: [
         TextContent(
           text: _formatActionFeedback(
-            '$verb; then appeared',
+            matched == null
+                ? '$verb. Matched one of anyOf'
+                : '$verb. Matched "$matched"',
             const {},
             waitRes,
           ),
@@ -648,6 +652,45 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
       ),
       callback: (p, e) async {
         final target = widgetTarget(p);
+        Future<CallToolResult> fieldError(_ExtensionResult res) async {
+          final error = res.toCallToolResult();
+          if (res.errorMessage?.startsWith('Widget not found matching') !=
+              true) {
+            return error;
+          }
+          final screen = await _callExtensionRaw(
+            'ext.flutterpilot.getInteractiveElements',
+            {},
+          );
+          final fields = <String>[];
+          for (final row in screen.data?['elements'] as List? ?? const []) {
+            if (row is! Map ||
+                !const {
+                  'TextField',
+                  'TextFormField',
+                  'CupertinoTextField',
+                  'EditableText',
+                }.contains(row['type'])) {
+              continue;
+            }
+            final label = row['key'] ?? row['text'];
+            if (label is String && label.isNotEmpty && label.length <= 80) {
+              fields.add(jsonEncode(Redaction.text(label)));
+            }
+          }
+          if (fields.isEmpty) return error;
+          return keepingStructured(
+            error,
+            content: [
+              ...error.content,
+              TextContent(
+                text:
+                    'Visible field keys or labels: ${fields.take(3).join(', ')}.',
+              ),
+            ],
+          );
+        }
+
         if (p['text']?.toString() == '' &&
             target != null &&
             p['submit'] != true) {
@@ -655,11 +698,14 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             'ext.flutterpilot.clearTextField',
             {'key': target.toString()},
           );
-          return res.isError
-              ? res.toCallToolResult()
-              : CallToolResult(
-                  content: [TextContent(text: 'Cleared "$target".')],
-                );
+          if (res.isError) return fieldError(res);
+          final verb = 'Cleared "$target"';
+          return await _awaitPostActionCondition(
+                params: p,
+                verb: verb,
+                actionResult: res,
+              ) ??
+              CallToolResult(content: [TextContent(text: '$verb.')]);
         }
         final callParams = Map.of(p)
           ..remove('submit')
@@ -672,7 +718,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           'key': ?target,
           if (target == null && p['mark'] == null) 'focused_element': true,
         });
-        if (res.isError) return res.toCallToolResult();
+        if (res.isError) return fieldError(res);
 
         _SessionCall.current?.recordableText =
             res.data?['recordableText'] == true;
@@ -693,7 +739,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 ?.toString();
         final waitResult = await _awaitPostActionCondition(
           params: p,
-          verb: verb,
+          verb:
+              '$verb "${target ?? 'the focused field'}"${shouldSubmit ? ' and pressed Enter' : ''}',
           actionResult: activeRes,
           fromRoute: fromRoute,
         );
@@ -824,17 +871,13 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'gesture_widget',
-      description:
-          'Gesture result, '
-          'screen and route changes.',
+      description: 'Swipe needs key + direction. Returns screen changes.',
       inputSchema: ToolInputSchema(
         properties: {
           'gesture': JsonSchema.string(
             enumValues: ['swipe', 'drag', 'pinch', 'focus', 'slide'],
           ),
-          'key': JsonSchema.string(
-            description: 'Key or selector. Omit for focus to unfocus.',
-          ),
+          'key': JsonSchema.string(description: 'Omit on focus to unfocus.'),
           'direction': JsonSchema.string(
             enumValues: ['up', 'down', 'left', 'right'],
           ),
@@ -856,8 +899,6 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
       callback: (p, e) async {
         CallToolResult error(String text) =>
             CallToolResult(isError: true, content: [TextContent(text: text)]);
-        final problem = gestureRequestError(p);
-        if (problem != null) return error(problem);
         final CallToolResult gestureResult;
         _ExtensionResult? activeRes;
         switch (p['gesture']) {
@@ -920,29 +961,23 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               ],
             );
           case 'focus':
-            final target = p['target'] ?? p['key'];
-            if (target == null) {
-              final res = await _callExtensionRaw(
-                'ext.flutterpilot.unfocusAll',
-                {},
-              );
-              return res.isError
-                  ? res.toCallToolResult()
-                  : CallToolResult(
-                      content: [
-                        TextContent(text: 'Focus removed; keyboard dismissed.'),
-                      ],
-                    );
-            }
-            final res = await _callExtensionRaw(
-              'ext.flutterpilot.focusWidget',
-              {'key': target.toString()},
+            final target = p['key'];
+            final res = target == null
+                ? await _callExtensionRaw('ext.flutterpilot.unfocusAll', {})
+                : await _callExtensionRaw('ext.flutterpilot.focusWidget', {
+                    'key': target,
+                  });
+            if (res.isError) return res.toCallToolResult();
+            activeRes = res;
+            gestureResult = CallToolResult(
+              content: [
+                TextContent(
+                  text: target == null
+                      ? 'Focus removed.'
+                      : 'Focused "$target".',
+                ),
+              ],
             );
-            return res.isError
-                ? res.toCallToolResult()
-                : CallToolResult(
-                    content: [TextContent(text: 'Focused "$target".')],
-                  );
           case 'slide':
             final res =
                 await _callExtensionRaw('ext.flutterpilot.setSliderValue', {
@@ -973,10 +1008,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
     _tool(
       'scroll_into_view',
       description:
-          'Scrolls until widget is visible; tap:true taps it. fraction (0-1) '
-          'instead jumps a list there the way a scrollbar thumb drag does and '
-          'times the frames (key: the list or a widget in it; default: the '
-          'largest list on screen).',
+          'Scroll to a widget. fraction jumps and times frames in its '
+          'list (default: largest visible list).',
       inputSchema: ToolInputSchema(
         properties: {
           'key': JsonSchema.string(description: 'Key, selector or text.'),
@@ -1097,25 +1130,23 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           if (p.containsKey('value')) 'value': (p['value'] == true).toString(),
         });
         if (res.isError) return res.toCallToolResult();
-        if (res.data?['alreadySet'] == true) {
-          return CallToolResult(
-            content: [
-              TextContent(
-                text: 'Toggle "$key" is already ${res.data?['value']} (no-op).',
-              ),
-            ],
-          );
-        }
+        final already = res.data?['alreadySet'] == true;
+        final verb = already
+            ? 'Toggle "$key" is already ${res.data?['value']} (no-op)'
+            : 'Toggled "$key"';
         final fromRoute =
             (res.data?['delta'] as Map<String, dynamic>?)?['fromRoute']
                 ?.toString();
         final waitResult = await _awaitPostActionCondition(
           params: p,
-          verb: 'Toggled "$key"',
+          verb: verb,
           actionResult: res,
           fromRoute: fromRoute,
         );
         if (waitResult != null) return waitResult;
+        if (already) {
+          return CallToolResult(content: [TextContent(text: '$verb.')]);
+        }
         final feedback = _formatActionDelta(
           res.data,
           verb: 'Toggled',
@@ -1240,6 +1271,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final anyOfStr = rawAnyOf is List
             ? rawAnyOf.map((s) => s.toString()).join(',')
             : rawAnyOf?.toString();
+        String? matched;
         if (waitFor != null || failureKey != null || anyOfStr != null) {
           final timeout = ((p['timeoutMs'] as num?)?.toInt() ?? 5000)
               .toString();
@@ -1254,15 +1286,15 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 'timeoutMs': timeout,
                 'previousRoute': ?fromRoute,
               });
+          matched = waitRes.data?['selector']?.toString() ?? waitFor;
           if (waitRes.isError) {
-            final targetDesc = waitFor ?? anyOfStr ?? 'target';
             return withVerdict(
               CallToolResult(
                 isError: true,
                 content: [
                   TextContent(
                     text:
-                        'Filled $filled/$total fields${submitted ? ' and submitted' : ''}, but "$targetDesc" did not appear: ${waitRes.errorMessage}$validationNote',
+                        'Filled $filled/$total fields${submitted ? ' and submitted' : ''}, wait failed: ${waitRes.errorMessage}$validationNote',
                   ),
                 ],
               ),
@@ -1288,8 +1320,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         final diffNote = _widgetDiffSummary(
           delta?['widgetDiff'] as Map<String, dynamic>?,
         );
-        final waitNote = waitFor != null && waitFor.isNotEmpty
-            ? ' Settled on "$waitFor".'
+        final waitNote = matched != null
+            ? ' Matched "$matched".'
             : (anyOfStr != null ? ' Settled.' : '');
         return withVerdict(
           CallToolResult(
@@ -1314,35 +1346,35 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'wait_for',
-      description:
-          'Waits for widget key, anyOf, route, animations, state, or frames.',
+      description: 'Wait for one condition. Returns the screen.',
       inputSchema: ToolInputSchema(
         properties: {
+          'screenshot': JsonSchema.boolean(),
           'key': JsonSchema.string(description: 'Key, selector or text.'),
           'anyOf': JsonSchema.array(
             items: JsonSchema.string(),
-            description: 'Wait until any listed key appears.',
+            description: 'Any listed key.',
           ),
           'failureKey': JsonSchema.string(
-            description: 'Fast-fail key that aborts wait if seen.',
+            description: 'Abort key/anyOf wait if seen.',
           ),
           'gone': JsonSchema.boolean(),
           'visibility': JsonSchema.string(
             description: 'present, visible (default), actionable',
           ),
-          'route': JsonSchema.string(description: 'Target route.'),
-          'animations': JsonSchema.boolean(description: 'Wait for animations.'),
+          'route': JsonSchema.string(),
+          'animations': JsonSchema.boolean(),
           'state': JsonSchema.string(description: 'Provider or bloc name.'),
           'expectedValue': JsonSchema.string(
             description: 'Expected state substring.',
           ),
           'frames': JsonSchema.integer(description: 'Frames to pump (1–120).'),
           'timeoutMs': JsonSchema.integer(
-            description: 'Timeout ms (default 5000).',
+            description: 'Default 3000, route/state 5000.',
           ),
         },
       ),
-      callback: (p, e) async {
+      callback: _withReview((p, e) async {
         // What was waited for, then the screen as it is now: the same text as
         // always, plus the structured twin of the outcome (met, waitedMs,
         // timedOut, condition, and the route when the app reports one).
@@ -1418,7 +1450,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         // used its whole deadline. Each of those literals carries a comment
         // pointing back here: change one, change the other.
         int timeoutOf(int fallback) => int.tryParse(timeout ?? '') ?? fallback;
-        final selector = p['selector'] ?? p['target'] ?? p['key'];
+        final selector = widgetTarget(p);
         final rawAnyOf = p['anyOf'];
         final anyOfStr = rawAnyOf is List
             ? rawAnyOf.map((s) => s.toString()).join(',')
@@ -1518,26 +1550,8 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
             timedOut: res.data?['status'] == 'timeout',
           );
         }
-        return withVerdict(
-          CallToolResult(
-            isError: true,
-            content: [
-              TextContent(
-                text:
-                    'Say what to wait for: key, route, animations: true, state '
-                    '(with expectedValue) or frames.',
-              ),
-            ],
-          ),
-          waitForVerdict(
-            condition: 'none',
-            met: false,
-            waitedMs: 0,
-            timeoutMs: 0,
-            status: 'refused',
-          ),
-        );
-      },
+        throw StateError('wait_for passed validation without a condition.');
+      }),
     );
 
     _tool(
@@ -3081,13 +3095,14 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
 
     _tool(
       'execute_action_chain',
-      description: 'Run steps until failure.',
+      description: 'Stops on failure. screenshot includes the last screen.',
       inputSchema: ToolInputSchema(
         properties: {
           'screenshot': JsonSchema.boolean(),
           'steps': JsonSchema.array(
             items: compositeStepSchema(),
-            description: 'Ordered {tool, arguments} steps.',
+            description:
+                'e.g. [{"tool":"tap_widget","arguments":{"key":"Save"}}]',
           ),
           'review': JsonSchema.boolean(
             description: 'Screenshot and design audit.',
@@ -3165,6 +3180,21 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           gate: (tool, args) => _toolArgGates[tool]!(args),
         );
         if (!finish && !preflight.ok) {
+          final index = preflight.problemStep;
+          if (index != null) {
+            final step = (p['steps'] as List)[index - 1];
+            final tool = step is Map ? step['tool'] : null;
+            if (!_chainStepTools.contains(tool) &&
+                _allTools[tool]?.enabled == true) {
+              final hint = tool == 'capture_screenshot'
+                  ? 'Use execute_action_chain(steps: [...], screenshot: true) for a final image, or call capture_screenshot separately.'
+                  : 'Call $tool separately, outside steps.';
+              return error(
+                'steps[${index - 1}]: $hint Nothing ran.',
+                failedStep: index,
+              );
+            }
+          }
           return error(preflight.problem!, failedStep: preflight.problemStep);
         }
         final steps = finish ? <ChainStep>[] : preflight.steps;
@@ -3368,7 +3398,10 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
               );
             }
           }
-          buffer.write(_formatActionFeedback('Chain finished', const {}, res));
+          // A failed step needs current targets, even if a previous call
+          // saw the same ones. Don't refer the caller back to a stale list.
+          if (failure != null) _activeContext?.screenMemory.reset();
+          buffer.write(_formatActionFeedback('Screen', const {}, res));
           final approved = !typing || res.data?['recordableText'] == true;
           final refused = failure == null
               ? await writeOutput(
@@ -3407,6 +3440,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
         var failed = false;
         int? failedStep;
         String? failureKind;
+        var failureScreen = '';
         var completed = 0;
         var index = 0;
         while (index < steps.length) {
@@ -3483,6 +3517,9 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
                 failureKind = assertionFailureKind(res.data?['failureKind']);
               }
               outcomes.add(failure);
+              _activeContext?.screenMemory.reset();
+              failureScreen =
+                  '\n${_formatActionFeedback('Screen', const {}, res)}';
               failed = true;
               failedStep = failIdx + 1;
               break;
@@ -3544,7 +3581,7 @@ mixin _UiAutomationToolsMixin on _FlutterPilotServerBase {
           outcomes,
           failed: failed,
         );
-        final buffer = StringBuffer(chainDesc);
+        final buffer = StringBuffer(chainDesc)..write(failureScreen);
         final refused = failed
             ? null
             : await writeOutput(

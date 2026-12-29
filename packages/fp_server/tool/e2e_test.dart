@@ -1354,6 +1354,23 @@ void main() {
 
       // Merged tools (ROADMAP §4.2): one tool, the mode chosen by a parameter.
       await check(
+        'unknown custom tool includes the registrations',
+        'call_custom_tool',
+        {'name': 'missing_tool'},
+        ['Tool not found', 'layout_report'],
+        true,
+      );
+      await check(
+        'controls and screenshot together',
+        'get_interactive_elements',
+        {'query': 'Send', 'screenshot': true},
+        ['Send'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
+      await check(
         'wait_for a widget',
         'wait_for',
         {'key': 'Send'},
@@ -1362,8 +1379,11 @@ void main() {
       await check(
         'a wait that times out says what is on screen; guessed names work',
         'wait_for',
-        {'text': 'No such thing', 'timeout_ms': 300},
+        {'text': 'No such thing', 'timeout_ms': 300, 'screenshot': true},
         ['did not appear within 300ms', 'Tappable now'],
+        true,
+        Duration.zero,
+        null,
         true,
       );
       await check('wait_for needs a condition', 'wait_for', {}, [
@@ -1374,6 +1394,42 @@ void main() {
         'enter_text',
         {'target': 'Name', 'text': ''},
         ['Cleared'],
+      );
+      await check(
+        'a missing field shows field choices without typing',
+        'enter_text',
+        {'key': 'NeverShown', 'text': 'xyz'},
+        ['Widget not found', 'Visible field keys or labels', 'Name'],
+        true,
+      );
+      await check(
+        'clearing text still requires the requested confirmation',
+        'enter_text',
+        {'key': 'Name', 'text': '', 'waitFor': 'NeverShown', 'timeoutMs': 150},
+        ['Cleared', 'NeverShown'],
+        true,
+      );
+      await check(
+        'a mixed chain keeps the failed batch screen',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'wait_for',
+              'arguments': {'frames': 1},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'NeverShown'},
+            },
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Send'},
+            },
+          ],
+        },
+        ['stopped after 1/3', 'Not run: tap_widget', 'Tappable now'],
+        true,
       );
       await check(
         'dark theme',

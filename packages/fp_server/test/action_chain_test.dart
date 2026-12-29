@@ -346,6 +346,29 @@ void main() {
     /// What a composite would run: preflight only, then that many steps.
     int wouldRun(ChainPreflight p) => p.ok ? p.steps.length : 0;
 
+    test('args uses the same argument gate and never overrides arguments', () {
+      final step = {
+        'tool': 'press_key',
+        'args': {'key': 'tab'},
+      };
+      expect(preflight([step]).steps.single.arguments, {'key': 'tab'});
+      expect(
+        preflight([
+          {...step, 'args': <String, dynamic>{}},
+        ]).problem,
+        contains('press_key needs key'),
+      );
+      expect(
+        preflight([
+          {
+            ...step,
+            'arguments': {'key': 'enter'},
+          },
+        ]).ok,
+        isFalse,
+      );
+    });
+
     test('an invalid step after valid ones refuses and returns no steps', () {
       final result = preflight([
         {
