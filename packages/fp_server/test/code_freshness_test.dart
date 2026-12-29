@@ -194,6 +194,23 @@ void main() {
     expect(note, contains('launch_app(relaunch: true)'));
   });
 
+  test(
+    'a workspace member checks the shared lock, a nested standalone app does not',
+    () {
+      write('.dart_tool/package_config.json', started);
+      write('pubspec.lock', started.add(const Duration(minutes: 1)));
+      write('apps/shop/lib/main.dart', started);
+      List<String> changes() => codeFreshness(
+        '${tmp.path}/apps/shop',
+        codeLoaded: started,
+        appStarted: started,
+      ).relaunch;
+      expect(changes(), isEmpty);
+      write('apps/shop/.dart_tool/pub/workspace_ref.json', started);
+      expect(changes(), ['../../pubspec.lock']);
+    },
+  );
+
   test('many files are counted, three are named', () {
     for (var i = 0; i < 6; i++) {
       write('lib/f$i.dart', started.add(Duration(minutes: i + 1)));

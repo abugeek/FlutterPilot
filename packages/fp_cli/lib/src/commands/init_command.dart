@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
@@ -142,6 +143,16 @@ bool dioUnhooked(String sources) =>
     sources.contains('DioPilotInterceptor') &&
     !RegExp(r'DioPilotInterceptor\s*\(').hasMatch(sources);
 
+// Registering a new legacy instance can show an empty cache even after a
+// successful async write. Keep the plugin available for mixed-API apps.
+bool asyncPrefsOnly(String sources) =>
+    RegExp(r'\bSharedPreferencesAsync\s*\(').hasMatch(sources) &&
+    !RegExp(r'\bSharedPreferences\s*\.\s*getInstance\b').hasMatch(sources);
+
+const asyncPrefsNote =
+    'fp_shared_preferences reads only the legacy SharedPreferences cache, '
+    'so verify SharedPreferencesAsync through the app UI.';
+
 /// The class a plugin's wiring line uses (`DioPilotInterceptor`): once it
 /// appears in the app's code, the plugin is wired.
 String? wiringSymbol(String wiring) =>
@@ -257,11 +268,24 @@ class InitCommand extends Command<void> {
     final pubspecContent = await pubspecFile.readAsString();
     final yaml = loadYaml(pubspecContent) as YamlMap;
     final dependencies = (yaml['dependencies'] as Map?) ?? const {};
+    if (yaml['workspace'] is List && !dependencies.containsKey('flutter')) {
+      stderr.writeln(
+        'This workspace root has no Flutter dependency, so run fp init in the app folder.',
+      );
+      exitCode = 1;
+      return;
+    }
 
     final detected = <String, (String, String)>{
       for (final e in appPlugins.entries)
         if (dependencies.containsKey(e.key)) e.value.$1: e.value,
     };
+    late final originalSources = appSources(rootPath);
+    if (detected.containsKey('fp_shared_preferences') &&
+        asyncPrefsOnly(originalSources)) {
+      detected.remove('fp_shared_preferences');
+      stdout.writeln('⚠️ $asyncPrefsNote');
+    }
 
     for (final entry in pluginConflicts(yaml).entries) {
       if (detected.remove(entry.key) == null) continue;
@@ -280,6 +304,19 @@ class InitCommand extends Command<void> {
       current: dependencies['fp_sdk'],
       packages: ['fp_sdk', ...detected.keys],
     );
+    var sharedOverride = false;
+    if (yaml['resolution'] == 'workspace' && !from.hosted) {
+      final shared = await _workspaceOverride(rootPath, from.entry('fp_sdk'));
+      if (shared == null) {
+        stderr.writeln(
+          'Cannot verify a matching workspace fp_sdk override, so check '
+          'dart pub workspace list and keep one override for the requested source.',
+        );
+        exitCode = 1;
+        return;
+      }
+      sharedOverride = shared;
+    }
     stdout.writeln('📦 ${from.say}');
     stdout.writeln(
       '📦 Detected: ${detected.isEmpty ? "no supported packages" : detected.keys.join(", ")}',
@@ -287,8 +324,13 @@ class InitCommand extends Command<void> {
 
     // Resolve before touching any code: an app that no longer gets its
     // packages is a worse first impression than one without a plugin.
-    String wanted() =>
-        _withPackages(pubspecContent, yaml, ['fp_sdk', ...detected.keys], from);
+    String wanted() => _withPackages(
+      pubspecContent,
+      yaml,
+      ['fp_sdk', ...detected.keys],
+      from,
+      sharedOverride: sharedOverride,
+    );
     if (wanted() == pubspecContent) {
       stdout.writeln('ℹ️ pubspec.yaml already has FlutterPilot.');
     } else {
@@ -369,7 +411,7 @@ class InitCommand extends Command<void> {
         final result = wirePlugins(
           main,
           plugins: detected.keys.toSet(),
-          sources: appSources(rootPath),
+          sources: originalSources,
           blocPackage: dependencies.containsKey('flutter_bloc')
               ? 'flutter_bloc'
               : 'bloc',
@@ -507,6 +549,52 @@ class InitCommand extends Command<void> {
     );
   }
 
+  /// Pub allows just one override per workspace. Ask pub which members
+  /// participate (including globs and nested workspaces), even before the
+  /// first get. Never silently take a different checkout from another app.
+  /// Null means the requested source could not be verified.
+  static Future<bool?> _workspaceOverride(String project, Object sdk) async {
+    try {
+      final result = await runProgram([
+        dartExecutable,
+        'pub',
+        'workspace',
+        'list',
+        '--json',
+      ], workingDirectory: project);
+      if (result.exitCode != 0) return null;
+      final data = jsonDecode(result.stdout as String) as Map;
+      for (final member in data['packages'] as List) {
+        final dir = member['path'] as String;
+        for (final name in ['pubspec_overrides.yaml', 'pubspec.yaml']) {
+          if (name == 'pubspec.yaml' && p.equals(dir, p.absolute(project))) {
+            continue;
+          }
+          final file = File(p.join(dir, name));
+          if (!file.existsSync()) continue;
+          final overrides = loadYaml(
+            file.readAsStringSync(),
+          )?['dependency_overrides'];
+          if (overrides is! Map) continue;
+          if (!overrides.containsKey('fp_sdk')) break;
+          final matches = switch ((sdk, overrides['fp_sdk'])) {
+            ({'path': final String wanted}, {'path': final String path}) =>
+              p.equals(p.absolute(project, wanted), p.absolute(dir, path)),
+            ({'git': final Map wanted}, {'git': final Map git}) =>
+              wanted.keys.every((key) => wanted[key] == git[key]),
+            _ => false,
+          };
+          return matches ? true : null;
+        }
+      }
+      return false;
+    } on IOException {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// The app's [pubspec] with [packages] coming [from] one place.
   ///
   /// Regular dependencies (not dev_dependencies): lib/main.dart imports them.
@@ -515,8 +603,9 @@ class InitCommand extends Command<void> {
     String pubspec,
     YamlMap yaml,
     List<String> packages,
-    ({Object Function(String package) entry, bool hosted, String say}) from,
-  ) {
+    ({Object Function(String package) entry, bool hosted, String say}) from, {
+    required bool sharedOverride,
+  }) {
     final editor = YamlEditor(pubspec);
     for (final package in packages) {
       editor.update(['dependencies', package], from.entry(package));
@@ -533,7 +622,7 @@ class InitCommand extends Command<void> {
           editor.remove(['dependency_overrides', 'fp_sdk']);
         }
       }
-    } else if (packages.length > 1) {
+    } else if (packages.length > 1 && !sharedOverride) {
       if (overrides == null) {
         editor.update(
           ['dependency_overrides'],
@@ -691,7 +780,7 @@ class InitCommand extends Command<void> {
           "named after the on-screen page's path pattern.";
     }
     if (trackerAdded) {
-      return 'Route tracking: added NavigationTracker() to MaterialApp.';
+      return 'Route tracking: added NavigationTracker() to navigatorObservers.';
     }
     if (trackedBefore) {
       return 'Route tracking: already wired (NavigationTracker).';

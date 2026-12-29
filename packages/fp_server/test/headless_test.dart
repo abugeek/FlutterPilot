@@ -77,6 +77,14 @@ void main() {
     expect(headlessNote(app), isNull);
   });
 
+  test('the private Foundation cache directory is ready for file writes', () {
+    final env = headlessEnvironment(app, 'headless');
+    final home = env['CFFIXED_USER_HOME'] ?? env['FLUTTERPILOT_DATA_DIR']!;
+    final file = File(p.join(home, 'Library', 'Caches', 'database.db'));
+    file.createSync();
+    expect(file.existsSync(), isTrue);
+  });
+
   test("launch.json's own command and target are kept", () {
     packages(['fp_sdk']);
     File('${app.path}/flutterpilot/launch.json')
@@ -157,6 +165,48 @@ void main() {
     for (final api in ['LegacyUserDefaultsApi()', 'api: UserDefaultsApi()']) {
       expect(source, Platform.isMacOS ? contains(api) : isNot(contains(api)));
     }
+  });
+
+  test('workspace neighbors cannot enable or hide sqflite setup', () {
+    packages(['fp_sdk', 'sqflite', 'sqflite_common_ffi']);
+    final graph = File('${app.path}/.dart_tool/package_graph.json');
+    void resolve(List<String> deps, List<String> dev) {
+      graph.writeAsStringSync(
+        jsonEncode({
+          'roots': ['shop', 'other'],
+          'packages': [
+            {
+              'name': 'shop',
+              'dependencies': ['fp_sdk', ...deps],
+              'devDependencies': dev,
+            },
+            {
+              'name': 'other',
+              'dependencies': ['sqflite', 'sqflite_common_ffi'],
+            },
+            {
+              'name': 'store',
+              'dependencies': ['sqflite'],
+            },
+          ],
+        }),
+      );
+    }
+
+    resolve([], []);
+    expect(headlessNote(app), isNull);
+    expect(
+      headlessEntrypoint(app, 'lib/main.dart'),
+      isNot(contains('sqflite')),
+    );
+    resolve(['store'], []);
+    expect(headlessNote(app), contains('sqflite_common_ffi'));
+    resolve(['store'], ['sqflite_common_ffi']);
+    expect(headlessNote(app), isNull);
+    expect(
+      headlessEntrypoint(app, 'lib/main.dart'),
+      contains('databaseFactoryFfi'),
+    );
   });
 
   test('refuses what cannot run headless, saying why', () {

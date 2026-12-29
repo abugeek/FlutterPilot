@@ -256,6 +256,10 @@ class DoctorCommand extends Command<void> {
         ? pluginConflicts(pubspec)
         : const <String, String>{};
     for (final MapEntry(key: plugin, value: wiring) in wanted.entries) {
+      if (plugin == 'fp_shared_preferences' && asyncPrefsOnly(source)) {
+        checks.add(const DoctorCheck.warn(asyncPrefsNote, null));
+        continue;
+      }
       final legacyPlugin = plugin.replaceFirst('fp_', 'flutterpilot_');
       final hasPlugin = deps.contains(plugin) || deps.contains(legacyPlugin);
       if (conflicts[plugin] case final reason?) {
@@ -602,6 +606,10 @@ class DoctorCommand extends Command<void> {
         in pluginExtensions.entries) {
       final legacyPlugin = plugin.replaceFirst('fp_', 'flutterpilot_');
       if (!deps.contains(plugin) && !deps.contains(legacyPlugin)) continue;
+      if (plugin == 'fp_shared_preferences' &&
+          asyncPrefsOnly(appSources(project))) {
+        continue; // checkProject already explains why registration cannot help.
+      }
       final wiring = appPlugins.values
           .firstWhere((v) => v.$1 == plugin, orElse: () => (plugin, ''))
           .$2;
