@@ -131,7 +131,8 @@ void main() {
       '-p',
       p.normalize(app.path),
     ]);
-  });
+    // Compiles the CLI and resolves the server's packages.
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('writes the documented shape for every other client', () async {
     await install(['-c', 'all', '--no-dart']);

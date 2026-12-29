@@ -260,7 +260,7 @@ void main() async {
     expect(stats['totalTokens'], 140);
     expect(stats['byCall'].single['role'], 'planner');
     expect(jsonDecode(out.readAsStringSync()), compileCriteria(spec).data);
-  }, timeout: const Timeout(Duration(seconds: 45)));
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('CLI writes a usable plan once and refuses to overwrite it', () async {
     final out = File('${root.path}/out.json');
@@ -284,7 +284,7 @@ void main() async {
     out.writeAsStringSync('preserve');
     expect((await invoke()).exitCode, isNot(0));
     expect(out.readAsStringSync(), 'preserve');
-  }, timeout: const Timeout(Duration(seconds: 45)));
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test(
     'a failed persistence check rolls back once on the new process',
