@@ -22,6 +22,8 @@ def events(log):
     return dict(thread=next((e['thread_id'] for e in rows if e['type'] == 'thread.started'), None),
                 turns=len(usage), calls=sum(i['type'] in TOOLS for i in items),
                 mcp=sum(i.get('server') == 'flutterpilot' for i in items),
+                # Calls the client refused, e.g. for want of an approval.
+                refused=sum(i.get('server') == 'flutterpilot' and bool(i.get('error')) for i in items),
                 tokens=sum(u['input_tokens'] + u['output_tokens'] for u in usage) if all(usage) else None,
                 final=messages[-1] if messages else '')
 
@@ -43,7 +45,7 @@ def span(rows):
 
 def summary(rows, arms):
     result = {}
-    measures = ['seconds', 'load1', 'turns', 'calls', 'mcp', 'tokens']
+    measures = ['seconds', 'load1', 'turns', 'calls', 'mcp', 'refused', 'tokens']
     for arm in arms:
         runs = [r for r in rows if r['arm'] == arm]
         valid = [r for r in runs if r.get('solved') is not None]

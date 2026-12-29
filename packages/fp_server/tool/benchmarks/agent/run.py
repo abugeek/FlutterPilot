@@ -122,7 +122,7 @@ def interact(app, checkout, config, task, run, row):
         run([fp, 'check', '--install', '-c', 'codex'], app, 'stamp')
         # Retain only the edit stamp. No auto-trust and no double delivery.
         (app / '.codex/hooks.json').unlink()
-    row.update(turns=0, calls=0, tokens=0, mcp=0, resumes=0, final='', load=os.getloadavg())
+    row.update(turns=0, calls=0, tokens=0, mcp=0, refused=0, resumes=0, final='', load=os.getloadavg())
     start = time.monotonic()
     run.deadline = start + config['seconds']
     params = dict(prompt=SUITES[config.get('suite', 'small')][task], app=str(app))
@@ -133,7 +133,7 @@ def interact(app, checkout, config, task, run, row):
                 args.extend(mcp(app, checkout) if part == '{mcp}' else [part.format(**params)])
             _, log = run(args, app, f'agent{i}', limit=config['seconds'])
             turn = events(log)
-            for k in ['turns', 'calls', 'tokens', 'mcp']:
+            for k in ['turns', 'calls', 'tokens', 'mcp', 'refused']:
                 row[k] = None if None in (row[k], turn[k]) else row[k] + turn[k]
             row.update(resumes=i, final=turn['final'])
             if not hook or i == 3:
@@ -193,7 +193,7 @@ def trial(config, output, checkout, task, arm, repeat, cache):
             except TimeoutError:
                 if cancel.is_set() or 'seconds' not in row:
                     raise
-                row.update(status='timeout', turns=None, calls=None, tokens=None, mcp=None, final='')
+                row.update(status='timeout', turns=None, calls=None, tokens=None, mcp=None, refused=None, final='')
             else:
                 row['status'] = 'finished'
             if cancel.is_set():
