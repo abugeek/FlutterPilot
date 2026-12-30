@@ -1,0 +1,14 @@
+{
+  "stargazer": {
+    "optics": "In the sighting dialog, add an optional second field labelled “Optics” after the note. Show what I used alongside my saved note on that target. Cancel should discard both edits.",
+    "packall": "On Kit, put a “Pack all” button next to the packed tally and keep both pinned at the bottom while I scroll. I still want to untick individual items afterwards.",
+    "nebula": "On the Night log, show “Nebula” in blue text on the nebula targets so I can pick them out quickly. Leave the others untagged.",
+    "peaks": "Show the constellation and peak time on each target card in the Night log. I want to plan my evening without opening every target.",
+    "hint": "Include each target’s finding tip in its Best view panel, below the time.",
+    "intro": "Replace “Tonight’s targets” on the Night log with “Choose a target”.",
+    "midnight": "The viewing window duration on a target can go negative when the end is after midnight. Correct the minutes calculation and keep the current display.",
+    "emphasis": "Make the “Check batteries” reminder on Kit bold. Leave the rest of the checklist as it is.",
+    "about": "Add an “About” link on the Night log that opens a separate page titled “About” with the line “Built for clear nights.” and a way back.",
+    "directions": "On Sites, add a “Show directions” button that reveals “Take the north trail.” for Ridge and turns into “Hide directions” to put it away again."
+  }
+}

@@ -7,9 +7,10 @@ import subprocess
 import tempfile
 import time
 
-from fixtures import APPS, CONTROLS, HN, ROOT, SCREEN, SUITES, seed
+from fixtures import APPS, CONTROLS, HN, NO_ALARM, ROOT, SCREEN, SUITES, UNSEEN, seed
 from hard import mutations
 from screen import mutations as screen_mutations
+from unseen import mutations as unseen_mutations
 from judge import TEST, install, verdicts
 
 
@@ -26,6 +27,8 @@ def mutate(app, task, variant):
 
     if task in SCREEN:
         screen_mutations.mutate(task, variant, edit)
+    elif task in UNSEEN:
+        unseen_mutations.mutate(task, variant, edit)
     elif task in APPS:
         mutations.mutate(task, variant, edit)
     elif task == 'author':
@@ -129,9 +132,11 @@ def prove(folder, hn, tasks):
                 continue
             if not phase:
                 tests.append(install(app, task, name + '_guard', guard=True))
-            if task in SCREEN and task not in CONTROLS and variant == 'wrong':
+            if variant == 'wrong' and (task in SCREEN or task in UNSEEN) and task not in CONTROLS | NO_ALARM:
                 tests.append(install(app, task, name + '_standard', standard=True))
             tests.append(install(app, task, name, phase=phase))
+        if not phase and (task := next((t for t in tasks if t in UNSEEN), None)):
+            tests.append(install(cases[task + '_start'][2], task, 'baseline', scenario='baseline'))
         if tests:
             targets = tests
             if set(tasks) <= APPS.keys():
@@ -147,6 +152,9 @@ def prove(folder, hn, tasks):
                 key = path.name[:-10]
                 passed[key] = batch.get(key)
     ok = True
+    if 'baseline' in passed:
+        ok = passed['baseline'] is True
+        print('baseline', ok)
     for name, (task, variant, _) in cases.items():
         expected = variant in ('a', 'b') or (variant == 'start' and task in CONTROLS)
         regression = variant == 'wrong' and task in mutations.REGRESSIONS

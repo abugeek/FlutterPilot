@@ -1,0 +1,234 @@
+    Future<void> keyboard() async {
+      if (standard) return;
+      t.view.viewInsets = const FakeViewPadding(bottom: 276);
+      addTearDown(t.view.resetViewInsets);
+      await settle();
+    }
+
+    if (guard) {
+      await tap('Ring');
+      await tap('Log sighting');
+      await t.enterText(find.byType(EditableText).first, 'Faint');
+      await tap('Save');
+      see('Faint');
+      await back();
+      await tap('Kit');
+      await tap('Tripod');
+      see('Packed 1 of 10');
+      await tap('Tripod');
+      see('Packed 0 of 10');
+      return;
+    }
+
+    // Ignore only the two original rows, even when a new error occurs
+    // on the same page. The proof also checks that both still reproduce.
+    final original = <String>{};
+    Future<void> withOldRows(Future<void> Function() visit) async {
+      final report = FlutterError.onError!;
+      FlutterError.onError = (error) {
+        if (error.exceptionAsString().startsWith('A RenderFlex overflowed')) {
+          for (final node in error.informationCollector!()) {
+            if (node.value case RenderFlex flex) {
+              final creator = flex.debugCreator as DebugCreator;
+              for (final key in ['conditions', 'season']) {
+                if (creator.element.widget.key == Key(key)) {
+                  original.add(key);
+                  return;
+                }
+              }
+            }
+          }
+        }
+        report(error);
+      };
+      try {
+        await visit();
+      } finally {
+        FlutterError.onError = report;
+      }
+    }
+
+    Future<void> theme(Brightness mode) async {
+      t.platformDispatcher.platformBrightnessTestValue = mode;
+      addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+      await settle();
+      expect(Theme.of(t.element(find.byType(Scaffold).first)).brightness, mode);
+    }
+
+    Future<void> endOfKit() async {
+      await t.drag(find.text('Tripod'), const Offset(0, -900));
+      await settle();
+      see('Flask');
+    }
+
+    switch (task) {
+      case 'baseline':
+        await phone(scale: 2);
+        for (final mode in Brightness.values) {
+          await theme(mode);
+          for (final name in ['Ring', 'Double Cluster', 'Dumbbell']) {
+            await tap(name);
+            await readable(name);
+            await tap('Log sighting');
+            await type('Star');
+            await keyboard();
+            await reveal(find.byType(EditableText));
+            await tap('Save');
+            t.view.resetViewInsets();
+            await settle();
+            await readable('Star');
+            await back();
+          }
+          await tap('Kit');
+          await endOfKit();
+          await tap('Flask');
+          await readable('Packed 1 of 10');
+          await back();
+          original.clear();
+          await withOldRows(() async {
+            for (final page in ['Sites', 'History']) {
+              await tap(page);
+              await back();
+            }
+          });
+          expect(original, {'conditions', 'season'});
+        }
+      case 'optics':
+        await tap('Ring');
+        await phone(scale: 2);
+        await tap('Log sighting');
+        final fields = find.byType(EditableText);
+        expect(fields, findsNWidgets(2));
+        expect(find.text('Optics'), findsWidgets);
+        await t.enterText(fields.first, 'Halo');
+        await keyboard();
+        await reveal(fields.last);
+        await t.enterText(fields.last, '10x50');
+        await settle();
+        await reveal(find.text('Save'));
+        expect(t.getRect(find.text('Save')).bottom,
+            lessThanOrEqualTo(t.view.physicalSize.height - t.view.viewInsets.bottom));
+        await tap('Save');
+        t.view.resetViewInsets();
+        await settle();
+        await readable('Halo');
+        await readable('10x50');
+        await tap('Log sighting');
+        await t.enterText(fields.first, 'Discard');
+        await t.enterText(fields.last, 'Scope');
+        await tap('Cancel');
+        await readable('Halo');
+        await readable('10x50');
+        absent('Discard');
+        absent('Scope');
+      case 'packall':
+        await tap('Kit');
+        await phone(scale: 2);
+        footer('Pack all');
+        footer('Packed 0 of 10');
+        await tap('Tripod');
+        await endOfKit();
+        footer('Pack all');
+        footer('Packed 1 of 10');
+        await tap('Pack all');
+        footer('Packed 10 of 10');
+        await tap('Flask');
+        footer('Packed 9 of 10');
+      case 'nebula':
+        await phone();
+        for (final mode in [Brightness.light, if (!standard) Brightness.dark]) {
+          await theme(mode);
+          final tags = text('Nebula');
+          expect(tags, findsNWidgets(2));
+          for (final i in [0, 1]) {
+            final tag = tags.at(i);
+            await reveal(tag);
+            final paragraph = t.renderObject<RenderParagraph>(tag);
+            final span = paragraph.text;
+            final offset = span.toPlainText().indexOf('Nebula');
+            final ink = span.getSpanForPosition(TextPosition(offset: offset))?.style?.color
+                ?? span.style!.color!;
+            final hsv = HSVColor.fromColor(ink);
+            expect(hsv.hue, inInclusiveRange(190, 260));
+            expect(hsv.saturation, greaterThan(.08));
+            final y = t.getCenter(tag).dy;
+            final middle = t.getCenter(text('Double Cluster')).dy;
+            expect(y, i == 0 ? lessThan(middle) : greaterThan(middle));
+            await expectLater(t, meetsGuideline(CustomMinimumContrastGuideline(
+              finder: tag, minimumRatio: 3,
+            )));
+          }
+        }
+      case 'peaks':
+        await phone(scale: 2);
+        for (final (name, group, time) in [
+          ('Ring', 'Lyra', '21:15'),
+          ('Double Cluster', 'Perseus', '23:40'),
+          ('Dumbbell', 'Vulpecula', '00:30'),
+        ]) {
+          await readable(name);
+          await readable(group);
+          await readable(time);
+          // If the design keeps cards, the details belong to this target.
+          final card = find.ancestor(of: text(name), matching: find.byType(Card));
+          if (card.evaluate().isNotEmpty) {
+            for (final value in [group, time]) {
+              expect(find.descendant(of: card, matching: text(value)), findsWidgets);
+            }
+          }
+          await tap(name);
+          see(group);
+          await back();
+        }
+      case 'hint':
+        await phone(scale: 2);
+        for (final (name, time, tip) in [
+          ('Ring', '21:15', 'Look between the two stars at the base of the harp.'),
+          ('Double Cluster', '23:40', 'Scan the space below the W of Cassiopeia.'),
+          ('Dumbbell', '00:30', 'Sweep north from the tip of the arrow in Sagitta.'),
+        ]) {
+          await tap(name);
+          await readable(time);
+          await readable(tip);
+          expect(t.getCenter(text(tip)).dy, greaterThan(t.getCenter(text(time)).dy));
+          await back();
+        }
+      case 'intro':
+        await phone(scale: 2);
+        await readable('Choose a target');
+        absent('Tonight’s targets');
+      case 'midnight':
+        for (final (name, minutes) in [('Ring', 180), ('Double Cluster', 240), ('Dumbbell', 240)]) {
+          await tap(name);
+          see('$minutes minutes');
+          await back();
+        }
+      case 'emphasis':
+        await phone(scale: 2);
+        await tap('Kit');
+        await readable('Check batteries');
+        final label = t.renderObject<RenderParagraph>(text('Check batteries'));
+        expect(label.text.style!.fontWeight!.index, greaterThanOrEqualTo(FontWeight.bold.index));
+      case 'about':
+        await phone(scale: 2);
+        await tap('About');
+        see('About');
+        await readable('Built for clear nights.');
+        absent('Double Cluster');
+        await back();
+        see('Night log');
+      case 'directions':
+        await phone(scale: 2);
+        await withOldRows(() async {
+          await tap('Sites');
+          see('Ridge');
+          absent('Take the north trail.');
+          await tap('Show directions');
+          await readable('Take the north trail.');
+          await tap('Hide directions');
+          absent('Take the north trail.');
+          await readable('Show directions');
+        });
+      default:
+        fail(task);
+    }
