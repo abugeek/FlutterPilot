@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Released with fp_sdk 0.2.1, no other changes.
+
 ## 0.2.0
 
 - `fp flows` replays saved user journeys in headless copies of the app, and

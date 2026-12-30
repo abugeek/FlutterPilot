@@ -1,4 +1,4 @@
-## Unreleased
+## 0.2.1
 
 - A tap that had to scroll to its button, and the last tap of `fill_form` or a
   chain, waits for a page that opens up to 0.3 s later. What scrolled or was

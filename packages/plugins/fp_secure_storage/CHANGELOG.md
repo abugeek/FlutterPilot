@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Released with fp_sdk 0.2.1, no other changes.
+
 ## 0.2.0
 
 - Does nothing in release builds: it records nothing and prints nothing.
