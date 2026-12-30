@@ -8,7 +8,7 @@ coding agents to a running Flutter app through the Dart VM service.
 Use the CLI from your Flutter project:
 
 ```bash
-dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+dart pub global activate fp_cli
 fp setup
 ```
 

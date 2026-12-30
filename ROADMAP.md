@@ -542,19 +542,8 @@ Items 1–9 were re-checked on hn_reader on 2026-10-01; all are closed:
    refresh the tool list. Checked with the CLIs themselves: opencode
    (connected), Codex and Gemini CLI (entry read). Not yet verified inside
    Cursor, VS Code, Antigravity, Zed, Junie, Kiro or Roo Code themselves.
-3. **Publish to pub.dev:** ready; the upload itself is the owner's step
-   (see `RELEASING.md`). All 15 packages pass `pub publish --dry-run` with
-   0 warnings (`tool/publish_check.dart`, publish order; the plugins get a
-   temporary override to the checkout's SDK until pub.dev has it). Every
-   package has a README, LICENSE and CHANGELOG, and the plugin READMEs were
-   rewritten from one table (host package, wiring line, tools). `init
-   --source auto` (the default) uses `^0.1.0` from pub.dev once
-   `fp_sdk` is there, with no dependency_overrides (it drops the
-   one a git init left), and git until then. A CLI installed from pub.dev
-   has no server beside it: `mcp install` builds one from
-   `~/.flutterpilot/server`, a package depending on `fp_server`
-   whose bin calls `runFlutterPilotServer` (the server's CLI now lives in
-   its library). All 15 names were free on pub.dev on 2026-09-28.
+3. **Publish to pub.dev:** see `RELEASING.md`. 0.1.0 (2026-11-21) lacked the CLI,
+   server and Supabase plugin; 0.2.0 is the first release with all 15 packages.
 4. **`flutterpilot doctor`:** done. From the files: SDK added and
    `FlutterPilot.initialize()` called; for each package with a plugin, the
    plugin added and wired (its `…Pilot…` symbol used in lib/); macOS

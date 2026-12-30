@@ -11,7 +11,7 @@ debug running Flutter apps through Flutter's Dart VM service.
 ## Get started
 
 ```bash
-dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+dart pub global activate fp_cli
 cd path/to/your_flutter_app
 fp setup
 ```
@@ -118,7 +118,7 @@ instructions to repeat them on your own screen.
 
 ## Packages
 
-The initial release contains 15 packages, published separately to pub.dev.
+FlutterPilot is 15 packages on pub.dev, released together.
 Install only what you need; `fp setup` detects and adds the matching integrations.
 
 | Package | Adds |

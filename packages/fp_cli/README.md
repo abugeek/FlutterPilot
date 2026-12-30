@@ -7,11 +7,10 @@ and checks the app's runtime setup.
 ## Install
 
 ```bash
-dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+dart pub global activate fp_cli
 ```
 
-Once the package is on pub.dev, `dart pub global activate fp_cli` does the
-same. Both add the `fp` and `flutterpilot` commands. Dart's global executable
+This adds the `fp` and `flutterpilot` commands. Dart's global executable
 directory must be on your `PATH`.
 
 ## Set up a Flutter project

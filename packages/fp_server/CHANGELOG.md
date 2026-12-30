@@ -1,5 +1,8 @@
-## Unreleased
+## 0.2.0
 
+- `execute_action_chain(saveFlow: ..., includePrevious: true)` keeps what was
+  just checked as a flow, after two fresh replays.
+- First release on pub.dev.
 - `launch_app(device: "headless")` runs the app without a window or a native
   build, in 5-7 s once built; `headless-2` and so on run beside it, each with
   its own stored data.

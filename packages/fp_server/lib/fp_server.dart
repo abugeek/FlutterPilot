@@ -1203,7 +1203,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
        _vmServiceUri = vmServiceUri,
        _explicitProjectRoot = projectRoot,
        server = McpServer(
-         Implementation(name: 'FlutterPilot', version: '0.1.0'),
+         Implementation(name: 'FlutterPilot', version: '0.2.0'),
          options: McpServerOptions(
            capabilities: ServerCapabilities(
              tools: ServerCapabilitiesTools(listChanged: true),

@@ -1,6 +1,6 @@
 name: fp_dio
 description: "FlutterPilot plugin for Dio to inspect HTTP requests, mock responses, and simulate network conditions during Flutter app testing."
-version: 0.1.0
+version: 0.2.0
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues
@@ -18,7 +18,7 @@ dependencies:
   flutter:
     sdk: flutter
   dio: ^5.4.3
-  fp_sdk: ^0.1.0
+  fp_sdk: ^0.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
