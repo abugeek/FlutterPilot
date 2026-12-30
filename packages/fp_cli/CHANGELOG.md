@@ -4,7 +4,6 @@
   `fp explore --save-flows` walks an app and writes the first ones.
 - `fp check` replays only the flows an edit can affect (`--all` runs every
   one), compares with an earlier build and says UNFINISHED when time runs out.
-- First release on pub.dev.
 - `fp check` hot reloads the running app and reports what the edits broke.
   `fp check --install` has Claude Code or Codex run it before it finishes.
 - The `fp check` hook starts the CLI by a name the shell can find (`fp.bat` in

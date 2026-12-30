@@ -543,7 +543,8 @@ Items 1–9 were re-checked on hn_reader on 2026-10-01; all are closed:
    (connected), Codex and Gemini CLI (entry read). Not yet verified inside
    Cursor, VS Code, Antigravity, Zed, Junie, Kiro or Roo Code themselves.
 3. **Publish to pub.dev:** see `RELEASING.md`. 0.1.0 (2026-11-21) lacked the CLI,
-   server and Supabase plugin; 0.2.0 is the first release with all 15 packages.
+   server and Supabase plugin; 0.2.0 added the last two. pub.dev refuses the name
+   `fp_cli` as too similar to `fp_di`, so the CLI needs another package name.
 4. **`flutterpilot doctor`:** done. From the files: SDK added and
    `FlutterPilot.initialize()` called; for each package with a plugin, the
    plugin added and wired (its `…Pilot…` symbol used in lib/); macOS
