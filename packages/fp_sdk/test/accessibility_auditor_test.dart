@@ -136,7 +136,7 @@ void main() {
     expect(low.single, contains('needs 4.5:1 for body text'));
   });
 
-  // Field test (Octana): a "LOCAL" environment ribbon over the bottom
+  // Field test: a "LOCAL" environment ribbon over the bottom
   // navigation made the "Today" tab read 1.18:1 on every screen.
   testWidgets('text under a Banner ribbon is skipped, and counted', (
     tester,

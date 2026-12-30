@@ -2,7 +2,7 @@ import 'package:flutter/material.dart'; // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fp_sdk/fp_sdk.dart';
 
-/// Field test (Octana settings): a Switch inside a settings row was listed as
+/// Field test (a settings screen): a Switch inside a settings row was listed as
 /// a bare "GestureDetector" with no label or value.
 void main() {
   Future<List<Map<String, dynamic>>> elements(
@@ -66,7 +66,7 @@ void main() {
     }
   });
 
-  // Octana's AppButton: Semantics(label, excludeSemantics) around the real
+  // An app's AppButton: Semantics(label, excludeSemantics) around the real
   // button, showing a spinner instead of its text while busy.
   testWidgets('a busy button keeps the label of its Semantics wrapper', (
     tester,
@@ -95,7 +95,7 @@ void main() {
     expect(list.single.containsKey('state'), isFalse);
   });
 
-  // Octana's AppSwitch: Semantics(toggled) -> FocusableActionDetector ->
+  // An app's AppSwitch: Semantics(toggled) -> FocusableActionDetector ->
   // GestureDetector inside a settings row.
   testWidgets(
     'a custom switch with Semantics(toggled) is named, labeled, and carries state',
