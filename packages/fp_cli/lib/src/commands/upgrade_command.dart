@@ -118,7 +118,7 @@ class UpgradeCommand extends Command<void> {
           'pub',
           'global',
           'run',
-          'fp_cli:fp',
+          'flutterpilot_cli:fp',
           'upgrade',
           '--installed',
           '-p',

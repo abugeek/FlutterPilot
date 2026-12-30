@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fp_cli/src/feature_checks.dart';
-import 'package:fp_cli/src/feature_store.dart';
+import 'package:flutterpilot_cli/src/feature_checks.dart';
+import 'package:flutterpilot_cli/src/feature_store.dart';
 import 'package:test/test.dart';
 
 const _import = "import 'package:flutter/material.dart';";

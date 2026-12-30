@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import 'package:fp_cli/src/feature_probe.dart';
-import 'package:fp_cli/src/smoke.dart';
+import 'package:flutterpilot_cli/src/feature_probe.dart';
+import 'package:flutterpilot_cli/src/smoke.dart';
 import 'package:test/test.dart';
 
 const _check = {

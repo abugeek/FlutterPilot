@@ -11,7 +11,7 @@ debug running Flutter apps through Flutter's Dart VM service.
 ## Get started
 
 ```bash
-dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+dart pub global activate flutterpilot_cli
 cd path/to/your_flutter_app
 fp setup
 ```
@@ -118,13 +118,13 @@ instructions to repeat them on your own screen.
 
 ## Packages
 
-FlutterPilot is 15 packages, released together. All but the CLI are on pub.dev.
+FlutterPilot is 15 packages on pub.dev, released together.
 Install only what you need; `fp setup` detects and adds the matching integrations.
 
 | Package | Adds |
 |---|---|
 | [`fp_sdk`](packages/fp_sdk/) | In-app runtime inspection and control |
-| [`fp_cli`](packages/fp_cli/) | `fp` / `flutterpilot` setup and diagnostics commands |
+| [`flutterpilot_cli`](packages/fp_cli/) | `fp` / `flutterpilot` setup and diagnostics commands |
 | [`fp_server`](packages/fp_server/) | MCP server for connecting agents to running apps |
 | [`fp_riverpod`](packages/plugins/fp_riverpod/) | Riverpod state inspection and updates |
 | [`fp_bloc`](packages/plugins/fp_bloc/) | Bloc/Cubit state inspection and updates |

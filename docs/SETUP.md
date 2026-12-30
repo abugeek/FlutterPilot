@@ -5,10 +5,14 @@ You need Flutter with Dart 3.11 or newer (`flutter --version`) and `git`.
 ## 1. Install the CLI
 
 ```bash
-dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+dart pub global activate flutterpilot_cli
 ```
 
-The CLI is not on pub.dev yet. The SDK, plugins and server are.
+For the latest unreleased code, install from git instead:
+
+```bash
+dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+```
 
 If your shell then says `fp` is not found, add pub's folder to your `PATH`
 (the install prints it): `$HOME/.pub-cache/bin` on macOS and Linux,

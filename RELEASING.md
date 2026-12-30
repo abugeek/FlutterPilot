@@ -24,7 +24,7 @@ runs temporarily point `fp_sdk` at this checkout.
 
 Merge to `main` first and publish from that commit, signed in
 (`dart pub login`) with the account that owns the packages. Order: `fp_sdk`,
-the plugins, `fp_server`, `fp_cli`. Wait until pub.dev lists `fp_sdk` before
+the plugins, `fp_server`, `flutterpilot_cli` (in `packages/fp_cli`). Wait until pub.dev lists `fp_sdk` before
 the plugins. In each package folder:
 
 ```bash
@@ -37,7 +37,7 @@ Then tag the commit (`vX.Y.Z`), create the GitHub release, and try it as a new
 user in a fresh Flutter project:
 
 ```bash
-dart pub global activate fp_cli
+dart pub global activate flutterpilot_cli
 ```
 
 ```bash

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fp_cli/src/feature_agents.dart';
-import 'package:fp_cli/src/feature_probe.dart';
-import 'package:fp_cli/src/feature_store.dart';
-import 'package:fp_cli/src/feature_workflow.dart';
-import 'package:fp_cli/src/learned_design.dart';
+import 'package:flutterpilot_cli/src/feature_agents.dart';
+import 'package:flutterpilot_cli/src/feature_probe.dart';
+import 'package:flutterpilot_cli/src/feature_store.dart';
+import 'package:flutterpilot_cli/src/feature_workflow.dart';
+import 'package:flutterpilot_cli/src/learned_design.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

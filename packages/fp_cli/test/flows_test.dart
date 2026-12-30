@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fp_cli/src/flow_recording.dart';
-import 'package:fp_cli/src/flow_guard.dart';
+import 'package:flutterpilot_cli/src/flow_recording.dart';
+import 'package:flutterpilot_cli/src/flow_guard.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -99,7 +99,7 @@ void main() {
     final script = File('${dir.path}/writer.dart')
       ..writeAsStringSync(r'''
 import 'dart:io';
-import 'package:fp_cli/src/flow_recording.dart';
+import 'package:flutterpilot_cli/src/flow_recording.dart';
 void main(List<String> args) {
   stdout.writeln('ready');
   stdin.readLineSync();

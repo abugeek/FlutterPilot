@@ -1,5 +1,5 @@
 import 'package:args/command_runner.dart';
-import 'package:fp_cli/src/commands/explore_command.dart';
+import 'package:flutterpilot_cli/src/commands/explore_command.dart';
 import 'package:test/test.dart';
 
 void main() {

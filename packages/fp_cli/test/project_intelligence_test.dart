@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fp_cli/src/project_intelligence.dart';
+import 'package:flutterpilot_cli/src/project_intelligence.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

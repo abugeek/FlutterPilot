@@ -47,7 +47,6 @@ class MigrateCommand extends Command<void> {
     'flutterpilot_sqlite': 'fp_sqlite',
     'flutterpilot_sqflite': 'fp_sqflite',
     'flutterpilot_secure_storage': 'fp_secure_storage',
-    'flutterpilot_cli': 'fp_cli',
     'flutterpilot_server': 'fp_server',
   };
 

@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fp_cli/src/session.dart';
-import 'package:fp_cli/src/smoke.dart';
+import 'package:flutterpilot_cli/src/session.dart';
+import 'package:flutterpilot_cli/src/smoke.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

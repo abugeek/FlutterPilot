@@ -16,7 +16,7 @@ import 'version.dart';
 const flutterpilotRepo = 'https://github.com/abugeek/FlutterPilot.git';
 
 enum CliOrigin {
-  /// `dart pub global activate fp_cli`
+  /// `dart pub global activate flutterpilot_cli`
   hosted,
 
   /// `dart pub global activate --source git …`
@@ -81,7 +81,7 @@ class CliInstall {
       'packages/fp_cli',
       if (ref != null) ...['--git-ref', ref!],
     ] else
-      'fp_cli',
+      'flutterpilot_cli',
   ];
 
   static Future<CliInstall> detect() async {
@@ -92,15 +92,20 @@ class CliInstall {
       for (final dir in [
         p.dirname(p.dirname(script)),
         // `dart pub global run` can start it from the cache's own folder.
-        p.join(p.dirname(p.dirname(script)), 'global_packages', 'fp_cli'),
+        p.join(
+          p.dirname(p.dirname(script)),
+          'global_packages',
+          'flutterpilot_cli',
+        ),
       ]) {
         final lock = File(p.join(dir, 'pubspec.lock'));
-        if (p.basename(dir) != 'fp_cli' || !lock.existsSync()) continue;
+        if (p.basename(dir) != 'flutterpilot_cli' || !lock.existsSync())
+          continue;
         if (fromLock(lock.readAsStringSync()) case final found?) return found;
       }
     } catch (_) {}
     final lib = await Isolate.resolvePackageUri(
-      Uri.parse('package:fp_cli/fp_cli.dart'),
+      Uri.parse('package:flutterpilot_cli/flutterpilot_cli.dart'),
     );
     return lib == null || !lib.isScheme('file')
         ? const CliInstall.checkout()
@@ -108,11 +113,11 @@ class CliInstall {
   }
 
   /// From the `pubspec.lock` pub writes for a globally activated package;
-  /// null when `fp_cli` is not in it (a path activation of a checkout).
+  /// null when `flutterpilot_cli` is not in it (a path activation of a checkout).
   static CliInstall? fromLock(String lock) {
     final yaml = loadYaml(lock);
     final packages = yaml is Map ? yaml['packages'] : null;
-    final entry = packages is Map ? packages['fp_cli'] : null;
+    final entry = packages is Map ? packages['flutterpilot_cli'] : null;
     if (entry is! Map) return null;
     final about = entry['description'];
     return switch (entry['source']) {
@@ -130,7 +135,9 @@ class CliInstall {
   /// From where the CLI's own library is.
   static CliInstall fromPath(String lib) {
     final path = lib.replaceAll(r'\', '/');
-    final hosted = RegExp(r'/hosted/[^/]+/fp_cli-([^/]+)/').firstMatch(path);
+    final hosted = RegExp(
+      r'/hosted/[^/]+/flutterpilot_cli-([^/]+)/',
+    ).firstMatch(path);
     if (hosted != null) return CliInstall.hosted(hosted[1]!);
     final git = RegExp(
       r'/git/[^/]+-([0-9a-f]{40})/packages/fp_cli/',
@@ -147,7 +154,10 @@ class CliInstall {
       case CliOrigin.checkout:
         return Newer.unknown;
       case CliOrigin.hosted:
-        final latest = await latestOnPubDev('fp_cli', timeout: timeout);
+        final latest = await latestOnPubDev(
+          'flutterpilot_cli',
+          timeout: timeout,
+        );
         if (latest == null) return Newer.unknown;
         return latest > Version.parse(version) ? Newer('$latest') : Newer.none;
       case CliOrigin.git:

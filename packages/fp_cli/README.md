@@ -1,4 +1,4 @@
-# fp_cli
+# flutterpilot_cli
 
 The FlutterPilot command-line interface sets up Flutter apps for AI-assisted
 inspection and testing, installs the local MCP server in supported clients,
@@ -7,7 +7,7 @@ and checks the app's runtime setup.
 ## Install
 
 ```bash
-dart pub global activate --source git https://github.com/abugeek/FlutterPilot.git --git-path packages/fp_cli
+dart pub global activate flutterpilot_cli
 ```
 
 This adds the `fp` and `flutterpilot` commands. Dart's global executable

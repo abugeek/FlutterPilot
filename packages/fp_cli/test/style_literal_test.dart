@@ -1,4 +1,4 @@
-import 'package:fp_cli/src/feature_checks.dart';
+import 'package:flutterpilot_cli/src/feature_checks.dart';
 import 'package:test/test.dart';
 
 const head = "import 'package:flutter/material.dart';\nWidget view() =>\n  ";

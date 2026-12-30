@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fp_cli/src/fixture.dart';
-import 'package:fp_cli/src/smoke.dart';
+import 'package:flutterpilot_cli/src/fixture.dart';
+import 'package:flutterpilot_cli/src/smoke.dart';
 import 'package:test/test.dart';
 
 typedef Json = Map<String, dynamic>;
