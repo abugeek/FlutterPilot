@@ -6,6 +6,52 @@ import 'package:fp_server/src/explore_plan.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('assert only new destination copy and use stable tab labels', () {
+    final initial = {'Library'};
+    final shown = {
+      'labels': [
+        'Library',
+        'Today',
+        'July 12',
+        'No results 0',
+        'ID abc',
+        'user@example.org',
+        'token=secret',
+        'Last updated just now',
+        'Edit profile',
+        'Privacy settings',
+        'Language preferences',
+        'Unrelated',
+      ],
+    };
+    expect(journeyContent(initial, shown), [
+      'Edit profile',
+      'Privacy settings',
+      'Language preferences',
+    ]);
+    expect(journeyContent(initial, {...shown, 'loading': true}), isEmpty);
+    expect(journeyContent(initial, {}), isEmpty);
+    expect(journeyKey('Library Tab 2 of 4'), 'Library');
+    expect(journeyKey('Order 721'), isNull);
+    expect(journeyKey('bearer private'), isNull);
+  });
+
+  test('old or malformed HTTP markers never become URL patterns', () {
+    expect(requestShapes('POST 2?,user.invalid,GET 3,POST 2?,GET 3/name'), {
+      'POST 2?',
+      'GET 3',
+    });
+  });
+
+  test('bound reduction of deep journeys to one trial per step', () {
+    expect(reductionCandidates([1, 2, 3, 4]).toList(), [
+      [2, 3, 4],
+      [1, 3, 4],
+      [1, 2, 4],
+      [1, 2, 3],
+    ]);
+  });
+
   test(
     'a setup error is inconclusive, never the confirmed-finding exit',
     () async {
@@ -22,6 +68,8 @@ void main() {
       expect(result.exitCode, 2, reason: result.stderr.toString());
       expect(result.stderr, contains('Exploration incomplete'));
     },
+    // Compiles the server from source.
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test('a slow first confirmation leaves the other worker available', () async {
@@ -110,7 +158,21 @@ void main() {
       }
 
       expect(read([resize, check]).steps, [resize, check]);
+      final swipe = {
+        'tool': 'gesture_widget',
+        'arguments': {'key': 'slider', 'gesture': 'swipe', 'direction': 'left'},
+      };
+      expect(read([swipe, check]).steps, [swipe, check]);
       for (final invalid in [
+        {
+          'tool': 'gesture_widget',
+          'arguments': {
+            'key': 'slider',
+            'gesture': 'swipe',
+            'direction': 'bad',
+          },
+        },
+
         {
           'tool': 'tap_widget',
           'arguments': {'key': 'Go', 'waitFor': 'Missing'},

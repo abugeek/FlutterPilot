@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as img;
 import 'package:logging/logging.dart' as logging;
 import 'package:mcp_dart/mcp_dart.dart';
@@ -37,6 +38,7 @@ import 'src/golden_test_source.dart';
 import 'src/hang_diagnosis.dart';
 import 'src/headless.dart';
 import 'src/guard_compiler.dart';
+import 'src/flow_impact.dart';
 import 'src/source_span.dart';
 import 'src/design_reference.dart';
 import 'src/failure_guard.dart';
@@ -70,6 +72,7 @@ import 'src/sql_hints.dart';
 import 'src/start_command.dart';
 import 'src/structured_results.dart';
 import 'src/test_writer.dart';
+import 'src/task_flow.dart';
 import 'src/tool_annotations.dart';
 import 'src/truncation.dart';
 import 'src/tool_profiles.dart';
@@ -87,9 +90,11 @@ export 'src/generated/guidance.g.dart' show serverInstructions, guidePrompt;
 
 part 'src/agent_session.dart';
 part 'src/constants.dart';
+part 'src/failure_diagnosis.dart';
 part 'src/flows.dart';
 part 'src/flow_guard.dart';
 part 'src/explore.dart';
+part 'src/explore_flows.dart';
 part 'src/explore_probe.dart';
 part 'src/prompts.dart';
 part 'src/resources.dart';
@@ -361,6 +366,8 @@ abstract class _FlutterPilotServerBase {
   /// Between generate_test(start) and generate_test(name): mocks are
   /// recorded too.
   bool _recordingTest = false;
+  TaskFlow _taskFlow = TaskFlow();
+  _DevicePin? _taskDevice;
 
   /// Adds a step only the server sees (a mocked response) to the recording.
   Future<void> _noteTestStep(Map<String, dynamic> step) async {
@@ -410,11 +417,11 @@ abstract class _FlutterPilotServerBase {
       extra,
     );
     if (!review && !screenshot) return result;
-    // A full review already includes an image. Only a chain that actually
-    // ran can request a failure frame. Never photograph a refused plan.
+    // Never photograph a refused plan or an unavailable app. A failed
+    // step or an evaluated wait can show what appeared instead.
     if (result.isError) {
       final summary = result.structuredContent;
-      if (summary?['failedStep'] == null ||
+      if ((summary?['failedStep'] == null && summary?['met'] != false) ||
           summary?['status'] == 'refused' ||
           summary?['status'] == 'unavailable') {
         return result;
@@ -528,6 +535,26 @@ abstract class _FlutterPilotServerBase {
       bool schemaOnly = false,
     }) {
       args = withGuessedNames(args, properties);
+      // Resolve aliases before type checks and before a chain picks its
+      // in-app path. A missed selector on focus would dismiss the field.
+      final aliases = switch (name) {
+        'gesture_widget' => const {'target': 'key', 'selector': 'key'},
+        'wait_for' => const {
+          'expected': 'expectedValue',
+          'expect': 'expectedValue',
+        },
+        'enter_text' => const {'clear_first': 'clearFirst'},
+        _ => const <String, String>{},
+      };
+      for (final MapEntry(key: alias, value: key) in aliases.entries) {
+        if (args[alias] == null) continue;
+        if (args[key] != null && args[key] != args[alias]) {
+          return (args: args, problem: 'Use one of $key and $alias.');
+        }
+        args = Map.of(args)
+          ..[key] = args[alias]
+          ..remove(alias);
+      }
       final unknown = [
         for (final given in args.keys)
           if (!known.contains(given)) given,
@@ -550,6 +577,10 @@ abstract class _FlutterPilotServerBase {
       // Schema coercion is testable without a device. The second pass is
       // context-dependent and required for direct and nested dispatch.
       if (schemaOnly || checked.problem != null) return checked;
+      if (name == 'gesture_widget') {
+        final problem = gestureRequestError(checked.args);
+        if (problem != null) return (args: checked.args, problem: problem);
+      }
       final err = validateSdkArguments(
         name,
         checked.args,
@@ -564,11 +595,25 @@ abstract class _FlutterPilotServerBase {
     ) async {
       final (args: coerced, problem: problem) = gate(args);
       if (problem != null) {
-        return CallToolResult(
+        final result = CallToolResult(
           isError: true,
           content: [TextContent(text: problem)],
         );
+        if (name != 'wait_for') return result;
+        return withVerdict(
+          result,
+          waitForVerdict(
+            condition: 'none',
+            met: false,
+            waitedMs: 0,
+            timeoutMs: 0,
+            status: 'refused',
+          ),
+        );
       }
+      // History must see the same argument names and types as dispatch.
+      // Nested callbacks must not replace the outer call's arguments.
+      _SessionCall.current?.arguments ??= coerced;
       return callback(withFormerNames(coerced), extra);
     }
 
@@ -771,7 +816,7 @@ abstract class _FlutterPilotServerBase {
         log(result, text);
         final notes = [
           ?_activeContext?.lateErrors.after(name, text),
-          ?_batchNudge.after(name, isError: result.isError == true),
+          ?_batchNudge.after(name, isError: result.isError, args: args),
         ];
         if (notes.isNotEmpty) {
           result = keepingStructured(
@@ -1502,6 +1547,15 @@ class FlutterPilotServer extends _FlutterPilotServerBase
     activeContext.lifecycle = null;
     activeContext.zeroCodeErrors.clear();
     final checkedService = _vmService!;
+    // A guard owns a debug shell on a known platform. Its app cannot
+    // register the SDK until launch_app opens the gate. Avoid polling it
+    // here and fetching the library list again for platform discovery.
+    if (_flow is _GuardShell) {
+      activeContext.operatingSystem = headless;
+      activeContext.buildMode = BuildMode.debug;
+      await _setupEventStreaming(activeContext);
+      return;
+    }
     _sdkExtensionsReady = _waitForSdkExtensions(checkedService).then((
       found,
     ) async {
@@ -1712,6 +1766,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         // A restart from the terminal or the IDE ends the isolate calls go to;
         // the next one looks up its successor.
         if (event.kind == EventKind.kIsolateExit) {
+          if (_flow case final _GuardShell shell) shell.lostIsolate = true;
           final gone = event.isolate?.id;
           if (gone != null && gone == context.cachedMainIsolateId) {
             context.resetMainIsolate();
@@ -1734,10 +1789,16 @@ class FlutterPilotServer extends _FlutterPilotServerBase
         if (event.kind == EventKind.kServiceExtensionAdded &&
             (event.extensionRPC?.startsWith('ext.flutterpilot.') ?? false)) {
           context.hasSdk = true;
+          if (_flow case final _GuardShell shell) {
+            if (event.isolate?.id == shell.mainId && !shell.sdk.isCompleted) {
+              shell.sdk.complete();
+            }
+          }
           if (identical(context, _activeContext)) _scheduleToolVisibility();
         }
       });
       await service.streamListen(EventStreams.kIsolate);
+      if (_flow case final _GuardShell shell) shell.listening = true;
     } catch (e) {
       _log.fine('Could not subscribe to Isolate stream: $e');
     }
@@ -1781,7 +1842,12 @@ class FlutterPilotServer extends _FlutterPilotServerBase
                 'timestamp': timestamp,
                 'data': data,
               }, deviceId: context.deviceId);
-              if (severity != 'warning') context.lateErrors.add(exception);
+              if (severity != 'warning') {
+                context.lateErrors.add(exception);
+                if (_flow case final _GuardShell shell) {
+                  shell.startupError = true;
+                }
+              }
               // Subscribers get the new error list and summary pushed (task 27).
               _notifyErrorsChanged();
 
@@ -2281,7 +2347,7 @@ class FlutterPilotServer extends _FlutterPilotServerBase
                   'on a new port). If it restarted, call register_device(id: '
                   '"$deviceId", uri: <new URI>); list_connected_devices shows '
                   'the others.'
-            : 'No running Flutter app found. ${VmDiscoveryService.howToStart}',
+            : 'No running Flutter app found. ${nextLaunch(_discoveryRoots)}',
         ErrorCategory.connectionLost,
       );
     }

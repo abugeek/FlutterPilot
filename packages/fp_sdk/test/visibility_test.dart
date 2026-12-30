@@ -29,6 +29,65 @@ void main() {
     return jsonDecode(r.result!) as Map;
   }
 
+  testWidgets('flow visibility follows the layout past the engine surface', (
+    t,
+  ) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(800, 600);
+    addTearDown(t.view.reset);
+    await t.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Align(
+          alignment: Alignment.bottomCenter,
+          child: Text('Book trip'),
+        ),
+      ),
+    );
+    expect(t.getTopLeft(find.text('Book trip')).dy, greaterThan(600));
+    final result = await chain([
+      {
+        'action': 'assert_widget',
+        'target': 'Book trip',
+        'matchText': true,
+        'exact': true,
+      },
+    ]);
+    expect(result['failure'], isNull);
+  });
+
+  testWidgets('failure evidence contains visible labels and no input values', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Text('New price', key: ValueKey('price')),
+              Offstage(child: Text('Old price')),
+              TextField(obscureText: true),
+              CircularProgressIndicator(),
+            ],
+          ),
+        ),
+      ),
+    );
+    await t.enterText(find.byType(TextField), 'private');
+    final r = await call('getSummary', {'failure': 'true'});
+    final screen = jsonDecode(r.result!);
+    expect(screen['loading'], isTrue);
+    expect(
+      screen['visible'],
+      contains(
+        allOf(containsPair('key', 'price'), containsPair('text', 'New price')),
+      ),
+    );
+    expect(r.result, isNot(contains('Old price')));
+    expect(r.result, isNot(contains('private')));
+  });
+
   testWidgets('recording approval covers every actual field, even by focus', (
     t,
   ) async {
@@ -60,6 +119,10 @@ void main() {
       'target': key,
       'text': 'example',
     };
+    for (final key in ['first', 'second', 'third']) {
+      final response = await call('enterText', {'key': key, 'text': 'sample'});
+      expect(jsonDecode(response.result!)['recordableText'], key == 'first');
+    }
     expect((await chain([type('first')]))['recordableText'], true);
     for (final key in [
       'second',
@@ -75,6 +138,22 @@ void main() {
     }
     await t.showKeyboard(find.byKey(const ValueKey('third')));
     expect((await chain([type('focused')]))['recordableText'], false);
+  });
+
+  testWidgets('a page key does not identify an anonymous focused field', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(key: ValueKey('page'), body: TextField()),
+      ),
+    );
+    await t.showKeyboard(find.byType(TextField));
+    final result = await chain([
+      {'action': 'enter_text', 'target': 'focused', 'text': 'example'},
+    ]);
+    expect(result['failure'], isNull);
+    expect(result['recordableText'], false);
   });
 
   testWidgets('trace is per request, numeric and opt-in', (t) async {

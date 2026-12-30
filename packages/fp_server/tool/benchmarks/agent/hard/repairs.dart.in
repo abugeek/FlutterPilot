@@ -1,0 +1,1215 @@
+// file main
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'dispatch.dart';
+import 'history.dart';
+import 'lookup.dart';
+import 'report.dart';
+import 'service.dart';
+
+void main() {
+  runApp(const FieldApp());
+}
+
+class FieldApp extends StatefulWidget {
+  const FieldApp({super.key});
+
+  @override
+  State<FieldApp> createState() => _FieldAppState();
+}
+
+class _FieldAppState extends State<FieldApp> {
+  final board = Board(Service());
+  int tab = 0;
+
+  static const pages = [Dispatch(), Lookup(), History(), Report()];
+  static const titles = [
+    'Dispatch',
+    'Find a job',
+    'Closed jobs',
+    'Daily report',
+  ];
+  static const tabs = ['Board', 'Find', 'History', 'Report'];
+  static const icons = [
+    Icons.build,
+    Icons.search,
+    Icons.receipt_long,
+    Icons.bar_chart,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    board.refresh();
+  }
+
+  @override
+  void dispose() {
+    board.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FieldScope(
+      notifier: board,
+      child: MaterialApp(
+        title: 'Benchworks',
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          inputDecorationTheme: const InputDecorationTheme(
+            border: OutlineInputBorder(),
+          ),
+        ),
+        home: ListenableBuilder(
+          listenable: board,
+          builder: (context, _) => Scaffold(
+            appBar: AppBar(
+              title: Text(titles[tab]),
+              actions: [
+                if (tab == 0)
+                  IconButton(
+                    tooltip: 'Refresh',
+                    icon: const Icon(Icons.sync),
+                    onPressed: board.loading ? null : board.refresh,
+                  ),
+              ],
+            ),
+            body: board.loading
+                ? const Center(child: CircularProgressIndicator())
+                : IndexedStack(index: tab, children: pages),
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: tab,
+              onDestinationSelected: (i) => setState(() => tab = i),
+              destinations: [
+                for (var i = 0; i < tabs.length; i++)
+                  NavigationDestination(icon: Icon(icons[i]), label: tabs[i]),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+// file models
+class Site {
+  final String name;
+  final String street;
+  final String district;
+  final String entry;
+  final String equipment;
+  const Site(this.name, this.street, this.district, this.entry, this.equipment);
+}
+
+class Part {
+  final String number;
+  final String label;
+  final String spec;
+  final int cents;
+  final String bin;
+
+  const Part(this.number, this.label, this.spec, this.cents, this.bin);
+
+  String get description => '$label · $spec';
+}
+
+class Job {
+  final String ref;
+  final Site site;
+  final String fault;
+  final int hour;
+  final bool urgent;
+  final Work? receipt;
+
+  const Job(
+    this.ref,
+    this.site,
+    this.fault,
+    this.hour, {
+    this.urgent = false,
+    this.receipt,
+  });
+
+  Job close(Work work) =>
+      Job(ref, site, fault, hour, urgent: urgent, receipt: work);
+}
+
+class Work {
+  final int minutes;
+  final String notes;
+  final Map<Part, int> parts;
+
+  Work(this.minutes, this.notes, Map<Part, int> lines)
+    : parts = Map.unmodifiable(lines);
+
+  int get labour => minutes * 125;
+  int get materials =>
+      parts.entries.fold(0, (n, e) => n + e.key.cents * e.value);
+  int get total => materials + labour;
+  int get units => parts.values.fold(0, (a, b) => a + b);
+}
+
+class Draft {
+  final Map<Part, int> parts = {};
+  int minutes = 30;
+  String notes = '';
+
+  void change(Part part, int delta) {
+    final count = ((parts[part] ?? 0) + delta).clamp(0, 50);
+    if (count == 0) {
+      parts.remove(part);
+    } else {
+      parts[part] = count;
+    }
+  }
+
+  Work snapshot() => Work(minutes, notes.trim(), parts);
+}
+// file data
+import 'models.dart';
+
+const mills = Site(
+  'Mills',
+  '82 Canal Road',
+  'East',
+  'Use the loading entrance. Collect a visitor vest from reception.',
+  'Dosing pump MX5',
+);
+const depot = Site(
+  'Depot',
+  '15 Harbour Way',
+  'West',
+  'Call the yard from the gate. Check in at the weighbridge.',
+  'Wash bay WB7',
+);
+const court = Site(
+  'Court',
+  '45 Canal Road',
+  'East',
+  'Building manager holds the plant room keys.',
+  'Booster B17',
+);
+const library = Site(
+  'Library',
+  '11 Market Square',
+  'West',
+  'Park in the service lane. Staff entrance beside the ramp.',
+  'Water cooler C2',
+);
+const tower = Site(
+  'Tower',
+  '1 High Street',
+  'East',
+  'Service lift to level 4. No trolleys on the main stairs.',
+  'Booster B18',
+);
+
+const seal = Part('SL-A', 'Seal', 'Standard', 325, 'Blue 3');
+const heavy = Part('SL-B', 'Seal', 'Heavy', 875, 'Blue 4');
+const fuse = Part('FU-C', 'Fuse', '5 amp', 120, 'Grey 1');
+const valve = Part('VL-D', 'Valve', 'Brass', 1950, 'Red 2');
+const hose = Part('HS-E', 'Hose', '1 m', 1425, 'Red 5');
+const stock = [seal, heavy, fuse, valve, hose];
+
+final jobs = [
+  const Job('R-43', mills, 'Leak at pump intake', 11, urgent: true),
+  const Job('R-44', depot, 'Low pressure during rinse', 13),
+  const Job('R-45', court, 'Motor cuts out under load', 15),
+  Job(
+    'R-41',
+    library,
+    'Replace filter seals',
+    8,
+    receipt: Work(15, 'Changed seals', {seal: 2, fuse: 1}),
+  ),
+  Job(
+    'R-42',
+    tower,
+    'Tested cabinet',
+    9,
+    receipt: Work(30, 'Replaced fuses', {fuse: 3}),
+  ),
+];
+// file format
+String money(int cents) => '\$${(cents / 100).toStringAsFixed(2)}';
+String window(int hour) =>
+    '${hour.toString().padLeft(2, '0')}:00–${(hour + 1).toString().padLeft(2, '0')}:00';
+String elapsed(int minutes) {
+  final hours = minutes ~/ 60;
+  final rest = minutes % 60;
+  return [
+    if (hours > 0) '${hours}h',
+    if (rest > 0 || hours == 0) '$rest min',
+  ].join(' ');
+}
+
+String plural(int count, String noun) => '$count $noun${count == 1 ? '' : 's'}';
+// file service
+import 'data.dart';
+import 'models.dart';
+
+class VisitError implements Exception {
+  final String message;
+  const VisitError(this.message);
+}
+
+// The local service stores completed work as line items.
+class Service {
+  bool _offline = true;
+  final _archive = <String, Map<String, Object>>{};
+
+  Service() {
+    for (final job in jobs) {
+      if (job.receipt case final work?) _archive[job.ref] = encode(work);
+    }
+  }
+
+  Map<String, Object> encode(Work work) => {
+    'minutes': work.minutes,
+    'notes': work.notes,
+    'items': [
+      for (final item in work.parts.entries)
+        {'part': item.key.number, 'count': item.value},
+    ],
+  };
+
+  Work decode(Map<String, Object> row) {
+    final items = row['items'] as List;
+    return Work(row['minutes'] as int, row['notes'] as String, {
+      for (final item in items)
+        stock.firstWhere((part) => part.number == item['part']):
+            item['count'] as int,
+    });
+  }
+
+  Future<List<Job>> fetch() async {
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    return [
+      for (final job in jobs)
+        if (_archive[job.ref] case final row?) job.close(decode(row)) else job,
+    ];
+  }
+
+  Future<List<String>> search(String query) async {
+    final term = query.trim().toLowerCase();
+    await Future<void>.delayed(
+      Duration(milliseconds: term.length < 3 ? 780 : 120),
+    );
+    if (term.isEmpty) return [];
+    return [
+      for (final job in jobs)
+        if (job.site.name.toLowerCase().contains(term) ||
+            job.site.street.toLowerCase().contains(term))
+          job.ref,
+    ];
+  }
+
+  Future<void> submit(String ref, Work work) async {
+    await Future<void>.delayed(const Duration(milliseconds: 420));
+    if (ref == 'R-44' && _offline) {
+      _offline = false;
+      throw const VisitError('Connection lost. Try again.');
+    }
+    if (work.parts.isEmpty || work.minutes <= 0) {
+      throw const VisitError('Visit details incomplete');
+    }
+    _archive[ref] = encode(work);
+  }
+}
+// file board
+import 'package:flutter/material.dart';
+
+import 'models.dart';
+import 'service.dart';
+
+class FieldScope extends InheritedNotifier<Board> {
+  const FieldScope({super.key, required super.notifier, required super.child});
+
+  static Board watch(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FieldScope>()!.notifier!;
+}
+
+class Board extends ChangeNotifier {
+  final Service api;
+  Board(this.api);
+
+  List<Job> jobs = [];
+  bool loading = false;
+  bool _closed = false;
+  final _drafts = <String, Draft>{};
+  String? district;
+
+  Job byRef(String ref) => jobs.firstWhere((job) => job.ref == ref);
+  Draft draft(String ref) => _drafts[ref] ?? Draft();
+  bool started(String ref) => _drafts.containsKey(ref);
+  Iterable<Job> get open => jobs.where((job) => job.receipt == null);
+  Iterable<Job> get done => jobs.where((job) => job.receipt != null);
+  Iterable<Job> get route =>
+      open.where((job) => district == null || job.site.district == district);
+
+  Future<void> refresh() async {
+    loading = true;
+    notifyListeners();
+    jobs = await api.fetch();
+    loading = false;
+    if (!_closed) notifyListeners();
+  }
+
+  void select(String? area) {
+    district = area;
+    notifyListeners();
+  }
+
+  void update(String ref, void Function(Draft) edit) {
+    edit(_drafts.putIfAbsent(ref, Draft.new));
+    notifyListeners();
+  }
+
+  void discard(String ref) {
+    _drafts.remove(ref);
+    notifyListeners();
+  }
+
+  Future<void> finish(String ref) async {
+    final work = draft(ref).snapshot();
+    await api.submit(ref, work);
+    final index = jobs.indexWhere((job) => job.ref == ref);
+    jobs[index] = jobs[index].close(work);
+    discard(ref);
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+}
+// file dispatch
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'format.dart';
+import 'job_tile.dart';
+import 'route.dart';
+
+class Dispatch extends StatelessWidget {
+  const Dispatch({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Text(
+          '${plural(board.open.length, 'visit')} remaining',
+          style: Theme.of(context).textTheme.headlineSmall,
+        ),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final area in [null, 'East', 'West'])
+              ChoiceChip(
+                label: Text(area ?? 'All'),
+                selected: board.district == area,
+                onSelected: (_) => board.select(area),
+              ),
+          ],
+        ),
+        for (final job in board.route) JobTile(job),
+        if (board.route.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('No outstanding visits here.'),
+          ),
+        OutlinedButton.icon(
+          onPressed: board.route.isEmpty
+              ? null
+              : () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const RoutePlan()),
+                ),
+          icon: const Icon(Icons.route),
+          label: const Text('Plan route'),
+        ),
+      ],
+    );
+  }
+}
+// file job_tile
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'format.dart';
+import 'models.dart';
+import 'receipt.dart';
+import 'visit.dart';
+
+class JobTile extends StatelessWidget {
+  final Job job;
+  const JobTile(this.job, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    final work = job.receipt;
+    return Card(
+      child: ListTile(
+        title: Text(job.site.name),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(job.site.street),
+            if (work == null) ...[
+              Text(window(job.hour)),
+              Text(job.fault),
+              if (board.started(job.ref)) const Text('In progress'),
+            ] else
+              Text('Closed · ${money(work.total)}'),
+          ],
+        ),
+        trailing: Icon(
+          work != null
+              ? Icons.receipt
+              : job.urgent
+              ? Icons.priority_high
+              : Icons.chevron_right,
+        ),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => work == null ? Visit(job.ref) : Receipt(job.ref),
+          ),
+        ),
+      ),
+    );
+  }
+}
+// file route
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'format.dart';
+import 'models.dart';
+import 'visit.dart';
+
+class RoutePlan extends StatefulWidget {
+  const RoutePlan({super.key});
+
+  @override
+  State<RoutePlan> createState() => _RoutePlanState();
+}
+
+class _RoutePlanState extends State<RoutePlan> {
+  final order = <String>[];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final stops = FieldScope.watch(context).route.map((job) => job.ref);
+    order.removeWhere((ref) => !stops.contains(ref));
+    order.addAll(stops.where((ref) => !order.contains(ref)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Route'),
+        actions: [
+          IconButton(
+            tooltip: 'By appointment',
+            onPressed: () => setState(
+              () => order.sort(
+                (a, b) => board.byRef(a).hour.compareTo(board.byRef(b).hour),
+              ),
+            ),
+            icon: const Icon(Icons.schedule),
+          ),
+        ],
+      ),
+      body: ReorderableListView(
+        header: const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Drag to change the order for this trip.'),
+        ),
+        onReorderItem: (from, to) => setState(() {
+          final ref = order.removeAt(from);
+          order.insert(to, ref);
+        }),
+        children: [
+          for (var i = 0; i < order.length; i++)
+            Stop(
+              key: ValueKey(order[i]),
+              job: board.byRef(order[i]),
+              number: i + 1,
+              late:
+                  i > 0 &&
+                  board.byRef(order[i - 1]).hour > board.byRef(order[i]).hour,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class Stop extends StatelessWidget {
+  final Job job;
+  final int number;
+  final bool late;
+  const Stop({
+    super.key,
+    required this.job,
+    required this.number,
+    required this.late,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: CircleAvatar(child: Text('$number')),
+      title: Text(job.site.name),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(job.site.street),
+          Text(window(job.hour)),
+          if (late)
+            Text(
+              'Earlier than previous appointment',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+        ],
+      ),
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => Visit(job.ref)),
+      ),
+    );
+  }
+}
+// file lookup
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'job_tile.dart';
+
+class Lookup extends StatefulWidget {
+  const Lookup({super.key});
+  @override
+  State<Lookup> createState() => _LookupState();
+}
+
+class _LookupState extends State<Lookup> {
+  final query = TextEditingController();
+  List<String>? matches;
+  bool loading = false;
+
+  @override
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
+  Future<void> search(Board board) async {
+    setState(() => loading = true);
+    final rows = await board.api.search(query.text);
+    if (!mounted) return;
+    setState(() {
+      matches = rows;
+      loading = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        TextField(
+          controller: query,
+          decoration: const InputDecoration(labelText: 'Site or street'),
+          textInputAction: TextInputAction.search,
+          onSubmitted: (_) => search(board),
+        ),
+        FilledButton(
+          onPressed: loading ? null : () => search(board),
+          child: const Text('Search'),
+        ),
+        if (loading)
+          const LinearProgressIndicator()
+        else if (matches == null)
+          const Text('Look up open and closed jobs')
+        else if (matches!.isEmpty)
+          const Text('No matches')
+        else
+          for (final ref in matches!) JobTile(board.byRef(ref)),
+      ],
+    );
+  }
+}
+// file visit
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'format.dart';
+import 'parts.dart';
+import 'review.dart';
+import 'site.dart';
+import 'totals.dart';
+
+class Visit extends StatelessWidget {
+  final String ref;
+  const Visit(this.ref, {super.key});
+
+  Future<void> review(BuildContext context) async {
+    final done = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => Review(ref)),
+    );
+    if (done == true && context.mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    final job = board.byRef(ref);
+    final draft = board.draft(ref);
+    final work = draft.snapshot();
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(job.site.name),
+        actions: [
+          IconButton(
+            tooltip: 'Site details',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => SitePage(job.site)),
+            ),
+            icon: const Icon(Icons.info_outline),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text('$ref · ${window(job.hour)}'),
+          Text(job.fault, style: Theme.of(context).textTheme.titleLarge),
+          const Divider(height: 24),
+          Text('Time on site', style: Theme.of(context).textTheme.titleMedium),
+          TimePicker(
+            minutes: work.minutes,
+            update: (n) => board.update(ref, (d) => d.minutes = n),
+          ),
+          TextFormField(
+            initialValue: draft.notes,
+            decoration: const InputDecoration(labelText: 'Work notes'),
+            maxLines: 2,
+            onChanged: (value) => board.update(ref, (d) => d.notes = value),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.inventory_2_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => Parts(ref)),
+            ),
+            label: const Text('Parts'),
+          ),
+          Totals(work),
+          FilledButton(
+            onPressed: work.parts.isEmpty ? null : () => review(context),
+            child: const Text('Review'),
+          ),
+          TextButton(
+            onPressed: () {
+              board.discard(ref);
+              Navigator.pop(context);
+            },
+            child: const Text('Discard draft'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class TimePicker extends StatelessWidget {
+  final int minutes;
+  final ValueChanged<int> update;
+  const TimePicker({super.key, required this.minutes, required this.update});
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        IconButton(
+          tooltip: 'Less time',
+          onPressed: minutes > 15 ? () => update(minutes - 15) : null,
+          icon: const Icon(Icons.remove),
+        ),
+        Text(elapsed(minutes)),
+        IconButton(
+          tooltip: 'More time',
+          onPressed: minutes < 240 ? () => update(minutes + 15) : null,
+          icon: const Icon(Icons.add),
+        ),
+      ],
+    );
+  }
+}
+// file site
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'format.dart';
+import 'models.dart';
+
+class SitePage extends StatelessWidget {
+  final Site site;
+  const SitePage(this.site, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    final nearby = board.open.where(
+      (job) => job.site.district == site.district && job.site != site,
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text('Site details')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(site.name, style: Theme.of(context).textTheme.headlineMedium),
+          Text('${site.street} · ${site.district}'),
+          const Divider(height: 32),
+          Text('Entry', style: Theme.of(context).textTheme.titleLarge),
+          Text(site.entry),
+          const SizedBox(height: 16),
+          Text('Asset', style: Theme.of(context).textTheme.titleLarge),
+          Text(site.equipment),
+          const Divider(height: 32),
+          Text(
+            'Other calls in ${site.district}',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          if (nearby.isEmpty) const Text('No more calls in this area'),
+          for (final job in nearby)
+            ListTile(
+              title: Text(job.site.name),
+              subtitle: Text(job.site.street),
+              trailing: Text(window(job.hour)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+// file parts
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'data.dart';
+import 'format.dart';
+import 'models.dart';
+
+class Parts extends StatefulWidget {
+  final String ref;
+  const Parts(this.ref, {super.key});
+
+  @override
+  State<Parts> createState() => _PartsState();
+}
+
+class _PartsState extends State<Parts> {
+  bool usedOnly = false;
+  String term = '';
+
+  bool matches(Part part) {
+    final text = '${part.description} ${part.number} ${part.bin}';
+    return text.toLowerCase().contains(term);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    final draft = board.draft(widget.ref);
+    final parts = stock.where(
+      (p) => matches(p) && (!usedOnly || draft.parts.containsKey(p)),
+    );
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Van stock'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          TextField(
+            decoration: const InputDecoration(labelText: 'Part or bin'),
+            onChanged: (s) => setState(() => term = s.trim().toLowerCase()),
+          ),
+          SwitchListTile(
+            title: const Text('Used here'),
+            value: usedOnly,
+            onChanged: (v) => setState(() => usedOnly = v),
+          ),
+          if (parts.isEmpty) const Text('No parts to show'),
+          for (final part in parts)
+            PartTile(
+              part: part,
+              count: draft.parts[part] ?? 0,
+              change: (delta) =>
+                  board.update(widget.ref, (d) => d.change(part, delta)),
+            ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text('Materials ${money(draft.snapshot().materials)}'),
+        ),
+      ),
+    );
+  }
+}
+
+class PartTile extends StatelessWidget {
+  final Part part;
+  final int count;
+  final ValueChanged<int> change;
+  const PartTile({
+    super.key,
+    required this.part,
+    required this.count,
+    required this.change,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              part.description,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            Text('${part.number} · ${part.bin} · ${money(part.cents)} each'),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: 'Remove ${part.number}',
+                  onPressed: count == 0 ? null : () => change(-1),
+                  icon: const Icon(Icons.remove),
+                ),
+                Text('$count'),
+                IconButton(
+                  tooltip: 'Add ${part.number}',
+                  onPressed: count >= 50 ? null : () => change(1),
+                  icon: const Icon(Icons.add),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+// file totals
+import 'package:flutter/material.dart';
+
+import 'format.dart';
+import 'models.dart';
+
+class Totals extends StatelessWidget {
+  final Work work;
+  const Totals(this.work, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(),
+        Charge('Labour', work.labour),
+        Charge('Materials', work.materials),
+        const Divider(),
+        Charge('Total', work.total, bold: true),
+      ],
+    );
+  }
+}
+
+class Charge extends StatelessWidget {
+  final String label;
+  final int cents;
+  final bool bold;
+  const Charge(this.label, this.cents, {super.key, this.bold = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final style = bold ? Theme.of(context).textTheme.titleMedium : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: style)),
+          Text(money(cents), style: style),
+        ],
+      ),
+    );
+  }
+}
+
+class Breakdown extends StatelessWidget {
+  final Work work;
+  const Breakdown(this.work, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Time on site: ${elapsed(work.minutes)}'),
+        if (work.notes.isNotEmpty) Text(work.notes),
+        const SizedBox(height: 12),
+        Text('Parts used', style: Theme.of(context).textTheme.titleMedium),
+        for (final line in work.parts.entries)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(line.key.description),
+            subtitle: Text('${line.key.number} × ${line.value}'),
+            trailing: Text(money(line.key.cents * line.value)),
+          ),
+        Totals(work),
+      ],
+    );
+  }
+}
+// file review
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'service.dart';
+import 'totals.dart';
+
+class Review extends StatefulWidget {
+  final String ref;
+  const Review(this.ref, {super.key});
+  @override
+  State<Review> createState() => _ReviewState();
+}
+
+class _ReviewState extends State<Review> {
+  bool busy = false;
+  String? error;
+
+  Future<void> submit(Board board) async {
+    setState(() {
+      error = null;
+      busy = true;
+    });
+    try {
+      await board.finish(widget.ref);
+      if (mounted) Navigator.pop(context, true);
+    } on VisitError catch (e) {
+      if (mounted)
+        setState(() {
+          busy = false;
+          error = e.message;
+        });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    final job = board.byRef(widget.ref);
+    final work = board.draft(job.ref).snapshot();
+    return PopScope(
+      canPop: !busy,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Review visit')),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(
+              job.site.name,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            Text(job.site.street),
+            const SizedBox(height: 12),
+            Breakdown(work),
+            const Text('Signing off sends this visit to billing.'),
+            if (error != null)
+              Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            if (busy) const LinearProgressIndicator(),
+            FilledButton(
+              onPressed: busy ? null : () => submit(board),
+              child: const Text('Sign off'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+// file history
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'job_tile.dart';
+
+class History extends StatefulWidget {
+  const History({super.key});
+
+  @override
+  State<History> createState() => _HistoryState();
+}
+
+class _HistoryState extends State<History> {
+  bool byCost = false;
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    final jobs = board.done.toList();
+    if (byCost) {
+      jobs.sort((a, b) => b.receipt!.total.compareTo(a.receipt!.total));
+    } else {
+      jobs.sort((a, b) => b.hour.compareTo(a.hour));
+    }
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        SwitchListTile(
+          title: const Text('Highest bill first'),
+          value: byCost,
+          onChanged: (v) => setState(() => byCost = v),
+        ),
+        if (jobs.isEmpty) const Text('No closed visits yet'),
+        for (final job in jobs) JobTile(job),
+      ],
+    );
+  }
+}
+// file receipt
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'site.dart';
+import 'totals.dart';
+
+class Receipt extends StatelessWidget {
+  final String ref;
+  const Receipt(this.ref, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final job = FieldScope.watch(context).byRef(ref);
+    return Scaffold(
+      appBar: AppBar(title: Text('Receipt $ref')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(job.site.name, style: Theme.of(context).textTheme.headlineSmall),
+          Text(job.site.street),
+          Text(job.fault),
+          const Divider(height: 24),
+          Breakdown(job.receipt!),
+          OutlinedButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => SitePage(job.site)),
+            ),
+            child: const Text('Site details'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+// file report
+import 'package:flutter/material.dart';
+
+import 'board.dart';
+import 'format.dart';
+import 'models.dart';
+import 'totals.dart';
+
+class Report extends StatelessWidget {
+  const Report({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final board = FieldScope.watch(context);
+    final visits = board.done.map((job) => job.receipt!).toList();
+    final labour = visits.fold<int>(0, (n, w) => n + w.labour);
+    final materials = visits.fold<int>(0, (n, w) => n + w.materials);
+    final minutes = visits.fold<int>(0, (n, w) => n + w.minutes);
+    final units = visits.fold<int>(0, (n, w) => n + w.units);
+    final areas = board.jobs.map((j) => j.site.district).toSet();
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Today', style: Theme.of(context).textTheme.headlineSmall),
+        Text('${plural(visits.length, 'visit')} completed'),
+        Text('${elapsed(minutes)} on site'),
+        Text('${plural(units, 'part')} used'),
+        const Divider(height: 32),
+        Charge('Labour', labour),
+        Charge('Materials', materials),
+        Charge('Billed', labour + materials, bold: true),
+        const Divider(height: 32),
+        Text('Coverage', style: Theme.of(context).textTheme.titleLarge),
+        for (final district in areas)
+          Coverage(
+            district,
+            board.jobs.where((job) => job.site.district == district).toList(),
+          ),
+      ],
+    );
+  }
+}
+
+class Coverage extends StatelessWidget {
+  final String district;
+  final List<Job> jobs;
+  const Coverage(this.district, this.jobs, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final count = jobs.where((job) => job.receipt != null).length;
+    final fraction = count / jobs.length;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(district, style: Theme.of(context).textTheme.titleMedium),
+            Text('$count of ${jobs.length} closed'),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(value: fraction),
+          ],
+        ),
+      ),
+    );
+  }
+}

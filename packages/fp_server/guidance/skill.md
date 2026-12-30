@@ -1,16 +1,20 @@
 ---
 name: flutterpilot
-description: Inspect, drive and debug a running Flutter app through FlutterPilot's MCP tools — widget tree and screenshots, taps and text by key/selector/visible text, assertions, state injection, crash reports, visual regression, network mocking, performance profiling.
+description: Drive, inspect and test a running Flutter app with FlutterPilot MCP.
 ---
 
 # FlutterPilot Agent Skill
 
-Start with `get_app_summary` to see the running app and its capabilities.
+Prove logic with a widget test and stop there. Use the app for layout, themes,
+plugins, async and flows across screens. Start with
+`get_app_summary`. If idle, call `launch_app(device: "headless")`.
+After edits, `hot_reload`, then one `execute_action_chain` ending in `assert_widget`.
+If a nearby flow could break, drive it before editing. Then set `saveFlow: "search",
+includePrevious: true` last to keep both. Use app
+labels and input `sample` or 1–3 digits.
 
 ## When to Use
-- Tap or type by label or key.
-- `fp check` replays saved flows after edits. Use `fp check --install` for a Stop hook. See `docs/flows.md`.
-- `fp explore [--scenario NAME]` searches trusted test apps for failures and saves flows. Only SDK HTTP is guarded.
+- `fp explore [--scenario NAME]` finds failures in trusted test apps. `--save-flows` keeps journeys after 3 fresh passes. Only SDK HTTP is guarded.
 - `tap_widget(waitFor: ...)`, `fill_form(submitWith: ...)` and `execute_action_chain` run multi-step actions in one turn.
 - `get_interactive_elements(compact: true)` omits geometry and source paths. Filter by `types` or `query`. Repeat with `diff: true` to skip an unchanged list.
 - **State Injection**: Seeding Riverpod/Bloc state directly (`set_state`).
@@ -51,7 +55,7 @@ call_tool("fill_form", {
   "submitWith": "Button['Continue']"
 })
 
-// Save a passing chain with synthetic data for fp check
+// Save a standalone chain
 call_tool("execute_action_chain", {
   "saveFlow": "search",
   "steps": [

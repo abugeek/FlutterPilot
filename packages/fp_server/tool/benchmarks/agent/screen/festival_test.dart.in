@@ -1,0 +1,60 @@
+    Future<void> keyboard() async {
+      if (standard) return;
+      t.view.viewInsets = const FakeViewPadding(bottom: 276);
+      addTearDown(t.view.resetViewInsets);
+      await settle();
+    }
+
+    switch (task) {
+      case 'credits':
+        await phone(scale: 2);
+        await readable('M. Vale');
+        await readable('English');
+        await readable('P. Reed');
+        await readable('French');
+        await tap('Saturday');
+        await readable('J. River');
+        await readable('Spanish');
+        await tap('00:05');
+        see('Night Shift');
+      case 'rename':
+        await reserve('09:05', 'Ash');
+        await tap('View pass');
+        await tap('Rename');
+        await phone(scale: 1.3);
+        await readable('Use the name on your photo ID.');
+        await tap('Close');
+        see('Ash');
+        await tap('Rename');
+        await t.showKeyboard(find.byType(EditableText));
+        await keyboard();
+        await reveal(find.byType(EditableText));
+        await type('Sky');
+        await tap('Save');
+        t.view.resetViewInsets();
+        await settle();
+        see('Sky');
+        absent('Ash');
+      case 'pin':
+        await tap('09:05');
+        await tap('Reserve');
+        await phone(scale: 1.5);
+        footer('Confirm');
+        await type('Bay');
+        await keyboard();
+        footer('Confirm');
+        await tap('Confirm');
+        t.view.resetViewInsets();
+        await settle();
+        await tap('View pass');
+        see('Bay');
+      case 'venuecheck':
+        await tap('Saturday');
+        await tap('00:05');
+        await tap('Mariners Hall');
+        see('9 Bay Walk');
+        see('Ramp along the east wall');
+        see('Accessible toilets by the box office');
+      default:
+        fail(task);
+    }

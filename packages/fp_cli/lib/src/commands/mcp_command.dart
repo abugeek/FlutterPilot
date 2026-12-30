@@ -315,6 +315,10 @@ class McpInstallCommand extends Command<void> {
         'as trusted. For every project instead:\n'
         '  codex mcp add flutterpilot -- $line -p ${_shellQuote(project)}',
       );
+      stdout.writeln(
+        'An unattended `codex exec` cancels calls that need approval, such '
+        'as launch_app. Pass --approve-for-me to have Codex review them.',
+      );
     }
     if (failed) exitCode = 1;
   }

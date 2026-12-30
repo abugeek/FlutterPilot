@@ -146,6 +146,47 @@ extension _DiagnosticsExtensions on FlutterPilot {
       parameters,
     ) async {
       final root = WidgetsBinding.instance.rootElement;
+      // A read after a failed assertion. Don't scroll, consume errors,
+      // replace the tree-diff baseline or return editable values.
+      if (parameters['failure'] == 'true') {
+        final visible = <Map<String, Object?>>[];
+        void visit(Element e) {
+          final w = e.widget;
+          if (visible.length >= 80 ||
+              w is AiOverlayMarker ||
+              w is EditableText ||
+              w is TextField ||
+              w is CupertinoTextField ||
+              HitTestUtils.isRouteBelowTop(w)) {
+            return;
+          }
+          final key = w.key;
+          final text = w is Text ? w.data : null;
+          if ((text != null || key is ValueKey<String>) &&
+              HitTestUtils.isElementVisible(e)) {
+            visible.add({
+              if (text != null && text.length <= 120) 'text': text,
+              if (key is ValueKey<String> && key.value.length <= 120)
+                'key': key.value,
+              if (key is ValueKey<String> &&
+                  _WidgetExtensions._checkWidgetDisabled(w) == true)
+                'disabled': true,
+              if (SourceLocator.available && debugIsWidgetLocalCreation(w))
+                'source': ?SourceLocator.locationOf(e),
+            });
+          }
+          e.visitOnstageChildren(visit);
+        }
+
+        if (root != null) visit(root);
+        return ServiceExtensionResponse.result(
+          json.encode({
+            'visible': visible,
+            'loading': FlutterPilot._progressShowing(),
+            'route': NavigationTracker.currentRoute,
+          }),
+        );
+      }
       return ServiceExtensionResponse.result(
         json.encode({
           'status': 'ok',
@@ -293,6 +334,7 @@ extension _DiagnosticsExtensions on FlutterPilot {
         return ServiceExtensionResponse.result(
           json.encode({
             'data': base64Encode(shot.bytes),
+            'pixelRatio': shot.pixelRatio,
             if (trace != null) 'timingsUs': trace.finish(),
             if (labeled) 'marks': shot.marks,
           }),

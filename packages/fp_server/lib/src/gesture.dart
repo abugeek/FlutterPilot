@@ -43,8 +43,8 @@ String? gestureRequestError(Map<String, dynamic> params) {
         if (params['direction'] == null) 'direction (up/down/left/right)',
       ];
       if (missing.isNotEmpty) {
-        return 'gesture: swipe needs ${missing.join(' and ')}; '
-            'distance is optional.';
+        return 'gesture: swipe needs ${missing.join(' and ')}. '
+            'Use gesture_widget(gesture: "swipe", key: "<visible item>", direction: "up").';
       }
     case 'drag':
       if (from == null || to == null) {

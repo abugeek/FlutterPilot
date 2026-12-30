@@ -18,7 +18,7 @@ class FlowGuard {
     return flows.existsSync() &&
         flows
             .listSync(followLinks: false)
-            .any((f) => f is File && f.path.endsWith('.json'));
+            .any((f) => (f is File || f is Link) && f.path.endsWith('.json'));
   }
 
   bool get _running {
@@ -45,13 +45,15 @@ class FlowGuard {
 
   Future<bool> run(
     ({String executable, List<String> args, String? workingDirectory}) server,
-    void Function(String) emit,
-  ) async {
+    void Function(String) emit, {
+    bool all = false,
+  }) async {
     dir.createSync(recursive: true);
     final lock = _file('client').openSync(mode: FileMode.append);
     final id = DateTime.now().microsecondsSinceEpoch.toString();
     final events = _file(id);
     final request = _file('request');
+    final payload = all ? '$id all' : id;
     try {
       lock.lockSync();
       final stop = _file('stop');
@@ -59,7 +61,7 @@ class FlowGuard {
         await this.stop();
         stop.deleteSync();
       }
-      _file('tmp').writeAsStringSync(id);
+      _file('tmp').writeAsStringSync(payload);
       _file('tmp').renameSync(request.path);
       final clock = Stopwatch()..start();
       var seen = 0;
@@ -89,7 +91,9 @@ class FlowGuard {
               mode: ProcessStartMode.detached,
             );
             started = true;
-          } else if (clock.elapsed.inSeconds > 15) {
+          } else if (!request.existsSync() && clock.elapsed.inSeconds > 15) {
+            // Until the guard claims the request it may still be starting
+            // (particularly a source checkout under load).
             throw StateError(
               'Guard exited without a verdict. Check fp_server version.',
             );
@@ -99,7 +103,7 @@ class FlowGuard {
       }
       throw TimeoutException('No flow verdict. Run fp check again.');
     } finally {
-      if (request.existsSync() && request.readAsStringSync() == id) {
+      if (request.existsSync() && request.readAsStringSync() == payload) {
         request.deleteSync();
       }
       if (events.existsSync()) events.deleteSync();

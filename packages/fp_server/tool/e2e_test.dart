@@ -189,7 +189,7 @@ Future<void> main() async {
             .readAsStringSync()
             .replaceFirst(
               "import ",
-              "import 'dart:io' show File, Platform;\nimport ",
+              "import 'dart:async' show Timer;\nimport 'dart:io' show File, Platform;\nimport ",
             )
             .replaceFirst('Future<void> main() async {', r"""
 class Dirty { static bool ran = false; static double? initialWidth; }
@@ -203,7 +203,16 @@ Future<void> main() async {
     throw StateError('A previous flow leaked state');
   }
   Dirty.ran = true;
-  marker.writeAsStringSync('dirty');
+  final stamp = DateTime.now().microsecondsSinceEpoch.toString();
+  final leak = File('${marker.path}.leak');
+  marker.writeAsStringSync(stamp);
+  Timer.periodic(const Duration(milliseconds: 50), (_) {
+    if (marker.existsSync() && marker.readAsStringSync() != stamp) {
+      leak.writeAsStringSync('leaked timer');
+    }
+  });
+  await Future<void>.delayed(const Duration(milliseconds: 150));
+  if (leak.existsSync()) throw StateError('A previous timer survived');
 """)
             .replaceFirst(
               "Text('Version A')",
@@ -275,13 +284,16 @@ Future<void> main() async {
       });
       flow.writeAsStringSync(jsonEncode(steps));
       final check = ['run', '${repo}packages/fp_cli/bin/fp.dart', 'check'];
-      Future<String> worker(int use) async {
+      Future<String> worker(int use, {bool restored = false}) async {
         final output = await sh(
           'dart',
-          check,
+          [...check, if (restored) '--all'],
           cwd: app,
           environment: {'FP_GUARD_TRACE': '1'},
         );
+        if (restored && !output.contains('Validated snapshot')) {
+          throw 'No validated guard snapshot: $output';
+        }
         final id = RegExp('pid ([0-9]+), use $use,').firstMatch(output)?[1];
         if (id == null) throw 'No warm worker trace: $output';
         return id;
@@ -300,6 +312,14 @@ Future<void> main() async {
           flow.readAsStringSync().replaceFirst('Alternate', 'Edited'),
         );
         if (await worker(2) != first) throw 'Shell was replaced between edits';
+        final same = await sh('dart', check, cwd: app);
+        if (!same.contains('0 run, 1 unaffected')) {
+          throw 'Missing per-flow coverage: $same';
+        }
+        await sh('dart', [...check, '--stop'], cwd: app);
+        // The cached bundle still says Alternate. The new guard must
+        // invalidate the edited library before launching any shell.
+        await worker(1, restored: true);
         print(
           '✅ fp check replays edited code with clean static, storage and mocks',
         );
@@ -329,6 +349,44 @@ Future<void> main() async {
         flow.path,
       ], cwd: app);
       flow.deleteSync();
+
+      // A clean app with no authored flows should get a verified journey.
+      File('$app/lib/explore.dart').writeAsStringSync('''
+import 'package:flutter/material.dart';
+import 'package:fp_sdk/fp_sdk.dart';
+void main() {
+  FlutterPilot.initialize();
+  runApp(MaterialApp(home: Builder(builder: (c) =>
+    Scaffold(body: Center(child: TextButton(
+      onPressed: () => showDialog(context: c, builder: (_) =>
+        AlertDialog(title: Text('Delivery options'), content: Text('Count 42'))),
+      child: Text('Shipping'),
+    ))))));
+}
+''');
+      config.writeAsStringSync(
+        r'{"command":["flutter","run","-d","${device}","-t","lib/explore.dart"]}',
+      );
+      await sh('dart', [
+        'run',
+        '${repo}packages/fp_cli/bin/fp.dart',
+        'explore',
+        '--save-flows',
+        '--seconds',
+        '45',
+        '--local',
+        repo,
+      ], cwd: app);
+      config.deleteSync();
+      final generated = File('$app/flutterpilot/flows/journey-shipping.json');
+      final saved = generated.readAsStringSync();
+      if (!saved.contains('Delivery options') ||
+          saved.contains('Count 42') ||
+          !saved.contains('assert_widget')) {
+        throw 'Unexpected generated journey: $saved';
+      }
+      generated.deleteSync();
+      print('✅ fp explore saved a verified journey without the volatile count');
     }
 
     print('▶ flutter run -d $device (first build can take a few minutes)');
@@ -1296,6 +1354,23 @@ Future<void> main() async {
 
       // Merged tools (ROADMAP §4.2): one tool, the mode chosen by a parameter.
       await check(
+        'unknown custom tool includes the registrations',
+        'call_custom_tool',
+        {'name': 'missing_tool'},
+        ['Tool not found', 'layout_report'],
+        true,
+      );
+      await check(
+        'controls and screenshot together',
+        'get_interactive_elements',
+        {'query': 'Send', 'screenshot': true},
+        ['Send'],
+        false,
+        Duration.zero,
+        null,
+        true,
+      );
+      await check(
         'wait_for a widget',
         'wait_for',
         {'key': 'Send'},
@@ -1304,8 +1379,11 @@ Future<void> main() async {
       await check(
         'a wait that times out says what is on screen; guessed names work',
         'wait_for',
-        {'text': 'No such thing', 'timeout_ms': 300},
+        {'text': 'No such thing', 'timeout_ms': 300, 'screenshot': true},
         ['did not appear within 300ms', 'Tappable now'],
+        true,
+        Duration.zero,
+        null,
         true,
       );
       await check('wait_for needs a condition', 'wait_for', {}, [
@@ -1316,6 +1394,42 @@ Future<void> main() async {
         'enter_text',
         {'target': 'Name', 'text': ''},
         ['Cleared'],
+      );
+      await check(
+        'a missing field shows field choices without typing',
+        'enter_text',
+        {'key': 'NeverShown', 'text': 'xyz'},
+        ['Widget not found', 'Visible field keys or labels', 'Name'],
+        true,
+      );
+      await check(
+        'clearing text still requires the requested confirmation',
+        'enter_text',
+        {'key': 'Name', 'text': '', 'waitFor': 'NeverShown', 'timeoutMs': 150},
+        ['Cleared', 'NeverShown'],
+        true,
+      );
+      await check(
+        'a mixed chain keeps the failed batch screen',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'wait_for',
+              'arguments': {'frames': 1},
+            },
+            {
+              'tool': 'assert_widget',
+              'arguments': {'text': 'NeverShown'},
+            },
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Send'},
+            },
+          ],
+        },
+        ['stopped after 1/3', 'Not run: tap_widget', 'Tappable now'],
+        true,
       );
       await check(
         'dark theme',
@@ -1434,6 +1548,20 @@ Future<void> main() async {
         {'name': 'home', 'threshold': 5},
         ['PASSED'],
       );
+      if (isHeadless) {
+        for (final name in ['capture_screenshot', 'compare_screenshot']) {
+          await check(
+            'missing crop fails in $name',
+            name,
+            {
+              if (name == 'compare_screenshot') 'name': 'home',
+              'key': 'no-such-crop',
+            },
+            ['Cannot crop'],
+            true,
+          );
+        }
+      }
       // A tap that changes nothing: its 🤖 badge (700 ms) is not in the picture.
       await check('tap that changes nothing', 'tap_widget', {'key': 'card'});
       await check(
@@ -1479,6 +1607,69 @@ Future<void> main() async {
       await check('assert_widget needs a check', 'assert_widget', {}, [
         'Say what to check',
       ], true);
+
+      if (isHeadless) {
+        final step = {
+          'tool': 'assert_widget',
+          'arguments': {'text': 'Version A', 'exact': true},
+        };
+        for (final alias in ['selector', 'identifier']) {
+          await check(
+            'text cannot hide a missing $alias',
+            'assert_widget',
+            {alias: 'no-such-widget', 'text': 'Version A'},
+            ['not found'],
+            true,
+          );
+        }
+        await check(
+          'a batch cannot hide a missing check',
+          'execute_action_chain',
+          {
+            'steps': [
+              {
+                'tool': 'assert_widget',
+                'arguments': {
+                  'text': 'Version A',
+                  'asserts': [
+                    {'text': 'Missing'},
+                  ],
+                },
+              },
+            ],
+          },
+          ['asserts'],
+          true,
+        );
+        await check(
+          'reject export outside the app',
+          'execute_action_chain',
+          {
+            'steps': [step],
+            'exportAsTest': true,
+            'testFilePath': '../outside_test.dart',
+          },
+          ['inside'],
+          true,
+        );
+        await check(
+          'export an assertion',
+          'execute_action_chain',
+          {
+            'steps': [step],
+            'exportAsTest': true,
+            'testName': 'version',
+          },
+          ['Exported'],
+        );
+        final test = File('$app/integration_test/version_test.dart');
+        final source = test.readAsStringSync();
+        if (!source.contains("find.text('Version A')") ||
+            source.contains('tester.tap(')) {
+          throw StateError('Export did not preserve the assertion.');
+        }
+        test.deleteSync();
+      }
 
       // Keyboard, context menu, pinch, discovery, and on-screen-only assertions.
       // enter_text focuses the field (the tap on Send above moved focus away).
@@ -1598,6 +1789,20 @@ Future<void> main() async {
         'text': 'Pilot',
         'exact': true,
       });
+      await check(
+        'conflicting destinations refuse before any action',
+        'execute_action_chain',
+        {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'args': {'key': 'Name', 'selector': 'Other'},
+            },
+          ],
+        },
+        ['one widget key'],
+        true,
+      );
       // Text entry plus a confirmed result should be as direct as enter_text.
       // It has no submit or navigation step to watch for a late effect.
       await check(
@@ -1608,17 +1813,18 @@ Future<void> main() async {
           'steps': [
             {
               'tool': 'enter_text',
-              'arguments': {'key': 'Name', 'text': 'Pilot'},
+              'arguments': {'key': 'Name', 'text': 'sample'},
             },
             {
               'tool': 'assert_widget',
-              'arguments': {'text': 'Pilot', 'exact': true},
+              'arguments': {'text': 'sample', 'exact': true},
             },
           ],
         },
         [
           '2/2 steps done',
           if (isHeadless) 'Saved flutterpilot/flows/typed.json',
+          if (isHeadless) '2 fresh replays',
         ],
         false,
         Duration.zero,
@@ -1626,7 +1832,47 @@ Future<void> main() async {
         false,
         ['Nothing changed in the 0.'],
       );
-      if (isHeadless) File('$app/flutterpilot/flows/typed.json').deleteSync();
+      if (isHeadless) {
+        File('$app/flutterpilot/flows/typed.json').deleteSync();
+        await check(
+          'history keeps repaired step arguments',
+          'execute_action_chain',
+          {
+            'steps': [
+              {
+                'tool': 'enter_text',
+                'args': {'key': 'Name', 'text': 'demo'},
+              },
+              {
+                'tool': 'assert_widget',
+                'args': {'text': 'demo', 'exact': true},
+              },
+            ],
+          },
+          ['2/2 steps done'],
+        );
+        await check(
+          'a failed check does not lose the recorded steps',
+          'execute_action_chain',
+          {
+            'steps': [
+              {
+                'tool': 'assert_widget',
+                'arguments': {'text': 'Not on this screen', 'exact': true},
+              },
+            ],
+          },
+          ['stopped after 0/1'],
+          true,
+        );
+        await check(
+          'save a completed chain after argument repair',
+          'execute_action_chain',
+          {'saveFlow': 'repaired', 'includePrevious': true, 'steps': []},
+          ['Saved flutterpilot/flows/repaired.json'],
+        );
+        File('$app/flutterpilot/flows/repaired.json').deleteSync();
+      }
       await check(
         'mixed chain reports the controls hidden by intermediate feedback',
         'execute_action_chain',
@@ -1651,7 +1897,7 @@ Future<void> main() async {
         Duration.zero,
         null,
         false,
-        ['as after the previous call'],
+        ['as last listed'],
       );
       await check(
         'action chain runs checks between steps',
@@ -2280,6 +2526,15 @@ Future<void> main() async {
       await check('reload kept state', 'assert_widget', {
         'text': 'Hello, Pilot (200)',
       });
+      if (isHeadless) {
+        await check(
+          'old copy names the label now visible',
+          'assert_widget',
+          {'text': 'Version A', 'exact': true},
+          ['Version B'],
+          true,
+        );
+      }
 
       // A new overflow often reaches the SDK before reloadSources returns.
       // It belongs to this edit even if the next frame is already clean.
@@ -3158,9 +3413,12 @@ class _Mcp {
       }),
     );
     final operation = params['name'] as String? ?? method;
-    // Only generating and running the integration test needs minutes.
+    // Both test writers build and run a separate app. Keep probing the
+    // original fixture during the build.
     final limit =
-        operation == 'generate_test' && params['arguments']?['name'] != null
+        operation == 'generate_test' && params['arguments']?['name'] != null ||
+            operation == 'execute_action_chain' &&
+                params['arguments']?['saveFlow'] != null
         ? const Duration(minutes: 10)
         : null;
     return guard?.watch(operation, c.future, limit: limit) ??

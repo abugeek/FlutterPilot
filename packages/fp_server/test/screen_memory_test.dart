@@ -16,7 +16,7 @@ void main() {
     final memory = ScreenMemory()..tappable(screen, 6, at: t0);
     expect(
       memory.tappable(screen, 6, at: t0),
-      'Tappable now (6): same as after the previous call.',
+      'Tappable now (6): same labels as last listed.',
     );
   });
 
@@ -28,9 +28,28 @@ void main() {
         6,
         at: t0,
       ),
-      'Tappable now (6): as after the previous call, plus "Undo", '
+      'Tappable now (6): labels as last listed, plus "Undo", '
       'without "Call Sam".',
     );
+  });
+
+  test('consecutive deltas refer to the last list the caller saw', () {
+    final memory = ScreenMemory()..tappable(screen, 6, at: t0);
+    final first = [...screen, 'Undo'];
+    memory.tappable(first, 7, at: t0);
+    final next = memory.tappable([...first, 'Redo'], 8, at: t0);
+    expect(next, contains('plus "Undo", "Redo"'));
+  });
+
+  test('reordered and partial lists do not promise the same controls', () {
+    final memory = ScreenMemory()..tappable(screen, 6, at: t0);
+    final reversed = screen.reversed.toList();
+    expect(
+      memory.tappable(reversed, 6, at: t0),
+      contains('"Settings", "Call Sam"'),
+    );
+    memory.tappable(reversed, 20, at: t0);
+    expect(memory.tappable(reversed, 20, at: t0), contains('6 shown labels'));
   });
 
   test('another screen is listed in full', () {
@@ -58,7 +77,26 @@ void main() {
 
   test('more elements below the shown ones is a change', () {
     final memory = ScreenMemory()..tappable(screen, 6, at: t0);
-    expect(memory.tappable(screen, 9, at: t0), contains('(9): as after'));
+    expect(memory.tappable(screen, 9, at: t0), contains('+3 more'));
+  });
+
+  test('long rows are counted without inventing a truncated selector', () {
+    final memory = ScreenMemory();
+    final row = 'Article ' * 100;
+    expect(
+      memory.tappable(['Save', row, 'Open'], 3),
+      'Tappable now (3): "Save", "Open" (+1 more: get_interactive_elements)',
+    );
+    expect(memory.tappable([row], 1), contains('see get_interactive_elements'));
+    expect(memory.tappable(['Save'], 1), contains('"Save"'));
+  });
+
+  test('many medium-sized rows cannot crowd out a short trailing tab', () {
+    final rows = List.generate(24, (i) => 'Task $i: ${'a' * 50}');
+    final line = ScreenMemory().tappable([...rows, 'Done'], 25);
+    expect(line, contains('"Done"'));
+    expect(line, contains('+19 more'));
+    expect(line.length, lessThan(400));
   });
 
   test('a cut list says how many more and where to see them', () {

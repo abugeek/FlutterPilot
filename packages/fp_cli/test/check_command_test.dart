@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +16,64 @@ void main() {
     File write(String path, DateTime at) => File('${root.path}/$path')
       ..createSync(recursive: true)
       ..setLastModifiedSync(at);
+
+    test(
+      'adding a flow link triggers the hook even if its target is missing',
+      () {
+        final check = ChangeCheck(root.path);
+        check.done(check.lastEdit());
+        Link(
+          '${root.path}/flutterpilot/flows/example.json',
+        ).createSync('${root.path}/missing.json', recursive: true);
+        expect(check.isNew(check.lastEdit()), true);
+      },
+      skip: Platform.isWindows,
+    );
+
+    test(
+      'same-size edits, launch arguments and declared assets trigger the hook',
+      () {
+        final check = ChangeCheck(root.path);
+        final at = DateTime(2026);
+        final source = write('lib/main.dart', at)..writeAsStringSync('old');
+        final spec = write('pubspec.yaml', at)
+          ..writeAsStringSync(
+            'name: a\nflutter:\n  assets: [images/, icon.png]',
+          );
+        final image = write('images/logo.png', at);
+        final variant = write('2.0x/icon.png', at);
+        final command = write('flutterpilot/launch.json', at);
+        for (final file in [source, image, variant, command, spec]) {
+          file.setLastModifiedSync(at);
+          check.done(check.lastEdit());
+          expect(check.isNew(check.lastEdit()), isFalse);
+          file
+            ..writeAsStringSync('new')
+            ..setLastModifiedSync(at);
+          expect(check.isNew(check.lastEdit()), isTrue);
+        }
+      },
+    );
+
+    test('edits under a configured non-lib target wake the hook', () {
+      final check = ChangeCheck(root.path);
+      final at = DateTime(2026);
+      final launch = write('flutterpilot/launch.json', at);
+      for (final flags in [
+        ['-t', 'test/dev.dart'],
+        ['--target=test/dev.dart'],
+      ]) {
+        launch.writeAsStringSync(
+          jsonEncode({
+            'command': ['flutter', 'run', ...flags],
+          }),
+        );
+        final target = write('test/dev.dart', at);
+        check.done(check.lastEdit());
+        target.deleteSync();
+        expect(check.isNew(check.lastEdit()), isTrue);
+      }
+    });
 
     test('nothing until a Dart file changes, here or in a folder package', () {
       write('app/lib/main.dart', DateTime(2026, 1, 1));
@@ -51,6 +110,102 @@ void main() {
       expect(check.isNew(check.lastEdit()), isTrue);
     });
   });
+
+  // Every hook run used to end in "Could not initialize FlutterPilot": the
+  // server got a closed stdin once the hook had read its own to the end.
+  test(
+    'a hook given its input can still start the server',
+    () async {
+      final root = Directory.systemTemp.createTempSync('fp_hook_');
+      addTearDown(() => root.deleteSync(recursive: true));
+      File('${root.path}/pubspec.yaml').writeAsStringSync('name: app');
+      final main = File('${root.path}/lib/main.dart')
+        ..createSync(recursive: true);
+      final server = File('${root.path}/server')
+        ..writeAsStringSync(r'''
+#!/bin/sh
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  [ -n "$id" ] && echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"isError\":true,\"content\":[{\"type\":\"text\",\"text\":\"Not connected\"}]}}"
+done
+''');
+      Process.runSync('chmod', ['+x', server.path]);
+      final cli = '${root.path}/fp.dill';
+      Process.runSync(Platform.resolvedExecutable, [
+        'compile',
+        'kernel',
+        'bin/fp.dart',
+        '-o',
+        cli,
+      ]);
+      for (var i = 0; i < 4; i++) {
+        main.writeAsStringSync('// edit $i');
+        final hook = await Process.start(Platform.resolvedExecutable, [
+          cli,
+          'check',
+          '--hook',
+          '-p',
+          root.path,
+          '--server',
+          server.path,
+        ]);
+        hook.stdin.writeln('{"stop_hook_active":false}');
+        await hook.stdin.close();
+        final said = await hook.stderr.transform(utf8.decoder).join();
+        expect(said, isNot(contains('Could not initialize')));
+        expect(await hook.exitCode, 0);
+      }
+
+      // Out of time is neither a pass nor something for the agent to fix.
+      File(
+        '${root.path}/flutterpilot/flows/a.json',
+      ).createSync(recursive: true);
+      final guard = '${root.path}/.dart_tool/flutterpilot';
+      server.writeAsStringSync(
+        server.readAsStringSync().replaceFirst('while read', '''
+case "\$*" in *--flow-guard*)
+  printf '%s\\n' '"UNFINISHED Still running"' 1 >> "$guard/guard.\$(cat "$guard/guard.request")"
+  exit;;
+esac
+while read'''),
+      );
+      Future<ProcessResult> check(List<String> args) => Process.run(
+        Platform.resolvedExecutable,
+        [cli, 'check', ...args, '-p', root.path, '--server', server.path],
+      );
+      for (var i = 0; i < 2; i++) {
+        final hook = await check(['--hook']);
+        expect(hook.exitCode, 0, reason: '${hook.stderr}');
+        expect(hook.stdout, contains('not verified'), reason: 'run $i');
+      }
+      expect((await check([])).exitCode, 1);
+
+      // A deadline on one branch must not swallow the other's failure.
+      final slow = server.readAsStringSync();
+      server.writeAsStringSync(
+        slow.replaceAll('Not connected', 'Syntax errors on disk: broken'),
+      );
+      final failed = await check(['--hook']);
+      expect(failed.exitCode, 2);
+      expect(failed.stderr, contains('broken'));
+      expect(failed.stdout, isNot(contains('No failure')));
+
+      main.writeAsStringSync('// next edit');
+      server.writeAsStringSync(
+        slow
+            .replaceAll('Not connected', 'No answer to tools/call in 45 s.')
+            .replaceFirst("""'"UNFINISHED Still running"' 1""", '0'),
+      );
+      final timeout = await check([]);
+      expect(timeout.exitCode, 1);
+      expect(timeout.stdout, contains('UNFINISHED'));
+      final retry = await check(['--hook']);
+      expect(retry.exitCode, 0);
+      expect(retry.stdout, contains('not verified'));
+    },
+    testOn: '!windows',
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
 
   group('the Stop hook in the settings', () {
     const other = {'type': 'command', 'command': 'say done'};
@@ -121,12 +276,39 @@ void main() {
     expect(HookHost.usedBy(root.path), HookHost.values);
   });
 
+  test('an applied reload still needs evidence of a clean screen', () {
+    for (final status in ['unverified', null]) {
+      final answer = McpAnswer(
+        false,
+        'Applied. Error check unavailable.',
+        const [],
+        status == null ? null : {'status': status},
+      );
+      expect(CheckCommand.verdict(answer).problem, isNotNull);
+    }
+  });
+
+  test('a reload deadline is unfinished, not an absent app', () {
+    for (final message in [
+      'No answer to tools/call in 45 s. Check the app before retrying.',
+      'No answer from the app within 5 s, so it cannot take a hot reload now; nothing was reloaded.',
+    ]) {
+      expect(
+        () => CheckCommand.verdict(McpAnswer(true, message, const [])),
+        throwsA(isA<TimeoutException>()),
+      );
+    }
+  });
+
   test('only a fault in the code is a problem', () {
     McpAnswer failed(String text, [Map<String, dynamic>? structured]) =>
         McpAnswer(true, text, const [], structured);
-    final clean = CheckCommand.verdict(McpAnswer(false, 'Applied', const []));
+    final clean = CheckCommand.verdict(
+      McpAnswer(false, 'Applied', const [], {'status': 'clean'}),
+    );
     expect(clean, (ran: true, problem: null));
     for (final answer in [
+      failed('reloadSources failed. Syntax errors on disk:\nlib/a.dart:1:2'),
       failed('Applied hot reload — ERRORS DETECTED', {'status': 'error'}),
       failed('reloadSources failed: the code does not compile.\nlib/a.dart'),
       failed('reloadSources failed: \nHINT: usually a compile error — run it'),

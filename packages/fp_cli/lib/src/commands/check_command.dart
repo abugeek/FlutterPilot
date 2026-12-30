@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:args/command_runner.dart';
 import 'package:path/path.dart' as p;
@@ -45,6 +46,11 @@ class CheckCommand extends Command<void> {
         'stop',
         negatable: false,
         help: 'Stop this project’s warm flow workers.',
+      )
+      ..addFlag(
+        'all',
+        negatable: false,
+        help: 'Replay every saved flow, including unaffected cases.',
       )
       ..addFlag('hook', negatable: false, hide: true)
       ..addOption('server', hide: true, help: 'The fp_server executable.');
@@ -102,11 +108,20 @@ class CheckCommand extends Command<void> {
       }
       return;
     }
-    if (args['hook'] as bool) return _hook(project);
+    if (args['hook'] as bool) {
+      await _hook(project);
+      await stderr.flush();
+      // A host that left our stdin open still blocks the isolate reading it.
+      exit(exitCode);
+    }
 
     final check = ChangeCheck(project);
     final edit = check.lastEdit();
     final (:ran, :problem) = await _check(project);
+    if (_unfinished) {
+      exitCode = 1;
+      return;
+    }
     if (ran && problem == null) check.done(edit);
     if (!ran) stdout.writeln('Not checked: $problem');
     if (problem != null) exitCode = 1;
@@ -116,30 +131,48 @@ class CheckCommand extends Command<void> {
   Future<void> _hook(String project) async {
     final check = ChangeCheck(project);
     final edit = check.lastEdit();
-    if (!check.isNew(edit)) return;
+    if (!(argResults!['all'] as bool) && !check.isNew(edit)) return;
     final input = await _hookInput();
     // Set while Claude goes on because of this hook.
     final before = input['stop_hook_active'] == true ? check.blocks : 0;
     if (before >= ChangeCheck.maxBlocks) return check.done(edit);
     final (:ran, :problem) = await _check(project);
+    if (_unfinished) {
+      // Tell the person and let the agent finish: it has nothing to fix.
+      // The edit stays unchecked, so the next turn tries again.
+      stdout.writeln(
+        jsonEncode({
+          'systemMessage':
+              'FlutterPilot check ran out of time. No failure was found, but '
+              'the change is not verified. Run fp flows.',
+        }),
+      );
+      return;
+    }
     if (!ran) return check.done(edit);
     check.done(edit, blocks: problem == null ? 0 : before + 1);
     if (problem == null) return;
     stderr.writeln(
       'FlutterPilot check failed. '
-      'Fix this before you finish. If your changes are not the cause, say so '
-      'and finish.',
+      'Check the failed step against the request. Accept only intentional changes. '
+      'Fix regressions and run fp check. If unrelated, explain and finish.',
     );
     exitCode = 2;
   }
 
+  /// Read synchronously: listening to stdin closes descriptor 0 at its end,
+  /// the next process's pipe takes that number, and every server a hook
+  /// started died at once. In an isolate, as a host may leave the pipe open.
   Future<Map> _hookInput() async {
     if (stdin.hasTerminal) return const {};
     try {
-      final text = await stdin
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 2));
+      final text = await Isolate.run(() {
+        final bytes = <int>[];
+        for (var b = stdin.readByteSync(); b >= 0; b = stdin.readByteSync()) {
+          bytes.add(b);
+        }
+        return utf8.decode(bytes);
+      }).timeout(const Duration(seconds: 2));
       return jsonDecode(text) as Map;
     } catch (_) {
       return const {};
@@ -149,34 +182,55 @@ class CheckCommand extends Command<void> {
   static ({bool ran, String? problem}) _notRun(String why) =>
       (ran: false, problem: why);
 
+  /// Out of time with no failure found: neither a pass nor a problem.
+  bool _unfinished = false;
+
   /// `ran` is false when there is no app to ask; `problem` then says why.
   Future<({bool ran, String? problem})> _check(String project) async {
     final hook = argResults!['hook'] as bool;
     final guard = FlowGuard(project);
     final flows = guard.hasFlows;
+    final problems = <String>[];
     try {
       final server = await SmokeCommand.serverCommand(
         project,
         executable: argResults!['server'] as String?,
       );
-      final problems = <String>[];
       void report(String line) {
         if (!hook) {
           stdout.writeln(line);
-        } else if (line.startsWith('FAIL ')) {
+        } else if (line.startsWith('FAIL ') ||
+            line.startsWith('BLOCKED ') ||
+            line.startsWith('Evidence ')) {
           stderr.writeln(line);
         }
         if (line.startsWith('FAIL ')) problems.add(line);
+        if (line.startsWith('UNFINISHED ')) _unfinished = true;
+      }
+
+      // Keep a real failure from either branch when its peer times out.
+      Future<({bool ran, String? problem})> timed(
+        Future<({bool ran, String? problem})> work,
+      ) async {
+        try {
+          return await work;
+        } on TimeoutException catch (e) {
+          report('UNFINISHED ${e.message}');
+          return _notRun('Timed out.');
+        }
       }
 
       final results = await Future.wait([
-        _reload(server),
+        timed(_reload(server)),
         if (flows)
-          guard
-              .run(server, report)
-              .then(
-                (ok) => (ran: true, problem: ok ? null : 'Flow checks failed.'),
-              ),
+          timed(
+            guard
+                .run(server, report, all: argResults!['all'] as bool)
+                .then(
+                  (ok) =>
+                      (ran: true, problem: ok ? null : 'Flow checks failed.'),
+                ),
+          ),
       ]);
       final reload = results.first;
       if (reload.ran) {
@@ -190,7 +244,11 @@ class CheckCommand extends Command<void> {
       } else {
         return reload;
       }
-      if (flows && results.last.problem != null && problems.isEmpty) {
+      if (problems.isNotEmpty) _unfinished = false;
+      if (flows &&
+          results.last.problem != null &&
+          problems.isEmpty &&
+          !_unfinished) {
         report('FAIL Flow checks incomplete.');
       }
       return (
@@ -200,6 +258,8 @@ class CheckCommand extends Command<void> {
     } catch (e) {
       final message = 'Check incomplete: $e';
       stderr.writeln(message);
+      _unfinished = e is TimeoutException && problems.isEmpty;
+      if (_unfinished && !hook) stdout.writeln('UNFINISHED $message');
       return (ran: true, problem: message);
     }
   }
@@ -229,8 +289,18 @@ class CheckCommand extends Command<void> {
   /// wrong, or that no reload happened for a reason outside it.
   static ({bool ran, String? problem}) verdict(McpAnswer reload) {
     final text = reload.text.trim();
-    if (!reload.isError) return (ran: true, problem: null);
+    if (reload.isError &&
+        (text.startsWith('No answer to tools/call in ') ||
+            text.startsWith('No answer from the app within '))) {
+      throw TimeoutException(text);
+    }
+    if (!reload.isError && reload.structured?['status'] == 'clean') {
+      return (ran: true, problem: null);
+    }
+    // A successful RPC alone confirms neither settlement nor the error read.
     final found =
+        !reload.isError ||
+        text.contains('Syntax errors on disk:') ||
         const {'error', 'overflow'}.contains(reload.structured?['status']) ||
         text.contains('the code does not compile') ||
         // It failed, and finding out where took too long.
@@ -244,7 +314,11 @@ class CheckCommand extends Command<void> {
     }
     return (
       ran: true,
-      problem: text.length > 3000 ? '${text.substring(0, 3000)}…' : text,
+      problem: !reload.isError
+          ? 'Reload verification incomplete. $text'
+          : text.length > 3000
+          ? '${text.substring(0, 3000)}…'
+          : text,
     );
   }
 

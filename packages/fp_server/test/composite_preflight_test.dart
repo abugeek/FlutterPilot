@@ -22,6 +22,83 @@ void main() {
   ].join('\n');
 
   group('execute_action_chain', () {
+    test('checks gesture modes and waits before the first tap', () async {
+      final s = server();
+      for (final (tool, params, hint) in [
+        ('gesture_widget', {'gesture': 'swipe', 'direction': 'up'}, 'key'),
+        ('gesture_widget', {'gesture': 'swipe', 'key': 'list'}, 'direction'),
+        (
+          'gesture_widget',
+          {'gesture': 'focus', 'key': 'x', 'target': 'y'},
+          'target',
+        ),
+        ('tap_widget', {'key': 'Pay', 'selector': 'Reset'}, 'key'),
+        ('tap_widget', {'key': 'Pay', 'text': 'Reset'}, 'key'),
+        ('tap_widget', {'key': 'Pay', 'type': 'Anything'}, 'key'),
+        ('tap_widget', {'key': 'Pay', 'ref': 'a:2'}, 'key'),
+        ('tap_widget', {'key': 'Pay', 'x': 12, 'y': 8}, 'key'),
+        ('tap_widget', {'Key': 'Pay', 'KEY': 'Reset'}, 'KEY'),
+        ('enter_text', {'target': 'a', 'identifier': 'b', 'text': 'x'}, 'key'),
+        ('enter_text', {'text': 'x', 'clear_first': 'FALSE'}, 'replaces'),
+        ('assert_widget', {'exact': true}, 'check'),
+        ('wait_for', {'key': 'Save', 'route': '/home'}, 'separate wait_for'),
+        ('wait_for', {'failureKey': 'Error'}, 'anyOf'),
+        ('wait_for', {'key': ''}, 'nonempty'),
+        ('wait_for', {'expect': 'saved', 'key': 'Save'}, 'state'),
+        ('wait_for', {'animations': true, 'frames': 2}, 'separate wait_for'),
+        ('wait_for', {'gone': true, 'route': '/'}, 'gone'),
+        (
+          'tap_widget',
+          {
+            'key': 'Save',
+            'waitFor': 'Done',
+            'anyOf': ['OK'],
+          },
+          'anyOf',
+        ),
+        ('scroll_into_view', {'fraction': 1, 'tap': true}, 'fraction'),
+        ('capture_screenshot', <String, dynamic>{}, 'screenshot: true'),
+      ]) {
+        final result = await s.callToolForTest('execute_action_chain', {
+          'steps': [
+            {
+              'tool': 'tap_widget',
+              'arguments': {'key': 'Delete'},
+            },
+            {'tool': tool, 'arguments': params},
+          ],
+        });
+        expect(result.isError, isTrue);
+        expect(
+          result.structuredContent?['completedSteps'],
+          0,
+          reason: textOf(result),
+        );
+        expect(result.structuredContent?['status'], 'refused');
+        expect(textOf(result), contains(hint));
+      }
+    });
+
+    test('a refused wait has no observation or screenshot', () async {
+      final result = await server().callToolForTest('wait_for', {
+        'failureKey': 'Error',
+        'screenshot': true,
+      });
+      expect(result.structuredContent?['status'], 'refused');
+      expect(result.structuredContent?['timedOut'], false);
+      expect(textOf(result), isNot(contains('Screenshot')));
+    });
+
+    test('misplaced step arguments get a working example', () async {
+      final result = await server().callToolForTest('execute_action_chain', {
+        'steps': [
+          {'tool': 'tap_widget', 'key': 'Save'},
+        ],
+      });
+      expect(result.structuredContent?['status'], 'refused');
+      expect(textOf(result), contains('"arguments":{"key":"Save"}'));
+    });
+
     test('an invalid last step is refused before any step runs', () async {
       final result = await server().callToolForTest('execute_action_chain', {
         'steps': [

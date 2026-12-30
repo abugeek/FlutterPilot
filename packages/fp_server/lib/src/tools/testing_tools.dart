@@ -23,37 +23,36 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           'FlutterPilot.registerCustomTool(). Without name, lists them.',
       inputSchema: ToolInputSchema(
         properties: {
-          'name': JsonSchema.string(
-            description: 'The custom tool name. Omit to list the tools.',
-          ),
-          'params': JsonSchema.object(
-            description: 'The custom tool\'s parameters.',
-          ),
+          'name': JsonSchema.string(),
+          'params': JsonSchema.object(),
         },
       ),
       callback: (p, e) async {
-        if (p['name'] == null) {
-          final res = await _callExtensionRaw(
-            'ext.flutterpilot.listCustomTools',
-            {},
-          );
-          if (res.isError) return res.toCallToolResult();
-          final tools = res.data?['tools'] as List? ?? const [];
-          return CallToolResult(
-            content: [
-              TextContent(
-                text: tools.isEmpty
-                    ? 'The app registers no custom tools.'
-                    : 'Custom tools: ${tools.join(', ')}',
-              ),
-            ],
-          );
+        // Only a missing registration can be resolved by listing names.
+        // Never invoke a custom handler a second time on error.
+        final result = p['name'] == null
+            ? null
+            : await _callExtensionRaw('ext.flutterpilot.callCustomTool', p);
+        if (result != null && result.errorMessage != 'Tool not found') {
+          return result.toCallToolResult();
         }
-        final res = await _callExtensionRaw(
-          'ext.flutterpilot.callCustomTool',
-          p,
+        final list = await _callExtensionRaw(
+          'ext.flutterpilot.listCustomTools',
+          {},
         );
-        return res.toCallToolResult();
+        if (list.isError) return (result ?? list).toCallToolResult();
+        final tools = list.data?['tools'] as List? ?? const [];
+        final names = tools.isEmpty
+            ? 'The app registers no custom tools.'
+            : 'Custom tools: ${tools.join(', ')}';
+        return CallToolResult(
+          isError: result != null,
+          content: [
+            TextContent(
+              text: result == null ? names : 'Tool not found. $names',
+            ),
+          ],
+        );
       },
     );
 
@@ -221,8 +220,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
     _tool(
       'assert_widget',
       description:
-          'Checks screen in milliseconds; error is a failed assertion. '
-          'Single check (text, key, enabled, or type+count) or batch via asserts:[...].',
+          'Instant screen check. Mismatch returns an error. Use text, key, key+enabled, type+count or asserts.',
       inputSchema: ToolInputSchema(
         properties: {
           'text': JsonSchema.string(
@@ -243,8 +241,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           'count': JsonSchema.integer(description: 'Expected count of type.'),
           'asserts': JsonSchema.array(
             items: JsonSchema.object(),
-            description:
-                'Batch of checks: [{text, exact, key, enabled, type, count}].',
+            description: 'Batch of single checks, used alone.',
           ),
         },
       ),
@@ -254,6 +251,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
             'or type with count.';
 
         String? failureKind;
+        var diagnosis = '';
         Future<_ExtensionResult> checkCall(
           String extension,
           Map<String, dynamic> args,
@@ -269,6 +267,9 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           final details = assertionErrorDetails(result.errorMessage);
           if (details == null) return result;
           failureKind = details.kind;
+          if (_flow == null && diagnosis.isEmpty) {
+            diagnosis = await _why(args: args, kind: failureKind);
+          }
           final note = switch (details.kind) {
             'loading' =>
               ' A progress indicator is visible. Wait for the expected result before editing.',
@@ -287,7 +288,7 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           ({_ExtensionResult res, String check, String? expected, int? found})
         >
         evalCheck(Map<String, dynamic> checkParams) async {
-          final target = checkParams['target'] ?? checkParams['key'];
+          final target = widgetTarget(checkParams);
           final mode = checkParams['visibility']?.toString();
           if (checkParams['text'] != null && target != null) {
             final res =
@@ -398,7 +399,9 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           return withVerdict(
             CallToolResult(
               isError: !allPassed,
-              content: [TextContent(text: outBuffer.toString().trim())],
+              content: [
+                TextContent(text: '${outBuffer.toString().trim()}$diagnosis'),
+              ],
             ),
             assertWidgetVerdict(
               check: 'batch',
@@ -425,7 +428,12 @@ mixin _TestingToolsMixin on _FlutterPilotServerBase {
           );
         }
         return withVerdict(
-          eval.res.toCallToolResult(),
+          diagnosis.isEmpty
+              ? eval.res.toCallToolResult()
+              : _ExtensionResult.error(
+                  '${eval.res.errorMessage}$diagnosis',
+                  eval.res.errorCategory,
+                ).toCallToolResult(),
           assertWidgetVerdict(
             check: eval.check,
             expected: eval.expected,

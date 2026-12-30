@@ -2,6 +2,25 @@ import 'package:fp_server/src/batch_nudge.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('suggests one bundled screenshot only for repeated plain pairs', () {
+    final nudge = BatchNudge();
+    String? pair({
+      Map action = const {},
+      Map shot = const {},
+      bool failed = false,
+    }) {
+      nudge.after('execute_action_chain', args: action, isError: failed);
+      return nudge.after('capture_screenshot', args: shot, isError: false);
+    }
+
+    expect(pair(), isNull);
+    expect(pair(action: {'screenshot': true}), isNull);
+    expect(pair(shot: {'key': 'crop'}), isNull);
+    expect(pair(failed: true), isNull);
+    expect(pair(), contains('execute_action_chain(..., screenshot: true)'));
+    expect(pair(), isNull);
+  });
+
   test('the third single step in a row gets the tip, once', () {
     final nudge = BatchNudge();
     expect(nudge.after('tap_widget', isError: false), isNull);

@@ -21,7 +21,9 @@ class VmDiscoveryService {
 
   /// What makes an app findable, for "no app" messages.
   static const howToStart =
-      'Call launch_app to build and start it, or start it yourself with '
+      'Call launch_app(device: "headless") to start it here with no window or '
+      'native build (seconds once built), or launch_app for a real device. '
+      'Or start it yourself with '
       '"flutter run" (or "flutterpilot dev", your IDE) in its project '
       'folder or under the workspace; FlutterPilot then finds it. Otherwise call '
       'connect_app(uri: ...) with the VM service URI "flutter run" prints.';

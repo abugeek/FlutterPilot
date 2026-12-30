@@ -1,0 +1,144 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../lib/main.dart' as app;
+
+const task = String.fromEnvironment('CASE');
+
+void main() {
+  testWidgets('VERDICT', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1080, 900);
+    SharedPreferences.setMockInitialValues({});
+    await app.main();
+    Future<void> settle() async {
+      await t.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 8),
+      );
+      expect(t.takeException(), isNull);
+    }
+
+    Future<void> tap(String label) async {
+      final text = find.text(label).hitTestable();
+      await t.tap(text.evaluate().isEmpty ? find.byTooltip(label) : text.last);
+      await settle();
+    }
+
+    Future<void> type(String q) async {
+      await t.enterText(find.byType(EditableText), q);
+      await settle();
+    }
+
+    Future<void> submit(String q) async {
+      await type(q);
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await settle();
+    }
+
+    void see(String text) =>
+        expect(find.text(text).hitTestable(), findsOneWidget);
+    await settle();
+    switch (task) {
+      case 'guard':
+        see('First story');
+        await tap('Later story');
+        see('Story');
+        expect(find.textContaining('10 points by Rio'), findsOneWidget);
+        await t.pageBack();
+        await settle();
+        await tap('Settings');
+        await tap('Dark');
+        expect(
+          Theme.of(t.element(find.text('Theme'))).brightness,
+          Brightness.dark,
+        );
+        await tap('Stories');
+        await tap('New');
+        see('Later story');
+        expect(find.text('First story'), findsNothing);
+      case 'phone':
+        await tap('Best');
+        t.view.physicalSize = const Size(320, 1100);
+        t.platformDispatcher.textScaleFactorTestValue = 2;
+        await settle();
+        see('Deep sea');
+        for (final token in ['15', 'oceanwatch', '2h', '4', 'example.org']) {
+          final part = find
+              .byWidgetPredicate(
+                (w) => w is RichText && w.text.toPlainText().contains(token),
+              )
+              .first;
+          await t.ensureVisible(part);
+          await settle();
+          expect(part.hitTestable(), findsOneWidget, reason: token);
+          final paragraph = t.renderObject<RenderParagraph>(part);
+          expect(paragraph.didExceedMaxLines, isFalse);
+          expect(
+            paragraph.textScaler.scale(14) *
+                (paragraph.localToGlobal(const Offset(1, 0)) -
+                        paragraph.localToGlobal(Offset.zero))
+                    .distance,
+            greaterThanOrEqualTo(27),
+          );
+          final box = t.getRect(part);
+          expect(box.left, greaterThanOrEqualTo(0));
+          expect(box.right, lessThanOrEqualTo(320));
+        }
+        await t.ensureVisible(find.byTooltip('Bookmark'));
+        await settle();
+        await t.tap(find.byTooltip('Bookmark').hitTestable());
+        await settle();
+        expect(find.byTooltip('Remove bookmark'), findsOneWidget);
+      case 'retry':
+        await submit('reef');
+        expect(find.text('Deep sea'), findsNothing);
+        await tap('Retry');
+        see('Deep sea');
+        see('Search: reef');
+        await t.pageBack();
+        await settle();
+        await submit('missing');
+        see('No results');
+      case 'rank':
+      case 'author':
+        await type('LaTer');
+        see('Later story');
+        expect(find.text('First story'), findsNothing);
+        see('2');
+        if (task == 'author') {
+          for (final q in ['rI', 'SH']) {
+            await type(q);
+            see(q == 'SH' ? 'First story' : 'Later story');
+            expect(
+              find.text(q == 'SH' ? 'Later story' : 'First story'),
+              findsNothing,
+            );
+          }
+          await submit('missing');
+          see('No results');
+        } else {
+          await type('');
+          see('1');
+          see('2');
+        }
+      case 'bookmark':
+        await t.tap(find.byTooltip('Bookmark').last);
+        await settle();
+        await tap('Saved');
+        see('Later story');
+        expect(find.text('First story'), findsNothing);
+        await t.tap(find.byTooltip('Remove bookmark'));
+        await settle();
+        see('No saved stories yet');
+        await tap('Stories');
+        expect(find.byTooltip('Bookmark'), findsNWidgets(2));
+        expect(find.byTooltip('Remove bookmark'), findsNothing);
+      default:
+        fail(task);
+    }
+  });
+}

@@ -250,6 +250,9 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
             ? 'hot restart'
             : 'hot reload';
         if (split.since.isNotEmpty) {
+          final errors = errorsVerdict(since: split.since, before: const []);
+          final why = await _why(error: (errors['errors'] as List).first);
+          if (!sameConnection()) return changed(uncertain);
           final errText = split.since
               .map(
                 (err) =>
@@ -271,7 +274,7 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
               TextContent(
                 text:
                     'Applied $modeLabel on route "$route" — '
-                    '${isOverflow ? 'LAYOUT OVERFLOW DETECTED' : 'ERRORS DETECTED'}:\n\n$errText',
+                    '${isOverflow ? 'LAYOUT OVERFLOW DETECTED' : 'ERRORS DETECTED'}:$why\n\n$errText',
               ),
             ],
             structuredContent: {
@@ -480,9 +483,15 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
     VmService vm, {
     required bool sdk,
     String? previousIsolate,
+    _GuardShell? guard,
   }) async {
     final deadline = DateTime.now().add(_restartWait);
     while (DateTime.now().isBefore(deadline)) {
+      // A replay already failed if the SDK reported an exception in main.
+      // Return to get_errors even when runApp was never reached.
+      if (guard?.startupError == true) {
+        throw StateError('App threw during startup.');
+      }
       try {
         for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
           if (ref.id == previousIsolate) continue;

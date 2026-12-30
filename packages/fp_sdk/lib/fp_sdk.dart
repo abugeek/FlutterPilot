@@ -219,6 +219,7 @@ Future<void> _ensureFreshFrame() async {
     }
   });
   // While pumping fast, the screen is at most one frame old: no need to wait.
+  WaitActivity.ignore(_forcedFrames!);
   if (binding.framesEnabled || (alreadyPumping && !wasSlow)) return;
   binding.scheduleForcedFrame();
   await binding.endOfFrame.timeout(
@@ -274,7 +275,7 @@ class FlutterPilot {
   /// The contract with the FlutterPilot server, as a number both carry (see
   /// the server's sdk_protocol.dart): raised together whenever the server
   /// starts relying on something new here.
-  static const protocol = 5;
+  static const protocol = 6;
 
   /// Set by the app to describe work in progress that should survive (or not)
   /// navigation: `() => 'cart: 3 items, customer Acme'`, null when there is
@@ -592,6 +593,15 @@ class FlutterPilot {
     } catch (_) {
       return true;
     }
+  }
+
+  static bool _waitBusy() {
+    final scheduler = SchedulerBinding.instance;
+    return WaitActivity.busy ||
+        scheduler.hasScheduledFrame ||
+        scheduler.transientCallbackCount > 0 ||
+        scheduler.schedulerPhase != SchedulerPhase.idle ||
+        _progressShowing();
   }
 
   /// Whether a progress indicator is on screen: the action started work
@@ -1333,7 +1343,9 @@ class FlutterPilot {
     }
   }
 
-  static Future<({Uint8List bytes, List<Map<String, dynamic>> marks})?>
+  static Future<
+    ({Uint8List bytes, List<Map<String, dynamic>> marks, double pixelRatio})?
+  >
   _captureScreenshotData({
     double scale = 1.0,
     bool labeled = false,
@@ -1364,7 +1376,11 @@ class FlutterPilot {
       trace?.stage('encode');
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       if (byteData == null) throw StateError('PNG encoding failed.');
-      return (bytes: Uint8List.sublistView(byteData), marks: marks);
+      return (
+        bytes: Uint8List.sublistView(byteData),
+        marks: marks,
+        pixelRatio: targetPixelRatio,
+      );
     } finally {
       image.dispose();
     }

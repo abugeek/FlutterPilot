@@ -1,0 +1,53 @@
+import 'package:clock/clock.dart';
+import 'package:dio/dio.dart';
+
+import 'api/hn_api.dart';
+import 'models/item.dart';
+
+final stories = [
+  for (final (id, title, by) in [
+    (1, 'First story', 'Ash'),
+    (2, 'Later story', 'Rio'),
+    (3, 'Deep sea', 'oceanwatch'),
+  ])
+    Item(
+      id: id,
+      title: title,
+      by: by,
+      type: 'story',
+      score: id * 5,
+      descendants: id + 1,
+      time: clock.now().subtract(const Duration(hours: 2, minutes: 15)),
+      url: id == 3 ? 'https://example.org/sea' : null,
+    ),
+];
+
+class SampleFeed extends HnApi {
+  SampleFeed(Dio dio) : super(dio);
+
+  @override
+  Future<List<int>> storyIds(Feed feed) async => switch (feed) {
+    Feed.top => [1, 2],
+    Feed.best => [3],
+    _ => [2],
+  };
+
+  @override
+  Future<Item> item(int id) async => stories[id - 1];
+}
+
+class SampleSearch extends HnSearchApi {
+  SampleSearch() : super(Dio());
+  int attempts = 0;
+
+  @override
+  Future<List<Item>> search(String query) async {
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (query == 'reef' && attempts++ < 3) throw Exception('Offline');
+    return query == 'reef'
+        ? [stories.last]
+        : query == 'missing'
+        ? []
+        : [stories.first];
+  }
+}

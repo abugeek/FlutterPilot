@@ -11,6 +11,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:vm_service/vm_service.dart';
 
+import 'guard_inputs.dart';
 import 'start_command.dart';
 
 const headless = 'headless';
@@ -67,7 +68,12 @@ String headlessData(Directory root, String device) =>
 /// do not share a database and none touches the developer's.
 Map<String, String> headlessEnvironment(Directory root, String device) {
   final data = headlessData(root, device);
-  for (final dir in ['Documents', 'Library/Application Support', 'tmp']) {
+  for (final dir in [
+    'Documents',
+    'Library/Application Support',
+    'Library/Caches', // path_provider's getTemporaryDirectory on macOS
+    'tmp',
+  ]) {
     Directory(p.join(data, dir)).createSync(recursive: true);
   }
   return {
@@ -271,6 +277,7 @@ class HeadlessBuild {
     IOSink log, {
     required Directory snapshot,
     bool flow = true,
+    FlowCache? cache,
   }) async {
     _watchSignals();
     // One build at a time: every run writes the same bundle. The kernel is
@@ -287,7 +294,7 @@ class HeadlessBuild {
           throw const FormatException('Update fp_sdk before running flows.');
         }
       }
-      final build = await startChild([
+      final command = [
         tool,
         'assemble',
         '--output=$bundle',
@@ -298,13 +305,19 @@ class HeadlessBuild {
         if (defines.isNotEmpty)
           '-dDartDefines=${defines.map((d) => base64Encode(utf8.encode(d))).join(',')}',
         'copy_flutter_bundle',
-      ]);
-      await Future.wait([
-        build.stdout.forEach(log.add),
-        build.stderr.forEach(log.add),
-      ]);
-      final code = await build.exitCode;
-      if (code != 0) return code;
+      ];
+      if (cache?.reuse(bundle, command, flutter) != true) {
+        final manifest = File('$bundle.json');
+        if (manifest.existsSync()) manifest.deleteSync();
+        final build = await startChild(command);
+        await Future.wait([
+          build.stdout.forEach(log.add),
+          build.stderr.forEach(log.add),
+        ]);
+        final code = await build.exitCode;
+        if (code != 0) return code;
+        cache?.save(bundle, command, flutter);
+      }
       // Another command can rebuild while this app is still reading assets.
       for (final file in Directory(
         bundle,
@@ -349,7 +362,9 @@ class HeadlessShell {
         build.shell.path,
         '--run-forever',
         '--non-interactive',
-        '--enable-dart-profiling',
+        // Disposable replays need source reports, not CPU samples.
+        if (!environment.containsKey('FLUTTERPILOT_FLOW'))
+          '--enable-dart-profiling',
         '--packages=${build.packageConfig.path}',
         '--flutter-assets-dir=$assets',
         kernel,
@@ -588,12 +603,45 @@ String headlessAppName(Directory root) =>
 Map<String, Uri> _packages(Directory root) {
   final file = headlessPackageConfig(root);
   final json = jsonDecode(file.readAsStringSync()) as Map;
+  final reachable = _workspacePackages(root, file);
   return {
     for (final package in (json['packages'] as List).cast<Map>())
-      package['name'] as String: file.uri
-          .resolve(_folder('${package['rootUri']}'))
-          .resolve(_folder('${package['packageUri'] ?? 'lib/'}')),
+      if (reachable == null || reachable.contains(package['name']))
+        package['name'] as String: file.uri
+            .resolve(_folder('${package['rootUri']}'))
+            .resolve(_folder('${package['packageUri'] ?? 'lib/'}')),
   };
+}
+
+/// A workspace config also contains unrelated apps. Their plugins must not
+/// trigger imports or setup advice here. Include only this app's dev deps
+/// (e.g. sqflite_common_ffi) and ordinary transitive dependencies.
+Set<String>? _workspacePackages(Directory root, File config) {
+  final file = File.fromUri(config.uri.resolve('package_graph.json'));
+  if (!file.existsSync()) return null;
+  final graph = jsonDecode(file.readAsStringSync()) as Map;
+  if (graph['roots'] case [_, _, ...]) {
+    final app = headlessAppName(root);
+    final packages = {
+      for (final package in graph['packages'] as List)
+        package['name'] as String: package as Map,
+    };
+    final seen = <String>{};
+    final pending = [app];
+    while (pending.isNotEmpty) {
+      final name = pending.removeLast();
+      if (!seen.add(name)) continue;
+      final package = packages[name];
+      pending.addAll((package?['dependencies'] as List? ?? []).cast<String>());
+      if (name == app) {
+        pending.addAll(
+          (package?['devDependencies'] as List? ?? []).cast<String>(),
+        );
+      }
+    }
+    return seen;
+  }
+  return null;
 }
 
 /// The folder of the Flutter SDK the app was resolved with.

@@ -161,11 +161,11 @@ void main() {
 
       const valid = {'text': 'Home'};
       await refused({'assert': valid}, 'criterion');
-      await refused({'criterion': 1, 'assert': {}}, 'assert needs');
+      await refused({'criterion': 1, 'assert': {}}, 'what to check');
       await refused({
         'criterion': 1,
         'assert': {'key': 'X', 'type': 'Y'},
-      }, 'assert needs');
+      }, 'type and count together');
       await refused({
         'criteria': ['a'],
         'asserts': [],

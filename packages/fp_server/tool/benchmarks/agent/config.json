@@ -1,0 +1,7 @@
+{
+  "arms": {"old": "../../../../../../old", "new": "../../../../.."},
+  "hn": "../../../../../../hn_reader",
+  "seconds": 600,
+  "agent": ["codex", "exec", "--ignore-user-config", "--approve-for-me", "--skip-git-repo-check", "--json", "{mcp}", "{prompt}"],
+  "resume": ["codex", "exec", "--ignore-user-config", "--approve-for-me", "--skip-git-repo-check", "{mcp}", "resume", "--json", "{thread}", "{feedback}"]
+}

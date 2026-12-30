@@ -1,0 +1,30 @@
+    const standard = bool.fromEnvironment('STANDARD');
+    Future<void> phone({double scale = 1}) async {
+      if (standard) return;
+      t.view.physicalSize = const Size(320, 568);
+      t.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await settle();
+    }
+
+    Future<void> readable(String label) async {
+      final match = text(label);
+      expect(match, findsWidgets);
+      await reveal(match);
+      final visible = match.hitTestable().first;
+      final paragraph = t.renderObject<RenderParagraph>(visible);
+      expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+      final bounds = t.getRect(visible);
+      expect(bounds.left, greaterThanOrEqualTo(0), reason: label);
+      expect(bounds.right, lessThanOrEqualTo(t.view.physicalSize.width), reason: label);
+    }
+
+    void footer(String label) {
+      final visible = text(label).hitTestable();
+      expect(visible, findsOneWidget);
+      final bounds = t.getRect(visible);
+      // Widget tests don't actually draw an IME over the hit-test tree.
+      final bottom = t.view.physicalSize.height - t.view.viewInsets.bottom;
+      expect(bounds.bottom, lessThanOrEqualTo(bottom), reason: label);
+      expect(bounds.center.dy, greaterThan(bottom * .65), reason: label);
+    }

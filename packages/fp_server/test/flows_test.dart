@@ -6,6 +6,31 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'default discovery reports a linked flow even beside a regular case',
+    () async {
+      final root = Directory.systemTemp.createTempSync();
+      addTearDown(() => root.deleteSync(recursive: true));
+      final flows = Directory('${root.path}/flutterpilot/flows')
+        ..createSync(recursive: true);
+      File('${flows.path}/valid.json').writeAsStringSync(
+        '[{"tool":"assert_widget","arguments":{"text":"Ready"}}]',
+      );
+      Link('${flows.path}/linked.json').createSync('${root.path}/missing.json');
+      await expectLater(
+        runHeadlessFlows(root, 1, []),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'problem',
+            contains('linked.json'),
+          ),
+        ),
+      );
+    },
+    skip: Platform.isWindows,
+  );
+
+  test(
     'flow requires a check and only accepts startup state it can restore',
     () {
       final root = Directory.systemTemp.createTempSync();
@@ -57,6 +82,15 @@ void main() {
         'clock': '2026-01-01T12:00:00Z',
       };
       expect(() => read(plan), throwsFormatException);
+      for (final bad in [
+        '{"mocks":[{"urlPattern":"/orders","status":503}]}',
+        '{"mocks":[{"urlPattern":"/orders","statusCode":200.5}]}',
+        '{"mocks":[{"urlPattern":"/orders","error":"timout"}]}',
+        '{"channelMocks":[{"channel":"device","response":"no"}]}',
+      ]) {
+        scenario.writeAsStringSync(bad);
+        expect(() => read(plan), throwsFormatException, reason: bad);
+      }
       scenario.writeAsStringSync(
         '{"mocks":[{"urlPattern":"/orders","body":"[]"}]}',
       );
