@@ -1,6 +1,6 @@
 name: fp_connectivity
 description: "FlutterPilot plugin for connectivity_plus to inspect network connectivity status and history in running Flutter apps."
-version: 0.2.1
+version: 0.2.2
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues
@@ -18,7 +18,7 @@ dependencies:
   flutter:
     sdk: flutter
   connectivity_plus: ">=6.0.0 <8.0.0"
-  fp_sdk: ^0.2.1
+  fp_sdk: ^0.2.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

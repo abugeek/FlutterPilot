@@ -1,4 +1,4 @@
-## Unreleased
+## 0.2.2
 
 - The first text entry on a freshly started iOS simulator is waited for. iOS
   blocks the app for some seconds while it loads the keyboard, and the call

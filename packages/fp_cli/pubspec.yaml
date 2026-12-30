@@ -1,6 +1,6 @@
 name: flutterpilot_cli
 description: "FlutterPilot CLI for Flutter apps: initialize the SDK and plugins, configure MCP clients, and run setup and runtime diagnostics."
-version: 0.2.1
+version: 0.2.2
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues

@@ -1,3 +1,7 @@
+## 0.2.2
+
+- Version bump only: released together with fp_server 0.2.2.
+
 ## 0.2.1
 
 - Released with fp_sdk 0.2.1, no other changes.
