@@ -1,5 +1,7 @@
 part of '../../fp_sdk.dart';
 
+typedef _Screen = ({String? route, Map<String, dynamic> tree});
+
 /// Widget interaction and inspection service extensions.
 ///
 /// Registers the following `ext.flutterpilot.*` service extensions:
@@ -311,11 +313,14 @@ extension _WidgetExtensions on FlutterPilot {
   ///
   /// With [appearWithin], a target that is not there yet is waited for: the
   /// step before it in a chain may have opened a page that is still loading.
+  ///
+  /// [beforeTap] runs once the target is in view, right before the pointer.
   static Future<({String status, String? error})> _tapTarget(
     String target, {
     Map<String, String>? guard,
     _ActionTrace? trace,
     Duration appearWithin = Duration.zero,
+    VoidCallback? beforeTap,
   }) async {
     trace?.stage('lookup');
     Element? lookup() => PilotWidgetInspector.findElement(target, forTap: true);
@@ -467,6 +472,10 @@ extension _WidgetExtensions on FlutterPilot {
     }
     if (scrolled) TestRecorder.addScroll(element!);
     TestRecorder.add('tap', element: element, data: {'target': target});
+    if (beforeTap != null) {
+      trace?.stage('diff');
+      beforeTap();
+    }
     trace?.stage('dispatch');
     await InteractionManager.tapAt(
       ro.localToGlobal(ro.size.center(Offset.zero)),
@@ -1009,6 +1018,11 @@ extension _WidgetExtensions on FlutterPilot {
     }
   }
 
+  static _Screen _screenNow() => (
+    route: NavigationTracker.currentRoute,
+    tree: PilotWidgetInspector.captureWidgetTree(),
+  );
+
   /// How long an action that changed nothing is watched for a late effect.
   static const _quietWatch = Duration(milliseconds: 300);
 
@@ -1021,9 +1035,13 @@ extension _WidgetExtensions on FlutterPilot {
   /// longer: navigation after a short request or a debounced setState lands
   /// after the screen first settles, and would otherwise read as a tap that
   /// did nothing. `quietMs` says how long it was watched.
+  ///
+  /// [lastTap] is the screen right before the last tap of an action with
+  /// several parts: typing or scrolling before it is not that tap's effect.
   static Future<Map<String, dynamic>> _afterAction({
     required String? routeBefore,
     required Map<String, dynamic> treeBefore,
+    _Screen? lastTap,
     bool watchQuiet = true,
     _ActionTrace? trace,
     Duration? settleTimeout,
@@ -1036,13 +1054,12 @@ extension _WidgetExtensions on FlutterPilot {
       quickSettle: quickSettle,
     );
     trace?.stage('diff');
-    var diff = PilotWidgetInspector.diffWidgetTrees(
-      treeBefore,
-      PilotWidgetInspector.captureWidgetTree(),
-    );
+    final from = lastTap ?? (route: routeBefore, tree: treeBefore);
+    var tree = PilotWidgetInspector.captureWidgetTree();
     bool quiet() =>
-        diff['hasChanges'] != true &&
-        NavigationTracker.currentRoute == routeBefore;
+        NavigationTracker.currentRoute == from.route &&
+        PilotWidgetInspector.diffWidgetTrees(from.tree, tree)['hasChanges'] !=
+            true;
     int? quietMs;
     final isTest = FlutterPilot._isTestBinding;
     final effectiveQuietWatch = quickSettle
@@ -1061,17 +1078,14 @@ extension _WidgetExtensions on FlutterPilot {
       armFrameHook();
       while (watch.elapsed < effectiveQuietWatch && quiet()) {
         await Future<void>.delayed(const Duration(milliseconds: 50));
-        final routeChanged = NavigationTracker.currentRoute != routeBefore;
+        final routeChanged = NavigationTracker.currentRoute != from.route;
         if (!frameDirty && !routeChanged) {
           continue;
         }
         frameDirty = false;
         armFrameHook();
         trace?.stage('diff');
-        diff = PilotWidgetInspector.diffWidgetTrees(
-          treeBefore,
-          PilotWidgetInspector.captureWidgetTree(),
-        );
+        tree = PilotWidgetInspector.captureWidgetTree();
         trace?.stage('quiet');
       }
       if (quiet()) {
@@ -1093,13 +1107,12 @@ extension _WidgetExtensions on FlutterPilot {
           post['lastError'] ??= previous['lastError'];
         }
         trace?.stage('diff');
-        diff = PilotWidgetInspector.diffWidgetTrees(
-          treeBefore,
-          PilotWidgetInspector.captureWidgetTree(),
-        );
+        tree = PilotWidgetInspector.captureWidgetTree();
       }
     }
     final routeAfter = NavigationTracker.currentRoute;
+    final diff = PilotWidgetInspector.diffWidgetTrees(treeBefore, tree);
+    if (routeBefore != routeAfter || diff['hasChanges'] == true) quietMs = null;
     return {
       if (trace != null) 'timingsUs': trace.finish(),
       'postActionState': post,
@@ -1355,13 +1368,12 @@ extension _WidgetExtensions on FlutterPilot {
         );
       }
 
-      final routeBefore = NavigationTracker.currentRoute;
-      trace?.stage('diff');
-      final treeBefore = PilotWidgetInspector.captureWidgetTree();
+      late _Screen before;
       final tapped = await _tapTarget(
         target,
         trace: trace,
         guard: guarded ? parameters : null,
+        beforeTap: () => before = _screenNow(),
       );
       if (tapped.status != 'ok') {
         return ServiceExtensionResponse.error(
@@ -1371,8 +1383,8 @@ extension _WidgetExtensions on FlutterPilot {
       }
       final after = await _afterAction(
         trace: trace,
-        routeBefore: routeBefore,
-        treeBefore: treeBefore,
+        routeBefore: before.route,
+        treeBefore: before.tree,
         settleTimeout: settleTimeout,
         quickSettle: quickSettle,
       );
@@ -2648,8 +2660,12 @@ extension _WidgetExtensions on FlutterPilot {
         }
 
         bool submitted = false;
+        _Screen? lastTap;
         if (failure == null && submitWith != null && submitWith.isNotEmpty) {
-          final tap = await _tapTarget(submitWith);
+          final tap = await _tapTarget(
+            submitWith,
+            beforeTap: () => lastTap = _screenNow(),
+          );
           submitted = tap.status == 'ok';
           failure = tap.error;
         }
@@ -2657,6 +2673,7 @@ extension _WidgetExtensions on FlutterPilot {
         final after = await _afterAction(
           routeBefore: routeBefore,
           treeBefore: treeBefore,
+          lastTap: lastTap,
           watchQuiet: submitted,
         );
         final validationErrors = FormInspector.problemsOnScreen();
@@ -2791,6 +2808,7 @@ extension _WidgetExtensions on FlutterPilot {
         var approvedEdits = 0, edits = 0;
         final steps = <Map<String, dynamic>>[];
         String? failure, failureKind;
+        _Screen? lastTap;
         for (var i = 0; i < decoded.length; i++) {
           final item = decoded[i];
           final action = item is Map ? item['action']?.toString() : null;
@@ -2824,6 +2842,9 @@ extension _WidgetExtensions on FlutterPilot {
                 target,
                 trace: trace,
                 appearWithin: i == 0 ? Duration.zero : _chainStepAppearWithin,
+                beforeTap: i < decoded.length - 1
+                    ? null
+                    : () => lastTap = _screenNow(),
               );
             case 'enter_text' || 'enterText' || 'type':
               edits++;
@@ -3070,6 +3091,7 @@ extension _WidgetExtensions on FlutterPilot {
         final after = await _afterAction(
           routeBefore: routeBefore,
           treeBefore: treeBefore,
+          lastTap: lastTap,
           watchQuiet: !verifiedEdit && !readOnly,
           trace: trace,
         );

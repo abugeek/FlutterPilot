@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Released with fp_sdk 0.2.1, no other changes.
+
 ## 0.2.0
 
 - `execute_action_chain(saveFlow: ..., includePrevious: true)` keeps what was

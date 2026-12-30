@@ -1,6 +1,6 @@
 name: fp_firebase
 description: "FlutterPilot plugin for Firebase Auth and Cloud Firestore to inspect the signed-in user and read app-accessible documents."
-version: 0.2.0
+version: 0.2.1
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues
@@ -20,7 +20,7 @@ dependencies:
   firebase_core: ">=3.0.0 <6.0.0"
   firebase_auth: ">=5.0.0 <8.0.0"
   cloud_firestore: ">=5.0.0 <8.0.0"
-  fp_sdk: ^0.2.0
+  fp_sdk: ^0.2.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
