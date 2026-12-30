@@ -22,6 +22,7 @@ python3 prove.py
 python3 self_test.py --flutter
 python3 prove.py --suite hard
 python3 self_test.py --screen
+python3 prove.py --suite unseen
 python3 run.py --config /path/to/config.json --suite screen --arms none --repeat 1 --jobs 1
 python3 self_test.py --flows
 python3 run.py --config /path/to/config.json --suite hard --arms none,new,flows --repeat 3 --jobs 1
@@ -31,12 +32,12 @@ python3 run.py --config /path/to/config.json --arms old,new --tasks all --repeat
 Add `none` to the arm list for a baseline without SDK, plugins, guide,
 FlutterPilot MCP or Stop check. All arms have the code-only Dart MCP.
 Use comma-separated task IDs from `tasks.json` (default `--suite small`)
-`hard/tasks.json` or `screen/tasks.json` for subsets. Trial order
+`hard/tasks.json`, `screen/tasks.json` or `unseen/tasks.json` for subsets. Trial order
 rotates by task and repeat. Use one job for timing and up to three for
 throughput. Reuse the same command and output directory to resume or
 increase repeats. Change `--out` for changed inputs. Keep raw logs, final
 messages and local paths private. The default output under
-`benchmark-results/` is `agent` for small, `agent-hard` for hard and `agent-screen` for screen.
+`benchmark-results/` is `agent` for small, `agent-hard` for hard, `agent-screen` for screen and `agent-unseen` for unseen.
 
 ## Hard suite
 
@@ -87,6 +88,40 @@ inset does not exercise a platform keyboard. An agent can solve these tasks
 with source inspection or tailored widget tests alone. Only paired trials
 can estimate the effect of tool availability on this workload. A baseline
 pilot serves to check the judges.
+
+## Unseen suite
+
+Keep Stargazer held out of check development. Freeze the starting project
+and prompts before any trials. The digest from `fixtures.digest` over the
+unwired seed's `lib/*.dart`, `pubspec.yaml`, `AGENTS.md` and `unseen/tasks.json`
+is `f312955fab4b3c05c415b2cd52391fdd1ebcf34da37ed1a7467b178db80a82ef`.
+Use a fresh output directory for each harness revision.
+
+```sh
+python3 run.py --config /path/to/config.json --suite unseen --arms none,new,flows --repeat 3 --jobs 1
+```
+
+All ten requests require edits and share the screen support paragraph.
+
+| Rendered feature | No alarm expected |
+| --- | --- |
+| optics (dialog) | intro (copy) |
+| packall (footer) | midnight (calculation) |
+| nebula (dark contrast) | emphasis (restyle) |
+| peaks (long row) | about (new page) |
+| hint (fixed height) | directions (existing overflow) |
+
+The proof checks both original overflows at 320×568 and 2× in each theme.
+The judge ignores RenderFlex errors only on the keyed conditions and season
+rows. The wrong directions edit adds a third overflow to Sites. As in screen,
+the five feature mistakes must pass on the roomy light phone. No-alarm
+negatives deliberately break the requested behavior or add a new fault.
+
+Each scored arm reports `no_alarm` trials, `no_alarm_resumed` trials with at
+least one finish-check resume and `no_alarm_resumes` total resumes on them.
+Review feedback and edits before attributing a false alarm. An agent can
+introduce a real fault on a no-alarm task. These tasks are separate from
+already-correct controls and the agent's own BUG declaration.
 
 ## Saved journeys
 
@@ -140,6 +175,7 @@ Latest numbers: [agent benchmark results](../../../../../docs/agent-benchmark-re
 Check `refused` first. Without `--approve-for-me`, Codex cancels every call that
 needs approval and the arm never uses the app.
 
+Every suite keeps the final `lib/` beside `result.json` for private review.
 `result.json` records goal and guard separately. Solved requires both and
 a completed agent. Infrastructure errors are unscored and retried on rerun.
 Wall seconds cover agent plus feedback through the last turn, excluding

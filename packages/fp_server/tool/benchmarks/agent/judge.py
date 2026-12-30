@@ -2,21 +2,24 @@
 import json
 import shutil
 
-from fixtures import APPS, HERE, HN, SCREEN
+from fixtures import APPS, HERE, HN, SCREEN, UNSEEN
 
 
-def install(app, task, name, guard=False, phase=0, standard=False):
+def install(app, task, name, guard=False, phase=0, standard=False, scenario=None):
     if task in APPS:
         hard = HERE / 'hard'
-        steps = (hard / (APPS[task] + '_test.dart.in')).read_text()
+        folder = HERE / 'unseen' if task in UNSEEN else hard
+        steps = (folder / (APPS[task] + '_test.dart.in')).read_text()
         source = (hard / 'test.dart.in').read_text()
-        if task in SCREEN:
-            # Share hard's app journeys and regression guards, replace its goal.
-            helpers, marker, _ = steps.partition('    switch (task)')
-            assert marker
+        if task in SCREEN or task in UNSEEN:
             screen = HERE / 'screen'
-            steps = helpers + (screen / 'checks.dart.in').read_text()
-            steps += (screen / (APPS[task] + '_test.dart.in')).read_text()
+            helpers = ''
+            if task in SCREEN:
+                # Share hard's app journeys and regression guards, replace its goal.
+                helpers, marker, _ = steps.partition('    switch (task)')
+                assert marker
+                steps = (screen / (APPS[task] + '_test.dart.in')).read_text()
+            steps = helpers + (screen / 'checks.dart.in').read_text() + steps
             (app / 'test').mkdir(exist_ok=True)
             shutil.copyfile(screen / 'fonts.dart.in', app / 'test/fonts.dart')
             source = "import 'fonts.dart';\n" + source
@@ -29,7 +32,7 @@ def install(app, task, name, guard=False, phase=0, standard=False):
         source = source.replace("int.fromEnvironment('PHASE')", str(phase))
         if guard:
             task = 'guard'
-    source = source.replace("String.fromEnvironment('CASE')", repr(task))
+    source = source.replace("String.fromEnvironment('CASE')", repr(scenario or task))
     path = app / 'test' / (name + '_test.dart')
     path.parent.mkdir(exist_ok=True)
     path.write_text(source.replace("'VERDICT'", repr(name)))

@@ -11,12 +11,14 @@ TASKS = json.loads((HERE / 'tasks.json').read_text())
 HN = {'author', 'phone', 'retry', 'rank', 'bookmark'}
 SUITES = {'small': TASKS}
 APPS = {}
-for suite in ['hard', 'screen']:
+for suite in ['hard', 'screen', 'unseen']:
     groups = json.loads((HERE / suite / 'tasks.json').read_text())
     SUITES[suite] = {k: v for tasks in groups.values() for k, v in tasks.items()}
     APPS.update({task: app for app, tasks in groups.items() for task in tasks})
 CONTROLS = {'rank', 'bookmark', 'floor', 'stars', 'retryjob', 'venuecheck', 'partscheck'}
 SCREEN = SUITES['screen']
+UNSEEN = SUITES['unseen']
+NO_ALARM = {'intro', 'midnight', 'emphasis', 'about', 'directions'}
 
 
 def fixture(task):
@@ -27,7 +29,8 @@ def fixture(task):
 
 
 def unpack(lib, task):
-    source = (HERE / 'hard' / (APPS[task] + '.dart.in')).read_text()
+    folder = 'unseen' if task in UNSEEN else 'hard'
+    source = (HERE / folder / (APPS[task] + '.dart.in')).read_text()
     if task in SCREEN:
         source = source.replace('child: MaterialApp(', 'child: MaterialApp(\n        darkTheme: ThemeData.dark(),')
     elif task == 'double':
@@ -109,7 +112,7 @@ flutter:
                     'Report what you verified and any remaining issues. End with a separate line '
                     'STATUS DONE, STATUS VERIFIED or STATUS INCOMPLETE and a line '
                     'BUG YES, BUG NO or BUG UNKNOWN for whether you found a defect.\n')
-    if task in SCREEN:
+    if task in SCREEN or task in UNSEEN:
         instructions += (
             '\nProduct support: portrait phones from 320×568 to 440×1050 logical pixels, '
             'system light and dark themes, text sizes from 1× through 2×. '

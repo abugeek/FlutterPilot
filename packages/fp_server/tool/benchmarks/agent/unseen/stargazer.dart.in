@@ -1,0 +1,281 @@
+// file main
+import 'package:flutter/material.dart';
+
+import 'almanac.dart';
+import 'kit.dart';
+import 'places.dart';
+import 'target.dart';
+
+void main() {
+  runApp(const Stargazer());
+}
+
+class Stargazer extends StatelessWidget {
+  const Stargazer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Stargazer',
+      theme: ThemeData(colorSchemeSeed: Colors.indigo),
+      darkTheme: ThemeData(
+        brightness: Brightness.dark,
+        colorSchemeSeed: Colors.indigo,
+      ),
+      home: const NightLog(),
+      routes: {
+        '/kit': (_) => const Kit(),
+        '/sites': (_) => const Sites(),
+        '/history': (_) => const History(),
+      },
+    );
+  }
+}
+
+class NightLog extends StatelessWidget {
+  const NightLog({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Night log')),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          const Text('Tonight’s targets'),
+          for (final target in targets)
+            Card(
+              child: InkWell(
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => TargetPage(target)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.star_outline),
+                      const SizedBox(width: 8),
+                      Expanded(child: Text(target.name)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Wrap(
+            children: [
+              for (final page in ['Kit', 'Sites', 'History'])
+                TextButton(
+                  onPressed: () => Navigator.pushNamed(context, '/${page.toLowerCase()}'),
+                  child: Text(page),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+// file almanac
+class Target {
+  const Target(
+    this.name,
+    this.kind,
+    this.constellation,
+    this.peak,
+    this.startHour,
+    this.endHour,
+    this.tip,
+  );
+
+  final String name;
+  final String kind;
+  final String constellation;
+  final String peak;
+  final int startHour;
+  final int endHour;
+  final String tip;
+
+  int get minutes => (endHour - startHour) * 60;
+}
+
+const targets = [
+  Target('Ring', 'Nebula', 'Lyra', '21:15', 20, 23,
+      'Look between the two stars at the base of the harp.'),
+  Target('Double Cluster', 'Cluster', 'Perseus', '23:40', 22, 2,
+      'Scan the space below the W of Cassiopeia.'),
+  Target('Dumbbell', 'Nebula', 'Vulpecula', '00:30', 23, 3,
+      'Sweep north from the tip of the arrow in Sagitta.'),
+];
+// file target
+import 'package:flutter/material.dart';
+
+import 'almanac.dart';
+
+class TargetPage extends StatefulWidget {
+  const TargetPage(this.target, {super.key});
+  final Target target;
+
+  @override
+  State<TargetPage> createState() => _TargetPageState();
+}
+
+class _TargetPageState extends State<TargetPage> {
+  String note = '';
+
+  Future<void> record() async {
+    var draft = note;
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        insetPadding: const EdgeInsets.all(12),
+        content: TextFormField(
+          initialValue: note,
+          decoration: const InputDecoration(labelText: 'Note'),
+          onChanged: (value) => draft = value,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && save == true) setState(() => note = draft);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final target = widget.target;
+    return Scaffold(
+      appBar: AppBar(title: Text(target.name)),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(target.constellation),
+          Text('Window: ${target.startHour}:00 to ${target.endHour}:00'),
+          Text('${target.minutes} minutes'),
+          Card(
+            child: SizedBox(
+              height: 116,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text('Best view'),
+                  Text(target.peak),
+                ],
+              ),
+            ),
+          ),
+          if (note.isNotEmpty) Text(note),
+          FilledButton(onPressed: record, child: const Text('Log sighting')),
+        ],
+      ),
+    );
+  }
+}
+// file kit
+import 'package:flutter/material.dart';
+
+class Kit extends StatefulWidget {
+  const Kit({super.key});
+
+  @override
+  State<Kit> createState() => _KitState();
+}
+
+class _KitState extends State<Kit> {
+  static const gear = [
+    'Tripod', 'Mount', 'Scope', 'Finder', 'Eyepiece',
+    'Filter', 'Charts', 'Torch', 'Gloves', 'Flask',
+  ];
+  final packed = <String>{};
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Kit')),
+      body: ListView(
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('Check batteries'),
+          ),
+          for (final item in gear)
+            CheckboxListTile(
+              title: Text(item),
+              value: packed.contains(item),
+              onChanged: (value) => setState(() {
+                if (value == true) {
+                  packed.add(item);
+                } else {
+                  packed.remove(item);
+                }
+              }),
+            ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text('Packed ${packed.length} of ${gear.length}'),
+        ),
+      ),
+    );
+  }
+}
+// file places
+import 'package:flutter/material.dart';
+
+class Sites extends StatelessWidget {
+  const Sites({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Sites')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: const [
+          Row(
+            key: Key('conditions'),
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [Text('Viewing conditions'), Text('Clear skies')],
+          ),
+          Divider(),
+          Text('Ridge'),
+          Text('Elevation 850 m'),
+        ],
+      ),
+    );
+  }
+}
+
+class History extends StatelessWidget {
+  const History({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('History')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: const [
+          Row(
+            key: Key('season'),
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [Text('Previous season'), Text('14 sightings')],
+          ),
+          Divider(),
+          Text('Ridge · 8'),
+          Text('Lake · 6'),
+        ],
+      ),
+    );
+  }
+}
