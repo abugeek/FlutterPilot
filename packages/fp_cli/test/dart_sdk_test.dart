@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:fp_cli/src/dart_sdk.dart';
+import 'package:flutterpilot_cli/src/dart_sdk.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

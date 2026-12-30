@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:args/command_runner.dart';
-import 'package:fp_cli/fp_cli.dart';
+import 'package:flutterpilot_cli/flutterpilot_cli.dart';
 
 Future<void> main(List<String> args) async {
   final runner =

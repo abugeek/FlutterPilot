@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'package:args/command_runner.dart';
-import 'package:fp_cli/fp_cli.dart';
-import 'package:fp_cli/src/app_wiring.dart';
+import 'package:flutterpilot_cli/flutterpilot_cli.dart';
+import 'package:flutterpilot_cli/src/app_wiring.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';

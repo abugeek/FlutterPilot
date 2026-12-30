@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:fp_cli/fp_cli.dart';
-import 'package:fp_cli/src/dtd_discovery.dart';
+import 'package:flutterpilot_cli/flutterpilot_cli.dart';
+import 'package:flutterpilot_cli/src/dtd_discovery.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

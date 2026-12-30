@@ -5,7 +5,7 @@ You need Flutter with Dart 3.11 or newer (`flutter --version`) and `git`.
 ## 1. Install the CLI
 
 ```bash
-dart pub global activate fp_cli
+dart pub global activate flutterpilot_cli
 ```
 
 For the latest unreleased code, install from git instead:

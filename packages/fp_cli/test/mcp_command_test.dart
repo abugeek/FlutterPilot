@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:args/command_runner.dart';
-import 'package:fp_cli/fp_cli.dart';
+import 'package:flutterpilot_cli/flutterpilot_cli.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 

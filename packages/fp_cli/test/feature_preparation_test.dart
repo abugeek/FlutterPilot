@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:fp_cli/src/feature_checks.dart';
-import 'package:fp_cli/src/feature_preparation.dart';
-import 'package:fp_cli/src/feature_probe.dart';
-import 'package:fp_cli/src/project_intelligence.dart';
+import 'package:flutterpilot_cli/src/feature_checks.dart';
+import 'package:flutterpilot_cli/src/feature_preparation.dart';
+import 'package:flutterpilot_cli/src/feature_probe.dart';
+import 'package:flutterpilot_cli/src/project_intelligence.dart';
 import 'package:test/test.dart';
 
 FeaturePlan _plan({

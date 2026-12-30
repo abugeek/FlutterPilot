@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fp_cli/src/change_check.dart';
-import 'package:fp_cli/src/commands/check_command.dart';
-import 'package:fp_cli/src/smoke.dart';
+import 'package:flutterpilot_cli/src/change_check.dart';
+import 'package:flutterpilot_cli/src/commands/check_command.dart';
+import 'package:flutterpilot_cli/src/smoke.dart';
 import 'package:test/test.dart';
 
 void main() {

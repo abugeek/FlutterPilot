@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'package:args/command_runner.dart';
-import 'package:fp_cli/fp_cli.dart';
+import 'package:flutterpilot_cli/flutterpilot_cli.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -115,7 +115,7 @@ void main() {
         ).readAsStringSync();
         expect(pubspec, contains('fp_sdk: ^0.1.0'));
         expect(pubspec, contains('fp_supabase: ^0.1.0'));
-        expect(pubspec, contains('fp_cli: ^0.1.0'));
+        expect(pubspec, contains('flutterpilot_cli: ^0.1.0'));
         expect(pubspec, isNot(contains('flutterpilot_sdk')));
 
         // Verify Dart imports

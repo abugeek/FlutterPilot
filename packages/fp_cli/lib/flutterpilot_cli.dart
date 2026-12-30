@@ -1,4 +1,18 @@
-@Deprecated('Import package:fp_cli/fp_cli.dart instead.')
-library;
-
-export 'fp_cli.dart';
+export 'src/commands/init_command.dart';
+export 'src/commands/dev_command.dart';
+export 'src/commands/doctor_command.dart';
+export 'src/commands/test_command.dart';
+export 'src/commands/audit_command.dart';
+export 'src/commands/mcp_command.dart';
+export 'src/commands/setup_command.dart';
+export 'src/commands/check_command.dart';
+export 'src/commands/upgrade_command.dart';
+export 'src/install_source.dart';
+export 'src/version.dart';
+export 'src/commands/stats_command.dart';
+export 'src/commands/smoke_command.dart';
+export 'src/commands/session_command.dart';
+export 'src/commands/feature_command.dart';
+export 'src/commands/migrate_command.dart';
+export 'src/commands/flows_command.dart';
+export 'src/commands/explore_command.dart';

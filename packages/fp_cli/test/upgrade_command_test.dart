@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:args/command_runner.dart';
-import 'package:fp_cli/fp_cli.dart';
-import 'package:fp_cli/src/checkout.dart';
+import 'package:flutterpilot_cli/flutterpilot_cli.dart';
+import 'package:flutterpilot_cli/src/checkout.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:yaml/yaml.dart';
@@ -68,7 +68,7 @@ void main() {
       expect(dart.first, containsAllInOrder(['activate', '--source', 'git']));
       expect(
         dart.last,
-        containsAllInOrder(['fp_cli:fp', 'upgrade', '--installed']),
+        containsAllInOrder(['flutterpilot_cli:fp', 'upgrade', '--installed']),
       );
       expect(flutter, isEmpty);
     },
@@ -309,16 +309,21 @@ void main() {
 
   group('where the CLI came from', () {
     String cliLock(String source, String about) =>
-        'packages:\n  fp_cli:\n    source: $source\n    version: "0.4.0"\n'
+        'packages:\n  flutterpilot_cli:\n    source: $source\n    version: "0.4.0"\n'
         '    description:\n$about';
 
     test('pub.dev', () {
       final found = CliInstall.fromLock(
-        cliLock('hosted', '      name: fp_cli\n'),
+        cliLock('hosted', '      name: flutterpilot_cli\n'),
       )!;
       expect(found.origin, CliOrigin.hosted);
       expect(found.version, '0.4.0');
-      expect(found.activateArgs, ['pub', 'global', 'activate', 'fp_cli']);
+      expect(found.activateArgs, [
+        'pub',
+        'global',
+        'activate',
+        'flutterpilot_cli',
+      ]);
     });
 
     test('git, on a branch', () {
@@ -349,15 +354,19 @@ void main() {
     test('by its folder', () {
       CliOrigin at(String path) => CliInstall.fromPath(path).origin;
       expect(
-        at(r'C:\c\hosted\pub.dev\fp_cli-0.4.0\lib\fp_cli.dart'),
+        at(
+          r'C:\c\hosted\pub.dev\flutterpilot_cli-0.4.0\lib\flutterpilot_cli.dart',
+        ),
         CliOrigin.hosted,
       );
       expect(
-        at('/c/git/FlutterPilot-$oldCommit/packages/fp_cli/lib/fp_cli.dart'),
+        at(
+          '/c/git/FlutterPilot-$oldCommit/packages/fp_cli/lib/flutterpilot_cli.dart',
+        ),
         CliOrigin.git,
       );
       expect(
-        at('/src/FlutterPilot/packages/fp_cli/lib/fp_cli.dart'),
+        at('/src/FlutterPilot/packages/fp_cli/lib/flutterpilot_cli.dart'),
         CliOrigin.checkout,
       );
     });

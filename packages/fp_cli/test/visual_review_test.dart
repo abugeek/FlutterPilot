@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:fp_cli/src/visual_review.dart';
+import 'package:flutterpilot_cli/src/visual_review.dart';
 import 'package:test/test.dart';
 
 typedef _Json = Map<String, dynamic>;

@@ -1,5 +1,5 @@
 import 'package:analyzer/dart/analysis/utilities.dart';
-import 'package:fp_cli/src/app_wiring.dart';
+import 'package:flutterpilot_cli/src/app_wiring.dart';
 import 'package:test/test.dart';
 
 void main() {

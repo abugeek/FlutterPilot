@@ -766,7 +766,7 @@ class McpInstallCommand extends Command<void> {
       final install = await CliInstall.detect();
       if (install.origin != CliOrigin.checkout) return null;
       final lib = await Isolate.resolvePackageUri(
-        Uri.parse('package:fp_cli/fp_cli.dart'),
+        Uri.parse('package:flutterpilot_cli/flutterpilot_cli.dart'),
       );
       // A compiled CLI has no package URIs: it is in fp_cli's build folder.
       final inPackage = lib?.toFilePath() ?? Platform.resolvedExecutable;
