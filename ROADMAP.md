@@ -14,9 +14,9 @@ tools that always work beat many tools that sometimes work.
 Paired agent runs ([results](docs/agent-benchmark-results.md)) found no gain in
 solved tasks on small apps and about twice the time. Use them to judge changes.
 
-1. Let the finish check look at the changed screens by itself (320 px, 2x text,
-   keyboard, dark), reusing `fp explore --changed`. The smaller model never
-   called a tool, and shipped an overflow no saved flow covered.
+1. Finish check that looks at the changed screens by itself: tried twice and
+   dropped (same results page). Verdicts were right, reaching the screen was
+   not. Retry only with a way to deep screens proven on apps by other authors.
 2. Cut the cost of a check the agent does ask for: launch, save, replays.
 3. Repeat on a large app and a long session, where a widget test is costly.
 
