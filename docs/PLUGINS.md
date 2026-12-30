@@ -94,7 +94,7 @@ dependencies:
   flutter:
     sdk: flutter
   mylib: ^1.0.0                    # The library you're integrating
-  fp_sdk: ^0.1.0         # Always depend on core SDK
+  fp_sdk: ^0.2.0         # Always depend on core SDK
 
 dev_dependencies:
   flutter_test:

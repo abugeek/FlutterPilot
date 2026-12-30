@@ -49,7 +49,10 @@ def summary(rows, arms):
     for arm in arms:
         runs = [r for r in rows if r['arm'] == arm]
         valid = [r for r in runs if r.get('solved') is not None]
+        safe = [r for r in valid if r.get('no_alarm')]
         result[arm] = dict(
+            no_alarm=len(safe), no_alarm_resumes=sum(r['resumes'] for r in safe),
+            no_alarm_resumed=sum(r['resumes'] > 0 for r in safe),
             runs=len(runs), scored=len(valid),
             **{k: sum(r[k] is True for r in valid) for k in
                ['solved', 'broke', 'false_claim', 'control_edit', 'alarm']},

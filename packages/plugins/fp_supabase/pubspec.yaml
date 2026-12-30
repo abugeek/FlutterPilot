@@ -1,6 +1,6 @@
 name: fp_supabase
 description: "FlutterPilot plugin for supabase_flutter to inspect auth sessions and query data using the app's Supabase client and row-level security."
-version: 0.1.0
+version: 0.2.0
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues
@@ -18,7 +18,7 @@ dependencies:
   flutter:
     sdk: flutter
   supabase_flutter: ">=2.14.0 <3.0.0"
-  fp_sdk: ^0.1.0
+  fp_sdk: ^0.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

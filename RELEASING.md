@@ -1,103 +1,48 @@
-# Publish FlutterPilot 0.1.0
+# Release FlutterPilot
 
-FlutterPilot's first pub.dev release contains 15 packages: the SDK, 12
-plugins, the MCP server, and the CLI. All packages use version `0.1.0`.
-Published versions cannot be replaced or deleted, so publish only after every
-check passes.
+The SDK, 12 plugins, the MCP server and the CLI are 15 packages with one
+version. A published version cannot be replaced or deleted, so publish only
+after every check passes.
 
-## Validate
+## Prepare
 
-Run from the repository root with a clean worktree:
+1. Set the new version in all 15 `pubspec.yaml` files, the plugins' `fp_sdk`
+   constraint, `packages/fp_cli/lib/src/version.dart` and the `Implementation`
+   in `packages/fp_server/lib/fp_server.dart`.
+2. Rename `## Unreleased` to the version in every changelog.
+3. With a clean worktree, from the repository root:
 
 ```bash
 dart run tool/package_test_runner.dart
 dart run tool/publish_check.dart
 ```
 
-The test runner fails if a package is missing its test dependencies or if any
-suite fails. The publish checker runs a dry run for all 15 packages in
-dependency order. Plugin dry runs temporarily point `fp_sdk` at this checkout;
-the actual plugin releases resolve the hosted `fp_sdk`.
-
-Confirm all package manifests and changelogs describe `0.1.0`. Every package
-name must be available to the pub.dev account that will publish it.
-
-## Sign in
-
-Use the Google account that should own the packages:
-
-```bash
-dart pub login
-```
-
-Choose the account or verified publisher before publishing. A verified
-publisher requires a domain you control; pub.dev can transfer packages to it
-after an initial account publication.
+The second one is a dry run for every package, in publish order. Plugin dry
+runs temporarily point `fp_sdk` at this checkout.
 
 ## Publish
 
-Publish `fp_sdk` first. Wait until its page is available on pub.dev before
-publishing plugins, because each plugin depends on the hosted SDK. Publish each
-package separately and inspect pub's file list before confirming.
+Merge to `main` first and publish from that commit, signed in
+(`dart pub login`) with the account that owns the packages. Order: `fp_sdk`,
+the plugins, `fp_server`, `fp_cli`. Wait until pub.dev lists `fp_sdk` before
+the plugins. In each package folder:
 
 ```bash
-cd packages/fp_sdk && flutter pub publish
+dart pub publish
 ```
 
-Then publish the 12 plugins, one at a time:
+pub.dev limits how many new packages an account can add per day.
 
-```bash
-cd packages/plugins/fp_bloc && flutter pub publish
-cd ../fp_connectivity && flutter pub publish
-cd ../fp_dio && flutter pub publish
-cd ../fp_drift && flutter pub publish
-cd ../fp_firebase && flutter pub publish
-cd ../fp_gorouter && flutter pub publish
-cd ../fp_hive && flutter pub publish
-cd ../fp_riverpod && flutter pub publish
-cd ../fp_secure_storage && flutter pub publish
-cd ../fp_shared_preferences && flutter pub publish
-cd ../fp_sqflite && flutter pub publish
-cd ../fp_supabase && flutter pub publish
-cd ../../fp_server && dart pub publish
-cd ../fp_cli && dart pub publish
-```
-
-Verify every package page and version after publishing. In a clean Flutter
-project, confirm the new-user workflow:
+Then tag the commit (`vX.Y.Z`), create the GitHub release, and try it as a new
+user in a fresh Flutter project:
 
 ```bash
 dart pub global activate fp_cli
-fp setup
-fp doctor
 ```
-
-`fp setup` uses pub.dev when the CLI came from there and pub.dev has every
-package the app needs for this release; otherwise it uses git. Then change the
-install command to `dart pub global activate fp_cli` in `README.md`,
-`docs/SETUP.md`, the READMEs of `fp_cli` and `fp_server`, and `site/index.html`.
-
-## Replace the old GitHub pre-release
-
-The existing GitHub `v0.1.0` pre-release points to legacy package names and
-older source. After the packages publish and the release commit is pushed,
-replace that release and tag with the current source:
 
 ```bash
-gh release delete v0.1.0 --cleanup-tag --yes
-git tag -fa v0.1.0 -m "FlutterPilot 0.1.0"
-git push origin v0.1.0
+fp setup
 ```
-
-Create a non-prerelease GitHub release for `v0.1.0` with notes describing the
-15 packages, the MCP/CLI setup, and the current tool inventory.
-
-## Later releases
-
-Bump all 15 package versions together. Update plugin constraints on `fp_sdk`,
-`flutterpilotVersion` in `packages/fp_cli/lib/src/version.dart`, and each
-package changelog. Run both validation commands above before publishing the
-new versions.
 
 `fp upgrade` and `fp doctor` compare versions, so people who installed from
 pub.dev get a change only with a new version number. People who installed from

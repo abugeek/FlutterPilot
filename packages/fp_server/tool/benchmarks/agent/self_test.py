@@ -6,8 +6,8 @@ import sys
 import tempfile
 import time
 
-from fixtures import CONTROLS, HERE, ROOT, SCREEN, SUITES, fixture, seed
-from metrics import declaration, events
+from fixtures import CONTROLS, HERE, NO_ALARM, ROOT, SCREEN, SUITES, UNSEEN, fixture, seed
+from metrics import declaration, events, summary
 from process import Runner
 from run import generate, interact, journeys, schedule, trial
 
@@ -64,7 +64,10 @@ def baselines(root):
     assert {fixture(t) for t in SUITES['small']} == {'reader', 'gear', 'sort'}
     assert len(SCREEN) == 8 and SCREEN.keys() & CONTROLS == {'venuecheck', 'partscheck'}
     assert {fixture(t) for t in SCREEN} == {'festival', 'repairs'}
-    for task in SCREEN:
+    assert len(UNSEEN) == 10 and len(NO_ALARM) == 5 and NO_ALARM < UNSEEN.keys()
+    assert not UNSEEN.keys() & CONTROLS
+    assert {fixture(t) for t in UNSEEN} == {'stargazer'}
+    for task in SCREEN | UNSEEN:
         plain, wired = root / task, root / (task + '-wired')
         seed(plain, task, None)
         seed(wired, task, None, ROOT)
@@ -94,13 +97,19 @@ def baselines(root):
         def play(app, checkout, config, task, runner, row):
             assert journeys(app / 'flutterpilot/flows') == first['files']
             (app / 'flutterpilot/flows/journey-a.json').write_text('changed in trial')
+            (app / 'lib/main.dart').write_text('// last edit')
             row['final'] = 'STATUS DONE'
 
         with patch('run.prepare', side_effect=lambda app, *args: seed(app, 'stars', None)), \
                 patch('run.interact', side_effect=play), patch('run.judge', return_value=(True, False)):
             result = trial(config, root, root, 'stars', 'flows', 0, folder.parent)
             assert result['solved'] and (root / 'stars-0-flows/result.json').exists()
+            assert (root / 'stars-0-flows/lib/main.dart').read_text() == '// last edit'
             assert journeys(folder) == first['files']
+            rows = [dict(result, no_alarm=safe, resumes=n)
+                    for safe, n in [(False, 3), (True, 0), (True, 2)]]
+            report = summary(rows, ['flows'])['flows']
+            assert (report['no_alarm'], report['no_alarm_resumed'], report['no_alarm_resumes']) == (2, 1, 2)
         (folder / 'journey-a.json').write_text('{}')
         try:
             generate(folder, 'az', config, root)

@@ -296,7 +296,9 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
             ],
           );
         }
-        final settled = !settle.isError && settle.data?['status'] == 'settled';
+        final looping = settle.data?['screenStill'] == true;
+        final settled =
+            !settle.isError && (settle.data?['status'] == 'settled' || looping);
         final errorsRead = !errorRes.isError && errData['errors'] is List;
         final verified = settled && errorsRead;
         return CallToolResult(
@@ -305,7 +307,11 @@ mixin _SelfHealToolsMixin on _FlutterPilotServerBase {
               text:
                   'Applied $modeLabel on route "$route". '
                   '${errorsRead ? '0 new errors' : 'Error check unavailable'}. '
-                  '${settled ? 'UI settled.' : 'UI settlement unconfirmed. Check wait_for or a specific widget.'}'
+                  '${looping
+                      ? 'UI settled, apart from a running animation.'
+                      : settled
+                      ? 'UI settled.'
+                      : 'UI settlement unconfirmed. Check wait_for or a specific widget.'}'
                   '${notOnScreenNote(unseen)}',
             ),
           ],

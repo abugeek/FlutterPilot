@@ -14,9 +14,9 @@ tools that always work beat many tools that sometimes work.
 Paired agent runs ([results](docs/agent-benchmark-results.md)) found no gain in
 solved tasks on small apps and about twice the time. Use them to judge changes.
 
-1. Let the finish check look at the changed screens by itself (320 px, 2x text,
-   keyboard, dark), reusing `fp explore --changed`. The smaller model never
-   called a tool, and shipped an overflow no saved flow covered.
+1. Finish check that looks at the changed screens by itself: tried twice and
+   dropped (same results page). Verdicts were right, reaching the screen was
+   not. Retry only with a way to deep screens proven on apps by other authors.
 2. Cut the cost of a check the agent does ask for: launch, save, replays.
 3. Repeat on a large app and a long session, where a widget test is costly.
 
@@ -542,19 +542,8 @@ Items 1–9 were re-checked on hn_reader on 2026-10-01; all are closed:
    refresh the tool list. Checked with the CLIs themselves: opencode
    (connected), Codex and Gemini CLI (entry read). Not yet verified inside
    Cursor, VS Code, Antigravity, Zed, Junie, Kiro or Roo Code themselves.
-3. **Publish to pub.dev:** ready; the upload itself is the owner's step
-   (see `RELEASING.md`). All 15 packages pass `pub publish --dry-run` with
-   0 warnings (`tool/publish_check.dart`, publish order; the plugins get a
-   temporary override to the checkout's SDK until pub.dev has it). Every
-   package has a README, LICENSE and CHANGELOG, and the plugin READMEs were
-   rewritten from one table (host package, wiring line, tools). `init
-   --source auto` (the default) uses `^0.1.0` from pub.dev once
-   `fp_sdk` is there, with no dependency_overrides (it drops the
-   one a git init left), and git until then. A CLI installed from pub.dev
-   has no server beside it: `mcp install` builds one from
-   `~/.flutterpilot/server`, a package depending on `fp_server`
-   whose bin calls `runFlutterPilotServer` (the server's CLI now lives in
-   its library). All 15 names were free on pub.dev on 2026-09-28.
+3. **Publish to pub.dev:** see `RELEASING.md`. 0.1.0 (2026-11-21) lacked the CLI,
+   server and Supabase plugin; 0.2.0 is the first release with all 15 packages.
 4. **`flutterpilot doctor`:** done. From the files: SDK added and
    `FlutterPilot.initialize()` called; for each package with a plugin, the
    plugin added and wired (its `…Pilot…` symbol used in lib/); macOS

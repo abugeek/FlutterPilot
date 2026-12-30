@@ -24,12 +24,6 @@ each problem. [SETUP.md](./SETUP.md) has the install steps.
 Pub's folder is not on your `PATH`: add `$HOME/.pub-cache/bin` (macOS, Linux)
 or `%LOCALAPPDATA%\Pub\Cache\bin` (Windows) and open a new terminal.
 
-### "could not find package fp_cli" (or fp_server, fp_supabase) at pub.dev
-
-It is not published there yet. Install the CLI from git as in
-[SETUP.md](./SETUP.md), then run `fp setup`: it takes the app's packages from
-git as well.
-
 ### `fp setup` left a plugin out, or `flutter pub get` fails
 
 The plugin needs a version of a package that your app does not allow; the

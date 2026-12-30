@@ -37,6 +37,28 @@ roughly doubled the time.** What it did improve is listed below.
   save a flow worked at first, then 8 of 14 after two fixes. More followed and
   have not been measured with an agent.
 
+## A screen check that was built and dropped
+
+December 30, gpt-6-luna low. A finish check that compared the changed screen
+before and after the edit (320x568, 2x text, keyboard, dark), with no help from
+the agent. Rule set beforehand: at least 5 more of the 40 `screen` runs solved,
+no false alarm, at most about 15 s more per run.
+
+| Suite, runs per arm | Without | With | Agent sent back | Median extra |
+|---|---:|---:|---:|---:|
+| screen, 40 | 31 | 26 | 0 | 0.8 s |
+| unseen, 30 | 19 | 25 | 3 | 3.6 s |
+
+- **It failed the rule.** It never fired on `screen`. In a replay it gave up on
+  the first screen, far from a dialog that exists only after a booking.
+- On `unseen` it fired three times, each on a real overflow, and all three runs
+  ended solved. The other three extra solves had no intervention, so they are
+  chance. So is the loss on `screen`.
+- No false alarm in 25 runs where a sensible edit was already right.
+- It had reached 14 of 14 edits in an app its author wrote after freezing the
+  code. That did not predict reach in an app written by someone else.
+- It needs a check from before the edit. Both arms got one, untimed.
+
 ## What it does not show
 
 Earlier rounds are left out: unattended `codex exec` had cancelled every call

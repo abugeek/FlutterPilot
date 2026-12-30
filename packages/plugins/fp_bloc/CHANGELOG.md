@@ -1,4 +1,4 @@
-## Unreleased
+## 0.2.0
 
 - Does nothing in release builds: it records nothing and prints nothing.
 

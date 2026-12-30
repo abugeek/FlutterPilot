@@ -1,4 +1,4 @@
-## Unreleased
+## 0.2.0
 
 - `headless.dart`: what a headless `launch_app` wraps the app's `main` in, with
   stand-ins for shared_preferences, secure storage, connectivity and

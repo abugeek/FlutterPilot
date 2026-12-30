@@ -12,7 +12,7 @@ import signal
 import tempfile
 import time
 
-from fixtures import CONTROLS, HERE, ROOT, SUITES, digest, fixture, seed
+from fixtures import CONTROLS, HERE, NO_ALARM, ROOT, SUITES, digest, fixture, seed
 from judge import judge
 from metrics import declaration, events, summary
 from process import Runner, cancel, stop_apps
@@ -122,6 +122,10 @@ def interact(app, checkout, config, task, run, row):
         run([fp, 'check', '--install', '-c', 'codex'], app, 'stamp')
         # Retain only the edit stamp. No auto-trust and no double delivery.
         (app / '.codex/hooks.json').unlink()
+        # A project in use was checked before this edit. Untimed.
+        if (app / 'flutterpilot/flows').exists():
+            code, _ = run([fp, 'check', '--all', '-p', str(app)], app, 'prime', check=False, limit=130)
+            row['prime'] = code
     row.update(turns=0, calls=0, tokens=0, mcp=0, refused=0, resumes=0, final='', load=os.getloadavg())
     start = time.monotonic()
     run.deadline = start + config['seconds']
@@ -169,12 +173,12 @@ def trial(config, output, checkout, task, arm, repeat, cache):
     if result_path.exists():
         return json.loads(result_path.read_text())
     run = Runner(folder)
-    row = dict(task=task, arm=arm, repeat=repeat, control=task in CONTROLS)
+    row = dict(task=task, arm=arm, repeat=repeat, control=task in CONTROLS, no_alarm=task in NO_ALARM)
     try:
         with tempfile.TemporaryDirectory() as scratch:
             app = Path(scratch).resolve() / 'app'
             prepare(app, task, config, checkout, run)
-            if arm == 'flows':
+            if arm.startswith('flows'):
                 row['fixture'] = fixture(task)
                 baseline = cache / row['fixture']
                 target = app / 'flutterpilot/flows'
@@ -196,6 +200,13 @@ def trial(config, output, checkout, task, arm, repeat, cache):
                 row.update(status='timeout', turns=None, calls=None, tokens=None, mcp=None, refused=None, final='')
             else:
                 row['status'] = 'finished'
+            finally:
+                # Preserve the last edit even on timeout or judge failure.
+                snapshot = folder / 'lib'
+                if snapshot.exists():
+                    shutil.rmtree(snapshot)
+                if (app / 'lib').is_dir():
+                    shutil.copytree(app / 'lib', snapshot, symlinks=True)
             if cancel.is_set():
                 raise InterruptedError('Cancelled')
             changed = before != sources()
@@ -242,6 +253,8 @@ def main():
     arms = args.arms.split(',')
     suite = SUITES[args.suite]
     tasks = list(suite) if args.tasks == 'all' else args.tasks.split(',')
+    if any(a.startswith('flows-') for a in arms) and 'flows' not in arms:
+        parser.error('A flows-* arm needs the flows arm for its journeys')
     if (not 1 <= args.jobs <= 3 or args.repeat < 1 or len(set(arms)) != len(arms)
             or len(set(tasks)) != len(tasks) or not set(tasks) <= suite.keys()
             or any(not re.fullmatch(r'[\w-]+', a) for a in arms)):
@@ -274,7 +287,9 @@ def main():
                 hashes[arm] = digest(p for p in dest.rglob('*') if p.is_file() and
                                      p.suffix in ('.dart', '.yaml', '.lock', '.md'))
         inputs = [*HERE.iterdir(), *(HERE / 'hard').iterdir()]
-        if args.suite == 'screen':
+        if args.suite == 'unseen':
+            inputs.extend((HERE / 'unseen').iterdir())
+        if args.suite in ('screen', 'unseen'):
             inputs.extend((HERE / 'screen').iterdir())
         manifest = dict(config=args.config.read_text(), arms=arms, builds=hashes, tasks=tasks,
                         jobs=args.jobs, suite=args.suite,
@@ -286,6 +301,7 @@ def main():
         save(path, manifest)
         cache = args.out / 'journeys' / hashes.get('flows', '')
         generation = {}
+        # Every flows* arm replays the journeys that arms.flows saved.
         if 'flows' in arms:
             for task in tasks:
                 key = fixture(task)
