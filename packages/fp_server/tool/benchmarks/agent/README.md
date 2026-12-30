@@ -29,6 +29,10 @@ python3 run.py --config /path/to/config.json --suite hard --arms none,new,flows 
 python3 run.py --config /path/to/config.json --arms old,new --tasks all --repeat 3 --jobs 1
 ```
 
+To compare two builds with the same saved flows, set `arms.flows` and
+`arms.flows-NAME` and pass `--arms flows,flows-NAME`. Flows arms run one
+untimed `fp check --all` before the agent starts.
+
 Add `none` to the arm list for a baseline without SDK, plugins, guide,
 FlutterPilot MCP or Stop check. All arms have the code-only Dart MCP.
 Use comma-separated task IDs from `tasks.json` (default `--suite small`)
