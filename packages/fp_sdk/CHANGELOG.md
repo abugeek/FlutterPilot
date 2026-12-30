@@ -1,3 +1,7 @@
+## 0.2.2
+
+- Version bump only: released together with fp_server 0.2.2.
+
 ## 0.2.1
 
 - A tap that had to scroll to its button, and the last tap of `fill_form` or a

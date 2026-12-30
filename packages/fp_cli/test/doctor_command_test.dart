@@ -92,7 +92,7 @@ void main() {
   });
 
   group('versions', () {
-    const install = CliInstall.hosted('0.2.1');
+    const install = CliInstall.hosted('0.2.2');
     Future<List<DoctorCheck>> versions(Newer newer) =>
         DoctorCommand.checkVersions(
           app.path,
@@ -120,9 +120,9 @@ void main() {
       lock('0.1.0');
       expect(
         (await versions(Newer.none)).map((c) => c.title),
-        contains(contains('fp_sdk is 0.1.0, this CLI 0.2.1')),
+        contains(contains('fp_sdk is 0.1.0, this CLI 0.2.2')),
       );
-      lock('0.2.1');
+      lock('0.2.2');
       expect(
         (await versions(Newer.none)).map((c) => c.title),
         isNot(contains(contains('fp_sdk is'))),

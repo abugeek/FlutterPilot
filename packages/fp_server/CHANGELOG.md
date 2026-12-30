@@ -1,3 +1,9 @@
+## 0.2.2
+
+- The first text entry on a freshly started iOS simulator is waited for. iOS
+  blocks the app for some seconds while it loads the keyboard, and the call
+  gave up after 3 s though the text went in.
+
 ## 0.2.1
 
 - Released with fp_sdk 0.2.1, no other changes.

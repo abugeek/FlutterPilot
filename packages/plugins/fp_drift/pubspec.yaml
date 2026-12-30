@@ -1,6 +1,6 @@
 name: fp_drift
 description: "FlutterPilot plugin for Drift to inspect SQLite databases and query app data during Flutter development and testing."
-version: 0.2.1
+version: 0.2.2
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues
@@ -18,7 +18,7 @@ dependencies:
   flutter:
     sdk: flutter
   drift: ">=2.0.0 <3.0.0"
-  fp_sdk: ^0.2.1
+  fp_sdk: ^0.2.2
 dev_dependencies:
   flutter_test:
     sdk: flutter

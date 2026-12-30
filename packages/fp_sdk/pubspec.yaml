@@ -1,6 +1,6 @@
 name: fp_sdk
 description: "Flutter SDK for AI agents to inspect, drive, test, and debug running Flutter apps through the Dart VM service."
-version: 0.2.1
+version: 0.2.2
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues

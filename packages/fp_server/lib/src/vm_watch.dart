@@ -22,7 +22,8 @@ Future<T?> whileVmAnswers<T extends Object>(
 }
 
 /// Unlike getVM, a service extension runs on the isolate event loop.
-/// A long async wait can answer it. A synchronous loop cannot.
+/// A long async wait can answer it. A synchronous loop cannot, and ends the
+/// wait. Nor can a native call, which is waited for.
 Future<T?> whileIsolateAnswers<T extends Object>(
   Future<T> call, {
   required Future<Object?> Function() ping,
@@ -58,12 +59,14 @@ Future<T?> _whileResponding<T extends Object>(
   );
   unawaited(() async {
     var silent = 0;
+    var stuck = false;
     while (!done) {
       if (silent == 0) await Future<void>.delayed(every);
       if (done) return;
       try {
         await ping()?.timeout(patience);
         silent = 0;
+        stuck = false;
       } on TimeoutException {
         if (++silent < 2) continue;
         if (!done && rendering != null) {
@@ -72,8 +75,22 @@ Future<T?> _whileResponding<T extends Object>(
               silent = 0;
               continue;
             }
+            // Seen once, it can be the moment between two native calls. A
+            // loop misses the next ping too.
+            if (!stuck) {
+              stuck = true;
+              continue;
+            }
+          } on TimeoutException {
+            // Dart code, a loop too, lets the debugger read its stack at
+            // once. This is a native call: the first text field after an
+            // iOS simulator starts loads the keyboard for 3 to 18 s. The
+            // call's own deadline covers one that never ends.
+            silent = 0;
+            stuck = false;
+            continue;
           } catch (_) {
-            // Even the debugger could not inspect the isolate.
+            // The debugger could not inspect the isolate.
           }
         }
         if (!result.isCompleted) result.complete(null);

@@ -19,7 +19,7 @@ void main() {
       Future.delayed(Duration(milliseconds: ms), () => 'done');
 
   test(
-    'a responsive VM cannot hide an isolate that misses two pings',
+    'a responsive VM cannot hide an isolate that keeps missing pings',
     () async {
       final action = Completer<String>();
       var pings = 0;
@@ -34,7 +34,7 @@ void main() {
         patience: short,
       );
       expect(reply, isNull);
-      expect(pings, 2);
+      expect(pings, 3);
       action.complete('late');
       expect(
         await whileIsolateAnswers(
@@ -66,6 +66,36 @@ void main() {
       expect(result, 'painted');
     },
   );
+
+  test('a native call that also blocks the debugger is waited for', () async {
+    final silent = Completer<Never>().future;
+    expect(
+      await whileIsolateAnswers(
+        later(400),
+        ping: () => silent,
+        rendering: () => silent,
+        every: short,
+        patience: short,
+      ),
+      'done',
+    );
+  });
+
+  test('a moment between two native calls is not a loop', () async {
+    final silent = Completer<Never>().future;
+    var stacks = 0;
+    expect(
+      await whileIsolateAnswers(
+        later(600),
+        ping: () => silent,
+        rendering: () => stacks++ == 0 ? Future.value(false) : silent,
+        every: short,
+        patience: short,
+      ),
+      'done',
+    );
+    expect(stacks, greaterThan(1));
+  });
 
   test('a VM that stops answering ends the call', () async {
     final never = Completer<String>().future;

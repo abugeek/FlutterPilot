@@ -1,6 +1,6 @@
 name: fp_hive
 description: "FlutterPilot plugin for Hive and Hive CE to inspect key-value boxes in a running Flutter app."
-version: 0.2.1
+version: 0.2.2
 homepage: https://github.com/abugeek/FlutterPilot
 repository: https://github.com/abugeek/FlutterPilot
 issue_tracker: https://github.com/abugeek/FlutterPilot/issues
@@ -17,7 +17,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  fp_sdk: ^0.2.1
+  fp_sdk: ^0.2.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
