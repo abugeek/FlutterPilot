@@ -67,6 +67,20 @@ void main() {
     },
   );
 
+  test('a native call that also blocks the debugger is waited for', () async {
+    final silent = Completer<Never>().future;
+    expect(
+      await whileIsolateAnswers(
+        later(400),
+        ping: () => silent,
+        rendering: () => silent,
+        every: short,
+        patience: short,
+      ),
+      'done',
+    );
+  });
+
   test('a VM that stops answering ends the call', () async {
     final never = Completer<String>().future;
     expect(await watch(never, () => Completer<void>().future), isNull);
