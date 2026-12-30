@@ -3,6 +3,8 @@
 - `execute_action_chain(saveFlow: ..., includePrevious: true)` keeps what was
   just checked as a flow, after two fresh replays.
 - First release on pub.dev.
+- `hot_reload` and `fp check` accept a screen where only a looping animation
+  still runs (a spinner, the text cursor on iOS) instead of calling it unverified.
 - `launch_app(device: "headless")` runs the app without a window or a native
   build, in 5-7 s once built; `headless-2` and so on run beside it, each with
   its own stored data.

@@ -603,8 +603,9 @@ void main() {
 
     // A hardware keyboard need not take any screen space. When a soft
     // keyboard is present, one Back must dismiss it without leaving the route.
+    // That is Android's Back. On iOS it goes back a page, like the swipe.
     Future<void> dismissKeyboard(String route, String anchor) async {
-      if (!isMobile) return;
+      if (!isMobile || isIos) return;
       final summary = await checkAbsent(
         'check for a keyboard on $route',
         'get_app_summary',
@@ -2413,13 +2414,16 @@ void main() {
       // Popping the list can restore focus to Name and reopen the keyboard.
       // A no-op tap only reports a quiet period with the keyboard closed.
       await dismissKeyboard('/', 'taskStatus');
-      await check(
-        'a tap that does nothing says so',
-        'tap_widget',
-        {'key': 'card'},
-        // The quiet time is measured: 0.6 s on a slow runner.
-        ['Nothing changed in the', 's after it either'],
-      );
+      // On iOS the keyboard is still open here.
+      if (!isIos) {
+        await check(
+          'a tap that does nothing says so',
+          'tap_widget',
+          {'key': 'card'},
+          // The quiet time is measured: 0.6 s on a slow runner.
+          ['Nothing changed in the', 's after it either'],
+        );
+      }
 
       await check(
         'a quiet chain reports a timer error without a widget change',
@@ -2563,6 +2567,17 @@ void main() {
             'fp check names a compile error',
             1,
             'does not compile',
+          );
+          main.writeAsStringSync(
+            working.replaceFirst(
+              "const Text('Version B')",
+              'const SizedBox(width: 36, height: 4, child: LinearProgressIndicator())',
+            ),
+          );
+          await fpCheck(
+            'fp check passes a screen with an animation that never ends',
+            0,
+            'No compile errors',
           );
         } finally {
           main.writeAsStringSync(working);

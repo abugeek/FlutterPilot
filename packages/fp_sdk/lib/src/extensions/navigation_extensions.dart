@@ -307,6 +307,11 @@ extension _NavigationExtensions on FlutterPilot {
       return ServiceExtensionResponse.result(
         json.encode({
           'status': 'timeout',
+          // A spinner, or the cursor that iOS fades in a focused field,
+          // never stops. The screen around it can still be done moving.
+          'screenStill': await FlutterPilot._waitForScreenSettled(
+            timeout: const Duration(milliseconds: 500),
+          ),
           'note': 'Animation may still be running',
           'transientCallbackCount':
               SchedulerBinding.instance.transientCallbackCount,
